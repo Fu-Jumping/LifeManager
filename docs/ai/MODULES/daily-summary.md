@@ -57,17 +57,18 @@
 - 模板富文本编辑器 `TemplateRichEditor.tsx` 抽取 `resolveSafeInsertRange` 与 `insertPlainTextWithTokens` 共用于粘贴与拖放（`LM-083`）；`useDailyJournalTemplates.ts` 增加递增序号、`lastPersistedStoreRef` 与串行队列防止迟到失败覆盖新保存状态（`LM-084`）
 - 关闭设置中 `sections.tomorrow` 时隐藏第 4 格，不再残留静态明日计划计数
 
-### 2.2 日记保存链路、草稿防丢与模板库（2026-12-27 更新）
+### 2.2 日记保存链路、草稿防丢与模板库（2027-01-02 重构更新）
 
 仍通过 `journalLibrary` 命令边界保存，不直接整块覆写 `journals`：
 
 - `src/services/journalLibrary.ts`
 - `window.journalLibraryAPI.upsertEntry`
 - 切页或切换日期时，仅在草稿写入队列彻底落盘成功后才调用 `clearRendererDirty`，落盘失败时保留本地草稿并弹提示；崩溃恢复草稿会立即排期落盘。
-- 若日记板块隐藏、`autoApplyOnNewDay === false`、无有效默认模板或命中清库单次保护标记 `sessionStorage['lifemanager:skip-auto-template-once']`，则不再主动向 `db.journals` 写入空 `{ lifeLog: '' }` 幽灵记录。
-- 日记模板库单一数据源已迁入 SQLite `settings.dailySummary.journalTemplates`（`PersistedJournalTemplateStore`，`version: 2`），通过 `src/services/dailyJournalTemplates.ts` + `src/hooks/useDailyJournalTemplates.ts` 在每日总结与日记库间实时共享；自动兼容迁移旧 `localStorage` 双键（`dailyJournalTemplatesV1` / `dailyJournalTemplate`），损坏 JSON 会保留备份键，重置默认设置保留自定义模板。
-- 模板变量替换采用单遍正则回调，避免 `$&`/`$$`/二级注入；睡眠变量兼容纯小睡记录，时长统一为中文格式。
-- `HomeTemplateStudioModal` 升级为所见即所得 `TemplateRichEditor`（5 种语义图标行内可删动态芯片、IME 保护、双向规范 Markdown 转换、400ms 自动保存与关窗 flush、非 `<pre>` 实时预览、预设只读复制与源码切换、删除确认独立栏且 `Esc` 优先取消）；`PaperModal` 支持 `stackLevel: 1 | 2 | 3` 三级叠层，顶部横幅位于弹窗之下；共用样式抽离为 `src/components/templates/JournalTemplateModals.css`。
+- 干净/未配置模板库默认 `autoApplyOnNewDay: false`、`defaultTemplateId: null`（新的一天默认空白开始，不强制塞入「晚间复盘」）；若日记板块隐藏、`autoApplyOnNewDay === false`、无有效可见默认模板或命中清库单次保护标记 `sessionStorage['lifemanager:skip-auto-template-once']`，则绝不向 `db.journals` 写入幽灵记录。
+- 日记模板库单一数据源位于 SQLite `settings.dailySummary.journalTemplates`（`PersistedJournalTemplateStore`，`version: 3`，支持 `presetOverrides`、`hiddenPresetIds`、`templateOrder`，兼容旧 `version: 1|2` 与旧 `localStorage` 迁移），在每日总结、日记库与设置中心（「外观 → 每日记录模板」）间实时共享；`useSettingsAutosave.ts` 将 `'journalTemplates'` 纳入原子替换键集合。
+- 模板变量扩展至 8 项（`date`、`doneTasks`、`pendingTasks`、`focusDuration`、`sleepSummary`、`waterSummary`、`habitsSummary`、`dietSummary`），单遍正则回调替换，避免 `$&`/`$$`/二级注入；睡眠变量兼容纯小睡记录，时长统一中文格式。
+- `HomeTemplateStudioModal` 采用顶部全局自动套用条 + 左栏统一可排序列表（单 `···` 菜单、就地删除确认、底部「已隐藏预设」折叠恢复）+ 右栏全模板可编辑视图（4 套预设支持直接编辑与一键「恢复初始」、无重复切换按钮、预览态隐藏工具栏并高亮动态变量值、源码态保留动态芯片一键插入、新建空草稿不留垃圾、管理入口主按钮为「完成」防误套用）；`TemplateRichEditor` 支持去假字块转换、待办回车续行/退出、行首 Markdown 快捷输入与 `Ctrl+Z` 撤销栈。
+- 首页卡片、放大弹窗与日记库三端模板下拉完全统一（展示全部可见模板、默认徽标、一键开关自动套用、统一空正文「存为模板」拦截与空白模板套用拦截），移除了首页「更多」与放大窗下拉中的重复入口。
 
 ### 2.3 今日缺失日记的局部补建
 

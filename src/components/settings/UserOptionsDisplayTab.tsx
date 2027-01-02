@@ -1,9 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from 'antd';
 import { useTheme } from '../../context/ThemeContext';
 import { isExternalAgentWriteBlocked } from '../../services/externalAgentLeaseState';
+import {
+  dispatchJournalTemplatesChanged,
+  getVisibleJournalTemplates,
+  loadJournalTemplateStore,
+  setAutoApplyOnNewDay,
+  setDefaultTemplateId,
+  toPersistedJournalTemplateStore,
+} from '../../services/dailyJournalTemplates';
 import { DEFAULT_UI_ZOOM_FACTOR, normalizeUiZoomFactor } from '../../shared/settings';
 import type { AppSettings, AppSettingsPatch, ColorModePreference, ResolvedThemeMode } from '../../types';
 import { DSButton, DSGhostButton, DSSwitch, FigmaIcon } from '../design-system';
+import { paperFloatingPanelClassNames } from '../paper';
 import {
   AppearanceModePreviewSvg,
   DaylightThemeRail,
@@ -13,6 +23,10 @@ import {
 } from './SettingsControls';
 import type { SettingsSearchMatchState } from './settingsSearch';
 import type { CommitSettingsOptions } from './useSettingsAutosave';
+
+const SELECT_POPUP_CLASS_NAMES = {
+  popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` },
+};
 
 interface AppearanceModeOption {
   id: ColorModePreference;
@@ -65,6 +79,7 @@ interface UserOptionsDisplayTabProps {
   sectionRef?: (node: HTMLElement | null) => void;
   onCommit: (patch: AppSettingsPatch | null, options?: CommitSettingsOptions) => void;
   onExternalZoomChange?: (factor: number) => void;
+  onOpenTemplateStudio?: () => void;
 }
 
 const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
@@ -73,6 +88,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   sectionRef,
   onCommit,
   onExternalZoomChange,
+  onOpenTemplateStudio,
 }) => {
   const {
     colorModePref,
@@ -239,6 +255,28 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           projectProgress: true,
           habits: true,
           tomorrowTasks: true,
+        },
+      },
+    }, { immediate: true });
+  };
+
+  const templateStore = useMemo(
+    () => loadJournalTemplateStore(settings.dailySummary?.journalTemplates),
+    [settings.dailySummary?.journalTemplates],
+  );
+  const visibleTemplates = useMemo(
+    () => getVisibleJournalTemplates(templateStore),
+    [templateStore],
+  );
+
+  const commitTemplateStore = (nextStore: typeof templateStore) => {
+    const persisted = toPersistedJournalTemplateStore(nextStore);
+    dispatchJournalTemplatesChanged(nextStore);
+    onCommit({
+      dailySummary: {
+        journalTemplates: {
+          ...persisted,
+          migratedFromLegacy: true,
         },
       },
     }, { immediate: true });
@@ -467,6 +505,71 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
             );
           })}
         </div>
+      </SettingsGroup>
+      <SettingsGroup
+        title="每日记录模板"
+        hidden={!search.matchesGroup('daily-summary-templates')}
+        headRight={onOpenTemplateStudio ? (
+          <DSButton
+            intent="solid"
+            mode="outlined"
+            size="sm"
+            icon="file-text"
+            data-testid="settings-open-template-studio-btn"
+            onClick={onOpenTemplateStudio}
+          >
+            管理模板库
+          </DSButton>
+        ) : null}
+      >
+        <SettingsRow
+          name="新的一天自动套用"
+          description="关闭时新的一天默认空白开始，不自动填入模板"
+          htmlFor="settings-sw-template-auto"
+          hidden={!search.matchesItem('sum-template-auto')}
+          control={(
+            <DSSwitch
+              id="settings-sw-template-auto"
+              aria-label="新的一天自动套用"
+              data-testid="settings-journal-template-auto-switch"
+              checked={templateStore.autoApplyOnNewDay}
+              disabled={visibleTemplates.length === 0 && !templateStore.autoApplyOnNewDay}
+              onChange={(checked) => {
+                const nextStore = setAutoApplyOnNewDay(templateStore, checked);
+                commitTemplateStore(nextStore);
+              }}
+            />
+          )}
+        />
+        <SettingsRow
+          name="默认模板"
+          description="开启自动套用后，每天首次打开记录区将自动填入该模板"
+          hidden={!search.matchesItem('sum-template-default')}
+          control={(
+            <Select
+              size="small"
+              style={{ minWidth: 168 }}
+              aria-label="默认记录模板"
+              data-testid="settings-journal-template-default-select"
+              classNames={SELECT_POPUP_CLASS_NAMES}
+              value={templateStore.defaultTemplateId ?? '__none__'}
+              options={[
+                { value: '__none__', label: '无（空白开始）' },
+                ...visibleTemplates.map((tpl) => ({
+                  value: tpl.id,
+                  label: tpl.name,
+                })),
+              ]}
+              onChange={(nextVal) => {
+                const nextStore = setDefaultTemplateId(
+                  templateStore,
+                  nextVal === '__none__' ? null : nextVal,
+                );
+                commitTemplateStore(nextStore);
+              }}
+            />
+          )}
+        />
       </SettingsGroup>
     </SettingsSection>
   );

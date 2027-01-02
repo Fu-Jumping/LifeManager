@@ -486,9 +486,22 @@ describe('DailySummary journal library integration', () => {
   });
 
   it('NOTES-10: does not clobber concurrent fast typing when createIfMissing auto-init resolves with existing DB entry', async () => {
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(
-      buildDB({ journals: {} }),
-    );
+    const baseDb = buildDB({ journals: {} });
+    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...baseDb,
+      settings: {
+        ...baseDb.settings,
+        dailySummary: {
+          journalTemplates: {
+            version: 3 as const,
+            customTemplates: [],
+            defaultTemplateId: 'preset-evening-review',
+            autoApplyOnNewDay: true,
+            migratedFromLegacy: true,
+          },
+        },
+      },
+    });
 
     let resolveCreateIfMissing!: (res: {
       success: boolean;

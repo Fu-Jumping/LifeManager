@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import * as dbService from '../../services/db';
 import * as dbSnapshot from '../../services/dbSnapshot';
 import * as settingsSnapshot from '../../services/settingsSnapshot';
 import { DEFAULT_SETTINGS, mergeSettings } from '../../shared/settings';
@@ -545,7 +546,7 @@ describe('JournalLibraryWorkspace', () => {
         date: '2026-03-18',
         showInLibrary: true,
         createIfMissing: true,
-        lifeLog: expect.stringContaining('晚间复盘'),
+        lifeLog: '',
       }));
     });
     await waitFor(() => {
@@ -557,6 +558,84 @@ describe('JournalLibraryWorkspace', () => {
     expect(
       await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
     ).toHaveValue('');
+  });
+
+  it('does not re-inject auto-apply template when today journal already exists as intentionally cleared empty entry in DB', async () => {
+    localStorage.setItem('dailyJournalTemplate', '# 自动模板内容');
+    const snapshotSpy = vi.spyOn(dbService, 'getDB').mockResolvedValue({
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {
+        '2026-03-18': {
+          date: '2026-03-18',
+          lifeLog: '',
+          updatedAt: '2026-03-18T08:00:00.000Z',
+        },
+      },
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      aiMemoryCards: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiAssistantProfiles: [],
+      aiExternalToolConfigs: [],
+      reflectionLetters: [],
+      settings: mergeSettings({
+        dailySummary: {
+          journalTemplates: {
+            version: 3,
+            customTemplates: [],
+            defaultTemplateId: 'preset-evening-review',
+            autoApplyOnNewDay: true,
+            migratedFromLegacy: true,
+          },
+        },
+      }),
+    });
+    readDirMock
+      .mockResolvedValueOnce({ success: true, rootPath: 'C:\\Journals', data: treeWithoutToday })
+      .mockResolvedValueOnce({ success: true, rootPath: 'C:\\Journals', data: treeWithoutToday })
+      .mockResolvedValueOnce({ success: true, rootPath: 'C:\\Journals', data: treeData });
+    readFileMock.mockResolvedValueOnce({ success: true, content: '' });
+    upsertEntryMock.mockResolvedValue({
+      success: true,
+      filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+      journal: {
+        date: '2026-03-18',
+        lifeLog: '',
+        showInLibrary: true,
+      },
+    });
+
+    try {
+      renderWorkspace();
+      await clickOpenToday();
+
+      await waitFor(() => {
+        expect(upsertEntryMock).toHaveBeenCalledWith(expect.objectContaining({
+          date: '2026-03-18',
+          lifeLog: '',
+          showInLibrary: true,
+          createIfMissing: true,
+        }));
+      });
+    } finally {
+      snapshotSpy.mockRestore();
+    }
   });
 
   it('omits top inline notice and informs via toast when clearing journal body or clicking more delete', async () => {
@@ -799,7 +878,7 @@ describe('JournalLibraryWorkspace', () => {
       expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文\n\n## 模板段落');
     });
 
-    // 3) 替换当前内容
+    // 3) 替换当前内容 -> 顶部应呈现真实一键撤销条，点击可恢复
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: '我的默认模板（默认）' }));
     dialog = await findActiveTemplateDialog();
@@ -807,6 +886,12 @@ describe('JournalLibraryWorkspace', () => {
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
     });
+    expect(screen.getByTestId('journal-library-undo-bar')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('journal-library-undo-btn'));
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文\n\n## 模板段落');
+    });
+    expect(screen.queryByTestId('journal-library-undo-bar')).not.toBeInTheDocument();
 
     // 4) 空正文直接套用，不弹窗（过滤掉退出动画期间 aria-hidden 的关闭中弹层）
     const getOpenDialogs = () => screen.queryAllByRole('dialog').filter((el) => (
@@ -904,7 +989,7 @@ describe('JournalLibraryWorkspace', () => {
       date: '2026-03-17',
       showInLibrary: true,
       createIfMissing: true,
-      lifeLog: expect.stringContaining('晚间复盘'),
+      lifeLog: '',
     }));
     expect(container.querySelector('#notes-new-btn')).toBeDisabled();
     expect(screen.getByRole('button', { name: '回到今天' })).toBeDisabled();
@@ -1128,7 +1213,7 @@ describe('JournalLibraryWorkspace', () => {
     // Empty body blocks saving template
     fireEvent.change(editor, { target: { value: '   ' } });
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '存为模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '将当前内容存为模板…' }));
     expect(await screen.findByText(/当前日记正文为空|当前内容为空/)).toBeInTheDocument();
 
     // More menu wires reveal API

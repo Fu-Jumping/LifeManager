@@ -504,9 +504,18 @@ export interface PersistedJournalTemplateItem {
   updatedAt: string;
 }
 
+export interface PersistedJournalTemplatePresetOverride {
+  name: string;
+  content: string;
+  updatedAt: string;
+}
+
 export interface PersistedJournalTemplateStore {
-  version: 2;
+  version: 2 | 3;
   customTemplates: PersistedJournalTemplateItem[];
+  presetOverrides?: Record<string, PersistedJournalTemplatePresetOverride>;
+  hiddenPresetIds?: string[];
+  templateOrder?: string[];
   defaultTemplateId: string | null;
   autoApplyOnNewDay: boolean;
   migratedFromLegacy?: boolean;

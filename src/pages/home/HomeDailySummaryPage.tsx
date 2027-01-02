@@ -69,7 +69,10 @@ type HomeDailySummaryPageProps = {
   journalUndoBannerForDate?: (targetDate: string) => HomeJournalUndoBanner | null;
   journalConflictBannerForDate?: (targetDate: string) => HomeJournalConflictBanner | null;
   templateMenuItems?: JournalTemplateItem[];
+  defaultTemplateId?: string | null;
+  autoApplyOnNewDay?: boolean;
   onQuickApplyTemplate?: (template: JournalTemplateItem, targetDate?: string) => void;
+  onToggleAutoApplyTemplate?: (nextEnabled: boolean) => void;
   onOpenJournalTemplate: (targetDate?: string) => void;
   onSaveCurrentJournalAsTemplate?: (targetDate?: string) => void;
   onJournalChange: (value: string, targetDate?: string) => void;
@@ -117,7 +120,10 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   journalUndoBannerForDate,
   journalConflictBannerForDate,
   templateMenuItems = [],
+  defaultTemplateId = null,
+  autoApplyOnNewDay = false,
   onQuickApplyTemplate,
+  onToggleAutoApplyTemplate,
   onOpenJournalTemplate,
   onSaveCurrentJournalAsTemplate,
   onJournalChange,
@@ -350,6 +356,8 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               readOnly={journalReadOnly}
               targetDate={currentDate}
               templateMenuItems={templateMenuItems}
+              defaultTemplateId={defaultTemplateId}
+              autoApplyOnNewDay={autoApplyOnNewDay}
               clearConfirmOpen={clearConfirmOpen}
               undoBanner={mainJournalUndoBanner}
               conflictBanner={mainJournalConflictBanner}
@@ -361,6 +369,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
               onCancelClear={onCancelClearJournal}
               onTemplate={handleOpenTemplateCurrent}
               onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyCurrent : undefined}
+              onToggleAutoApplyTemplate={onToggleAutoApplyTemplate}
               onSaveCurrentJournalAsTemplate={onSaveCurrentJournalAsTemplate ? handleSaveTemplateCurrent : undefined}
             />
           ) : null,
@@ -378,7 +387,10 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         undoBanner={modalJournalUndoBanner}
         conflictBanner={modalJournalConflictBanner}
         templateMenuItems={templateMenuItems}
+        defaultTemplateId={defaultTemplateId}
+        autoApplyOnNewDay={autoApplyOnNewDay}
         onQuickApplyTemplate={onQuickApplyTemplate ? handleQuickApplyModal : undefined}
+        onToggleAutoApplyTemplate={onToggleAutoApplyTemplate}
         onOpenTemplateStudio={handleOpenTemplateModal}
         onSaveCurrentJournalAsTemplate={onSaveCurrentJournalAsTemplate ? handleSaveTemplateModal : undefined}
         onChange={handleModalJournalChange}

@@ -60,6 +60,7 @@
   - 底部状态栏显示字数、阅读分钟、保存状态；右侧“实时排版 / Markdown 源码 / 实时预览 / 栏宽”菜单
   - Notes 标签写入根目录 `.lifemanager/note-meta.json` 侧车；支持标签栏增删、字体/字号偏好
   - JournalLibrary 新增 `DailyJournal.mood` 心情、`starred` 收藏、心情筛选条、树内心情圆点和模板套用；新建今日日记直接创建
+  - 2027-01-02 记录模板全面重构：默认空白开始（`autoApplyOnNewDay: false`），首页/日记库模板菜单、模板库顶部条与设置中心「外观 → 每日记录模板」四处均可一键开关自动套用；内置 4 套预设支持直接编辑、一键恢复初始内容、按需隐藏与统一排序；模板编辑器升级为 8 项动态变量、去假字块转换、待办回车续行、Markdown 快捷输入与 `Ctrl+Z` 撤销；日记库补齐套用后顶部「一键撤销」条、文件树右键模板子菜单，并修复首页清空今日后日记库「回到今天」重灌模板及空模板误报成功漏洞。
   - 2026-12-27 模板与 Markdown 统一升级：日记模板迁入 SQLite `settings.dailySummary.journalTemplates`（与每日总结实时互通，支持所见即所得动态芯片模板工作室与共用套用弹窗）；笔记/日记库补齐 MDXEditor 语言别名与兜底解析器、往返防转义、CSP 放行 `https:`/`http:` 图片、`notes:save-image-asset` / `media:save-managed-bytes` 截图粘贴上传、PDF 等待代码高亮与打印分页；`BlockEditor`、`ExportMarkdownContent`（去 `html2canvas` `object-fit: cover` 畸变）、`ChatMermaidBlock`（`htmlLabels: false` + 暗色色板 + 缩放弹窗）、跨页面纯文本剥离与重复任务规则同步修复
 - 适合搜索的关键词：
   - `notesAPI`

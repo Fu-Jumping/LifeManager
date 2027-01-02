@@ -1079,13 +1079,34 @@ const normalizePersistedJournalTemplateStore = (
   value: unknown,
   fallback?: AppSettings['dailySummary']['journalTemplates'],
 ): AppSettings['dailySummary']['journalTemplates'] => {
+  const clonePresetOverrides = (
+    overrides?: NonNullable<AppSettings['dailySummary']['journalTemplates']>['presetOverrides'],
+  ) => {
+    if (!overrides) return undefined;
+    const entries = Object.entries(overrides);
+    if (entries.length === 0) return undefined;
+    const next: Record<string, { name: string; content: string; updatedAt: string }> = {};
+    for (const [key, item] of entries) {
+      next[key] = { ...item };
+    }
+    return next;
+  };
   const cloneFallback = () => (
     fallback
       ? {
-          version: 2 as const,
+          version: (fallback.version === 2 ? 2 : 3) as 2 | 3,
           customTemplates: fallback.customTemplates.map((item) => ({ ...item, isPreset: false })),
+          ...(clonePresetOverrides(fallback.presetOverrides)
+            ? { presetOverrides: clonePresetOverrides(fallback.presetOverrides) }
+            : {}),
+          ...(fallback.hiddenPresetIds && fallback.hiddenPresetIds.length > 0
+            ? { hiddenPresetIds: [...fallback.hiddenPresetIds] }
+            : {}),
+          ...(fallback.templateOrder && fallback.templateOrder.length > 0
+            ? { templateOrder: [...fallback.templateOrder] }
+            : {}),
           defaultTemplateId: fallback.defaultTemplateId,
-          autoApplyOnNewDay: fallback.autoApplyOnNewDay !== false,
+          autoApplyOnNewDay: fallback.autoApplyOnNewDay === true,
           ...(fallback.migratedFromLegacy !== undefined ? { migratedFromLegacy: fallback.migratedFromLegacy } : {}),
           ...(fallback.updatedAt ? { updatedAt: fallback.updatedAt } : {}),
         }
@@ -1118,16 +1139,67 @@ const normalizePersistedJournalTemplateStore = (
       updatedAt,
     });
   }
+
+  let presetOverrides: Record<string, { name: string; content: string; updatedAt: string }> | undefined;
+  if (raw.presetOverrides && typeof raw.presetOverrides === 'object' && !Array.isArray(raw.presetOverrides)) {
+    const nextOverrides: Record<string, { name: string; content: string; updatedAt: string }> = {};
+    for (const [rawKey, entry] of Object.entries(raw.presetOverrides as Record<string, unknown>)) {
+      const key = rawKey.trim();
+      if (!key || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.content !== 'string') continue;
+      const name = typeof item.name === 'string' && item.name.trim().length > 0
+        ? item.name.trim()
+        : '未命名模板';
+      const updatedAt = typeof item.updatedAt === 'string' && item.updatedAt.trim().length > 0
+        ? item.updatedAt
+        : new Date().toISOString();
+      nextOverrides[key] = { name, content: item.content, updatedAt };
+    }
+    if (Object.keys(nextOverrides).length > 0) {
+      presetOverrides = nextOverrides;
+    }
+  } else if (raw.presetOverrides === undefined && fallback?.presetOverrides) {
+    presetOverrides = clonePresetOverrides(fallback.presetOverrides);
+  }
+
+  const normalizeStringList = (input: unknown, fallbackList?: string[]): string[] | undefined => {
+    if (Array.isArray(input)) {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of input) {
+        if (typeof item !== 'string') continue;
+        const trimmed = item.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+      return out.length > 0 ? out : undefined;
+    }
+    if (input === undefined && fallbackList && fallbackList.length > 0) {
+      return [...fallbackList];
+    }
+    return undefined;
+  };
+
+  const hiddenPresetIds = normalizeStringList(raw.hiddenPresetIds, fallback?.hiddenPresetIds);
+  const templateOrder = normalizeStringList(raw.templateOrder, fallback?.templateOrder);
+  const hiddenSet = new Set(hiddenPresetIds ?? []);
+
   const rawDefaultId = typeof raw.defaultTemplateId === 'string' && raw.defaultTemplateId.trim().length > 0
     ? raw.defaultTemplateId.trim()
     : null;
+  const defaultTemplateId = rawDefaultId && !hiddenSet.has(rawDefaultId) ? rawDefaultId : null;
   const autoApplyOnNewDay = typeof raw.autoApplyOnNewDay === 'boolean'
     ? raw.autoApplyOnNewDay
-    : (fallback ? fallback.autoApplyOnNewDay !== false : true);
+    : (fallback ? fallback.autoApplyOnNewDay === true : false);
   return {
-    version: 2,
+    version: 3,
     customTemplates,
-    defaultTemplateId: rawDefaultId,
+    ...(presetOverrides ? { presetOverrides } : {}),
+    ...(hiddenPresetIds ? { hiddenPresetIds } : {}),
+    ...(templateOrder ? { templateOrder } : {}),
+    defaultTemplateId,
     autoApplyOnNewDay,
     ...(typeof raw.migratedFromLegacy === 'boolean'
       ? { migratedFromLegacy: raw.migratedFromLegacy }

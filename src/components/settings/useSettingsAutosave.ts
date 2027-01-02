@@ -73,8 +73,8 @@ const isFullSettingsSnapshot = (candidate: unknown): candidate is AppSettings =>
   );
 };
 
-// 整体替换而不按字段合并的对象键（例如验证快照对象或自定义问候语字典需要完整替换）
-const ATOMIC_PATCH_KEYS = new Set(['lastValidation', 'greetings']);
+// 整体替换而不按字段合并的对象键（例如验证快照对象、自定义问候语字典、记录模板库需要完整替换）
+const ATOMIC_PATCH_KEYS = new Set(['lastValidation', 'greetings', 'journalTemplates']);
 
 const mergePlainObjectPatches = (
   prev: Record<string, unknown>,

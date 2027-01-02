@@ -20,8 +20,16 @@ import {
   validateNoteSegmentName,
 } from '../../utils/path';
 
+export type JournalTreeTemplateOption = {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+};
+
 export type JournalTreeMenuHandlers = {
-  onApplyTemplate: (path: string) => void;
+  onApplyTemplate: (path: string, templateId?: string) => void;
+  onManageTemplates?: (path: string) => void;
+  templateOptions?: JournalTreeTemplateOption[];
   onSelectMood: (path: string, mood: JournalMood) => void;
   onCopyMarkdown: (path: string) => void;
   onExportMarkdown: (path: string) => void;
@@ -406,6 +414,15 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
       journalMenuHandlers?.onApplyTemplate(path);
       return;
     }
+    if (key.startsWith('journal-template:') && !isDirectory) {
+      const tplId = key.slice('journal-template:'.length);
+      journalMenuHandlers?.onApplyTemplate(path, tplId);
+      return;
+    }
+    if (key === 'journal-template-manage' && !isDirectory) {
+      journalMenuHandlers?.onManageTemplates?.(path);
+      return;
+    }
     if (key.startsWith('journal-mood:') && !isDirectory) {
       const mood = key.slice('journal-mood:'.length) as JournalMood;
       journalMenuHandlers?.onSelectMood(path, mood);
@@ -517,9 +534,29 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
 
     const currentMood = normalizedMoodByPath.get(normalizePathKey(path));
+    const templateOptions = journalMenuHandlers?.templateOptions ?? [];
+    const templateMenuItem: NonNullable<MenuProps['items']>[number] = templateOptions.length > 0
+      ? {
+          key: 'journal-template-sub',
+          label: '套用日记模板',
+          icon: <FigmaIcon name="file-text" size={14} />,
+          children: [
+            ...templateOptions.map((tpl) => ({
+              key: `journal-template:${tpl.id}`,
+              label: tpl.isDefault ? `${tpl.name}（默认）` : tpl.name,
+            })),
+            ...(journalMenuHandlers?.onManageTemplates
+              ? [
+                  { type: 'divider' as const },
+                  { key: 'journal-template-manage', label: '管理模板库…' },
+                ]
+              : []),
+          ],
+        }
+      : { key: 'journal-template', label: '套用日记模板', icon: <FigmaIcon name="file-text" size={14} /> };
     return {
       items: [
-        { key: 'journal-template', label: '套用日记模板', icon: <FigmaIcon name="file-text" size={14} /> },
+        templateMenuItem,
         {
           key: 'journal-mood-sub',
           label: '切换心情',

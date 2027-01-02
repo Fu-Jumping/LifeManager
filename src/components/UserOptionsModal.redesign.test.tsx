@@ -1166,4 +1166,32 @@ describe('UserOptionsModal redesign behaviors', () => {
     // Immediately on close (before 600ms fade-out reset), transient secret draft is wiped from memory
     expect(screen.getByLabelText('API Key')).toHaveValue('');
   });
+
+  it('exposes journal template auto-apply toggle, search match, and template studio trigger in Display tab', async () => {
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => undefined} initialTab="display" />
+      </AntdApp>,
+    );
+
+    const autoSwitch = await screen.findByTestId('settings-journal-template-auto-switch');
+    expect(autoSwitch).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(autoSwitch);
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dailySummary: expect.objectContaining({
+            journalTemplates: expect.objectContaining({
+              autoApplyOnNewDay: true,
+              defaultTemplateId: expect.any(String),
+            }),
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByTestId('settings-open-template-studio-btn'));
+    expect(await screen.findByTestId('home-template-dialog')).toBeInTheDocument();
+  });
 });

@@ -4,6 +4,7 @@ import { FIGMA_ICON_REGISTRY, type FigmaIconName } from '../../assets/figma-icon
 import { FigmaIcon } from '../design-system';
 import {
   JOURNAL_TEMPLATE_VARS,
+  getJournalTemplateVarValue,
   type JournalTemplateContext,
   type JournalTemplateVarKey,
 } from '../../services/dailyJournalTemplates';
@@ -13,9 +14,12 @@ import './JournalTemplateModals.css';
 const TEMPLATE_VAR_ICON_MAP: Record<JournalTemplateVarKey, FigmaIconName> = {
   date: 'calendar-day',
   doneTasks: 'check-circle',
+  pendingTasks: 'checklist',
   focusDuration: 'timer',
   sleepSummary: 'moon',
   waterSummary: 'coffee',
+  habitsSummary: 'fire',
+  dietSummary: 'utensils',
 };
 
 const TEMPLATE_VAR_LABEL_MAP: Record<JournalTemplateVarKey, string> = JOURNAL_TEMPLATE_VARS.reduce(
@@ -46,8 +50,13 @@ type TemplateBlockNode =
   | { type: 'hr' }
   | { type: 'paragraph'; text: string };
 
-const TEMPLATE_VAR_SPLIT_RE = /(\{\{(?:date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\})/g;
-const INLINE_TOKEN_RE = /(\{\{(?:date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\}|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g;
+const TEMPLATE_VAR_SPLIT_RE = /(\{\{(?:date|doneTasks|pendingTasks|focusDuration|sleepSummary|waterSummary|habitsSummary|dietSummary)\}\})/g;
+const TEMPLATE_VAR_EXACT_RE = /^\{\{(date|doneTasks|pendingTasks|focusDuration|sleepSummary|waterSummary|habitsSummary|dietSummary)\}\}$/;
+const INLINE_TOKEN_RE = /(\{\{(?:date|doneTasks|pendingTasks|focusDuration|sleepSummary|waterSummary|habitsSummary|dietSummary)\}\}|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g;
+const PREVIEW_INLINE_TOKEN_RE = /(\{\{(?:date|doneTasks|pendingTasks|focusDuration|sleepSummary|waterSummary|habitsSummary|dietSummary)\}\}|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\[[^\]]+\]\([^)]+\))/g;
+
+const MAX_UNDO_HISTORY = 60;
+const TYPING_COALESCE_MS = 600;
 
 const parseTemplateMarkdownBlocks = (markdown: string): TemplateBlockNode[] => {
   const lines = String(markdown ?? '').split(/\r?\n/);
@@ -169,7 +178,7 @@ const createChipElement = (
   disabled: boolean,
 ): HTMLSpanElement => {
   const label = TEMPLATE_VAR_LABEL_MAP[key] ?? key;
-  const realValue = context[key] ?? '';
+  const realValue = getJournalTemplateVarValue(context, key);
   const chip = document.createElement('span');
   chip.className = 'lm-htpl-var-chip';
   chip.contentEditable = 'false';
@@ -214,7 +223,7 @@ const appendInlineDom = (
   const parts = text.split(INLINE_TOKEN_RE);
   for (const part of parts) {
     if (!part) continue;
-    const varMatch = /^\{\{(date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\}$/.exec(part);
+    const varMatch = TEMPLATE_VAR_EXACT_RE.exec(part);
     if (varMatch && varMatch[1]) {
       target.appendChild(createChipElement(varMatch[1] as JournalTemplateVarKey, context, disabled));
       continue;
@@ -264,6 +273,7 @@ const createTodoElement = (
 
   const textSpan = document.createElement('span');
   textSpan.className = 'lm-htpl-todo__text';
+  textSpan.dataset.blockPlaceholder = '待办事项';
   appendInlineDom(textSpan, text, context, disabled);
   row.appendChild(textSpan);
 
@@ -283,6 +293,7 @@ const populateEditorDom = (
       const tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4';
       const el = document.createElement(tag);
       el.dataset.headingLevel = String(block.level);
+      el.dataset.blockPlaceholder = '小节标题';
       appendInlineDom(el, block.text, context, disabled);
       root.appendChild(el);
     } else if (block.type === 'ul') {
@@ -308,6 +319,7 @@ const populateEditorDom = (
       const p = document.createElement('p');
       p.className = 'lm-htpl-prompt';
       p.dataset.htplPrompt = 'true';
+      p.dataset.blockPlaceholder = '输入引导问题或提醒…';
       appendInlineDom(p, block.text, context, disabled);
       root.appendChild(p);
     } else if (block.type === 'hr') {
@@ -347,6 +359,10 @@ const serializeInlineNode = (node: Node): string => {
   }
   return inner;
 };
+
+const serializeElementChildren = (el: HTMLElement): string => (
+  Array.from(el.childNodes).map(serializeInlineNode).join('').trimEnd()
+);
 
 const TOP_LEVEL_INLINE_TAGS = new Set(['span', 'strong', 'b', 'em', 'i', 'code', 'a']);
 
@@ -390,17 +406,14 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
 
     if (child.dataset.htplTodo === 'true' || child.classList.contains('lm-htpl-todo')) {
       const checked = child.dataset.checked === 'true' || child.classList.contains('is-done');
-      const textEl = child.querySelector('.lm-htpl-todo__text');
-      const text = textEl
-        ? Array.from(textEl.childNodes).map(serializeInlineNode).join('').trimEnd()
-        : '';
-      // 保留末尾空待办尾随空格 `- [ ] `
+      const textEl = child.querySelector('.lm-htpl-todo__text') as HTMLElement | null;
+      const text = textEl ? serializeElementChildren(textEl) : '';
       blocks.push(`- [${checked ? 'x' : ' '}] ${text}`);
       continue;
     }
 
     if (child.dataset.htplPrompt === 'true' || child.classList.contains('lm-htpl-prompt') || tag === 'blockquote') {
-      const text = Array.from(child.childNodes).map(serializeInlineNode).join('').trimEnd();
+      const text = serializeElementChildren(child);
       blocks.push(`> ${text}`);
       continue;
     }
@@ -408,16 +421,14 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
     if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
       const level = Number.parseInt(child.dataset.headingLevel ?? tag.slice(1), 10) || 3;
       const hashes = '#'.repeat(Math.min(4, Math.max(1, level)));
-      const text = Array.from(child.childNodes).map(serializeInlineNode).join('').trimEnd();
-      if (text.trim()) {
-        blocks.push(`${hashes} ${text}`);
-      }
+      const text = serializeElementChildren(child);
+      blocks.push(text.trim() ? `${hashes} ${text}` : `${hashes} `);
       continue;
     }
 
     if (tag === 'ul') {
       const lines = Array.from(child.querySelectorAll(':scope > li')).map((li) => (
-        `- ${Array.from(li.childNodes).map(serializeInlineNode).join('').trimEnd()}`
+        `- ${serializeElementChildren(li as HTMLElement)}`
       ));
       if (lines.length > 0) {
         blocks.push(lines.join('\n'));
@@ -428,7 +439,7 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
     if (tag === 'ol') {
       const start = Number.parseInt(child.getAttribute('start') ?? '1', 10) || 1;
       const lines = Array.from(child.querySelectorAll(':scope > li')).map((li, idx) => (
-        `${start + idx}. ${Array.from(li.childNodes).map(serializeInlineNode).join('').trimEnd()}`
+        `${start + idx}. ${serializeElementChildren(li as HTMLElement)}`
       ));
       if (lines.length > 0) {
         blocks.push(lines.join('\n'));
@@ -436,7 +447,7 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
       continue;
     }
 
-    const paragraphText = Array.from(child.childNodes).map(serializeInlineNode).join('').trimEnd();
+    const paragraphText = serializeElementChildren(child);
     if (paragraphText.length > 0) {
       blocks.push(paragraphText);
     }
@@ -447,13 +458,34 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
   return blocks.join('\n\n');
 };
 
-const renderInlinePreviewNodes = (text: string, keyPrefix: string): React.ReactNode[] => {
+const renderInlinePreviewNodes = (
+  text: string,
+  keyPrefix: string,
+  highlightContext?: JournalTemplateContext,
+): React.ReactNode[] => {
   if (!text) return [];
-  const tokenRe = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\[[^\]]+\]\([^)]+\))/g;
-  const parts = text.split(tokenRe);
+  const parts = text.split(PREVIEW_INLINE_TOKEN_RE);
   return parts.map((part, idx) => {
     const key = `${keyPrefix}-${idx}`;
     if (!part) return null;
+    if (highlightContext) {
+      const varMatch = TEMPLATE_VAR_EXACT_RE.exec(part);
+      if (varMatch && varMatch[1]) {
+        const varKey = varMatch[1] as JournalTemplateVarKey;
+        const resolved = getJournalTemplateVarValue(highlightContext, varKey);
+        const label = TEMPLATE_VAR_LABEL_MAP[varKey] ?? varKey;
+        return (
+          <mark
+            key={key}
+            className="lm-htpl-preview-var"
+            data-tpl-preview-var={varKey}
+            title={`自动填充：${label}`}
+          >
+            {resolved || label}
+          </mark>
+        );
+      }
+    }
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return <strong key={key}>{part.slice(2, -2)}</strong>;
     }
@@ -477,6 +509,8 @@ const renderInlinePreviewNodes = (text: string, keyPrefix: string): React.ReactN
 
 export interface TemplateMarkdownPreviewProps {
   markdown: string;
+  /** 传入后直接将原始模板中的 `{{变量}}` 展开并以柔和底色芯片标出，方便用户区分动态数据与静态文字 */
+  highlightContext?: JournalTemplateContext;
   emptyText?: string;
   className?: string;
   dataTestId?: string;
@@ -487,6 +521,7 @@ export interface TemplateMarkdownPreviewProps {
  */
 export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = ({
   markdown,
+  highlightContext,
   emptyText = '（模板内容为空）',
   className,
   dataTestId,
@@ -505,7 +540,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
         blocks.map((block, index) => {
           const key = `tpl-pv-${index}`;
           if (block.type === 'heading') {
-            const children = renderInlinePreviewNodes(block.text, key);
+            const children = renderInlinePreviewNodes(block.text, key, highlightContext);
             if (block.level === 1) return <h1 key={key}>{children}</h1>;
             if (block.level === 2) return <h2 key={key}>{children}</h2>;
             if (block.level === 3) return <h3 key={key}>{children}</h3>;
@@ -516,7 +551,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
               <ul key={key}>
                 {block.items.map((item, liIdx) => (
                   <li key={`${key}-li-${liIdx}`}>
-                    {item ? renderInlinePreviewNodes(item, `${key}-li-${liIdx}`) : '\u00A0'}
+                    {item ? renderInlinePreviewNodes(item, `${key}-li-${liIdx}`, highlightContext) : '\u00A0'}
                   </li>
                 ))}
               </ul>
@@ -527,7 +562,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
               <ol key={key} start={block.start !== 1 ? block.start : undefined}>
                 {block.items.map((item, liIdx) => (
                   <li key={`${key}-li-${liIdx}`}>
-                    {item ? renderInlinePreviewNodes(item, `${key}-li-${liIdx}`) : '\u00A0'}
+                    {item ? renderInlinePreviewNodes(item, `${key}-li-${liIdx}`, highlightContext) : '\u00A0'}
                   </li>
                 ))}
               </ol>
@@ -540,7 +575,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
                   <FigmaIcon name="checkmark" size={10} />
                 </span>
                 <span className="lm-htpl-todo__text">
-                  {block.text ? renderInlinePreviewNodes(block.text, key) : '\u00A0'}
+                  {block.text ? renderInlinePreviewNodes(block.text, key, highlightContext) : '\u00A0'}
                 </span>
               </div>
             );
@@ -548,7 +583,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
           if (block.type === 'prompt') {
             return (
               <blockquote key={key}>
-                {block.text ? renderInlinePreviewNodes(block.text, key) : '\u00A0'}
+                {block.text ? renderInlinePreviewNodes(block.text, key, highlightContext) : '\u00A0'}
               </blockquote>
             );
           }
@@ -557,7 +592,7 @@ export const TemplateMarkdownPreview: React.FC<TemplateMarkdownPreviewProps> = (
           }
           return (
             <p key={key}>
-              {block.text ? renderInlinePreviewNodes(block.text, key) : '\u00A0'}
+              {block.text ? renderInlinePreviewNodes(block.text, key, highlightContext) : '\u00A0'}
             </p>
           );
         })
@@ -570,7 +605,11 @@ export interface TemplateRichEditorHandle {
   focus: () => void;
   insertBlock: (kind: 'h3' | 'ul' | 'todo' | 'prompt') => void;
   insertVar: (key: JournalTemplateVarKey) => void;
+  undo: () => void;
+  redo: () => void;
 }
+
+export type TemplateEditorToolbarMode = 'full' | 'vars-only' | 'hidden';
 
 export interface TemplateRichEditorProps {
   value: string;
@@ -579,11 +618,27 @@ export interface TemplateRichEditorProps {
   readOnly?: boolean;
   placeholder?: string;
   showCanvas?: boolean;
+  toolbarMode?: TemplateEditorToolbarMode;
+  onInsertVarOverride?: (token: string, key: JournalTemplateVarKey) => void;
   onChange: (nextMarkdown: string) => void;
   onSaveShortcut?: () => void;
   toolbarDisabled?: boolean;
   renderContent?: React.ReactNode;
 }
+
+const focusEndOfElement = (target: HTMLElement): Range => {
+  const range = document.createRange();
+  if (target.childNodes.length === 1 && target.firstChild instanceof HTMLBRElement) {
+    range.setStart(target, 0);
+  } else {
+    range.selectNodeContents(target);
+    range.collapse(false);
+  }
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+  return range;
+};
 
 export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, TemplateRichEditorProps>(
   function TemplateRichEditor(
@@ -592,8 +647,10 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       context,
       disabled = false,
       readOnly = false,
-      placeholder = '输入模板结构，或点击上方芯片插入动态数据…',
+      placeholder = '输入模板内容，支持 ## 标题、- 列表、- [ ] 待办，或点击上方插入动态数据…',
       showCanvas = true,
+      toolbarMode = 'full',
+      onInsertVarOverride,
       onChange,
       onSaveShortcut,
       toolbarDisabled = false,
@@ -605,8 +662,16 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
     const composingRef = useRef(false);
     const lastRangeRef = useRef<Range | null>(null);
     const lastSyncedMdRef = useRef<string | null>(null);
+    const historyRef = useRef<{ stack: string[]; index: number; lastPushTs: number }>({
+      stack: [value],
+      index: 0,
+      lastPushTs: 0,
+    });
     const isEditable = !disabled && !readOnly;
-    const isToolDisabled = toolbarDisabled || !isEditable;
+    const isFormatDisabled = toolbarDisabled || !isEditable;
+    const isVarDisabled = onInsertVarOverride
+      ? (disabled || readOnly)
+      : (toolbarDisabled || !isEditable);
 
     const rememberRange = useCallback(() => {
       const el = editorRef.current;
@@ -619,25 +684,81 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       }
     }, []);
 
-    const emitChange = useCallback(() => {
+    const pushHistory = useCallback((md: string, options?: { forceNew?: boolean }) => {
+      const hist = historyRef.current;
+      const current = hist.stack[hist.index];
+      if (current === md) return;
+      const now = Date.now();
+      const shouldCoalesce = !options?.forceNew
+        && hist.index === hist.stack.length - 1
+        && hist.index > 0
+        && (now - hist.lastPushTs) < TYPING_COALESCE_MS;
+      if (shouldCoalesce) {
+        hist.stack[hist.index] = md;
+      } else {
+        hist.stack = hist.stack.slice(0, hist.index + 1);
+        hist.stack.push(md);
+        if (hist.stack.length > MAX_UNDO_HISTORY) {
+          hist.stack.shift();
+        }
+        hist.index = hist.stack.length - 1;
+      }
+      hist.lastPushTs = now;
+    }, []);
+
+    const emitChange = useCallback((options?: { forceNewHistory?: boolean }) => {
       const el = editorRef.current;
       if (!el) return;
       const nextMd = serializeEditorToMarkdown(el);
       lastSyncedMdRef.current = nextMd;
+      pushHistory(nextMd, { forceNew: options?.forceNewHistory });
       onChange(nextMd);
-    }, [onChange]);
+    }, [onChange, pushHistory]);
+
+    const applyHistorySnapshot = useCallback((md: string) => {
+      const el = editorRef.current;
+      if (!el) return;
+      populateEditorDom(el, md, context, !isEditable);
+      lastSyncedMdRef.current = md;
+      const lastBlock = el.lastElementChild as HTMLElement | null;
+      if (lastBlock) {
+        const textBox = (lastBlock.querySelector('.lm-htpl-todo__text, li') as HTMLElement | null) ?? lastBlock;
+        lastRangeRef.current = focusEndOfElement(textBox).cloneRange();
+      } else {
+        lastRangeRef.current = null;
+      }
+      onChange(md);
+    }, [context, isEditable, onChange]);
+
+    const undo = useCallback(() => {
+      if (!isEditable) return;
+      const hist = historyRef.current;
+      if (hist.index <= 0) return;
+      hist.index -= 1;
+      hist.lastPushTs = 0;
+      applyHistorySnapshot(hist.stack[hist.index] ?? '');
+    }, [applyHistorySnapshot, isEditable]);
+
+    const redo = useCallback(() => {
+      if (!isEditable) return;
+      const hist = historyRef.current;
+      if (hist.index >= hist.stack.length - 1) return;
+      hist.index += 1;
+      hist.lastPushTs = 0;
+      applyHistorySnapshot(hist.stack[hist.index] ?? '');
+    }, [applyHistorySnapshot, isEditable]);
 
     // 同步外部 Markdown 到可视化 DOM（严格保护中文输入法组字与光标不跳）
     useEffect(() => {
       const el = editorRef.current;
       if (!el || !showCanvas) return;
       if (composingRef.current) return;
-      if (lastSyncedMdRef.current === value && el.childNodes.length > 0) {
-        // 仅刷新已有芯片的实时悬停提示
+      if (lastSyncedMdRef.current === value && (el.childNodes.length > 0 || value === '')) {
         el.querySelectorAll<HTMLElement>('[data-tpl-var]').forEach((chip) => {
           const key = chip.dataset.tplVar as JournalTemplateVarKey | undefined;
-          if (key && context[key] !== undefined) {
-            chip.title = context[key] ? `当前值：${context[key]}` : (TEMPLATE_VAR_LABEL_MAP[key] ?? key);
+          if (key) {
+            const val = getJournalTemplateVarValue(context, key);
+            chip.title = val ? `当前值：${val}` : (TEMPLATE_VAR_LABEL_MAP[key] ?? key);
           }
         });
         return;
@@ -645,6 +766,7 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       populateEditorDom(el, value, context, !isEditable);
       lastSyncedMdRef.current = value;
       lastRangeRef.current = null;
+      historyRef.current = { stack: [value], index: 0, lastPushTs: 0 };
     }, [context, isEditable, showCanvas, value]);
 
     // 切换到非 edit canvas 返回 edit 时强制重新挂载内容
@@ -666,57 +788,125 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       return null;
     };
 
+    const getLiveOrRememberedRange = (el: HTMLElement): Range | null => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const current = sel.getRangeAt(0);
+        if (el.contains(current.startContainer)) {
+          return current;
+        }
+      }
+      if (lastRangeRef.current && el.contains(lastRangeRef.current.startContainer)) {
+        return lastRangeRef.current;
+      }
+      return null;
+    };
+
+    const buildBlockElement = useCallback((
+      kind: 'p' | 'h2' | 'h3' | 'ul' | 'todo' | 'prompt',
+      innerMarkdown: string,
+    ): { block: HTMLElement; focusTarget: HTMLElement } => {
+      if (kind === 'p') {
+        const p = document.createElement('p');
+        appendInlineDom(p, innerMarkdown, context, false);
+        return { block: p, focusTarget: p };
+      }
+      if (kind === 'h2' || kind === 'h3') {
+        const level = kind === 'h2' ? 2 : 3;
+        const h = document.createElement(kind);
+        h.dataset.headingLevel = String(level);
+        h.dataset.blockPlaceholder = '小节标题';
+        appendInlineDom(h, innerMarkdown, context, false);
+        return { block: h, focusTarget: h };
+      }
+      if (kind === 'ul') {
+        const ul = document.createElement('ul');
+        const li = document.createElement('li');
+        appendInlineDom(li, innerMarkdown, context, false);
+        ul.appendChild(li);
+        return { block: ul, focusTarget: li };
+      }
+      if (kind === 'todo') {
+        const todo = createTodoElement(false, innerMarkdown, context, false);
+        const textSpan = (todo.querySelector('.lm-htpl-todo__text') as HTMLElement | null) ?? todo;
+        return { block: todo, focusTarget: textSpan };
+      }
+      const p = document.createElement('p');
+      p.className = 'lm-htpl-prompt';
+      p.dataset.htplPrompt = 'true';
+      p.dataset.blockPlaceholder = '输入引导问题或提醒…';
+      appendInlineDom(p, innerMarkdown, context, false);
+      return { block: p, focusTarget: p };
+    }, [context]);
+
     const insertBlock = useCallback((kind: 'h3' | 'ul' | 'todo' | 'prompt') => {
       if (!isEditable) return;
       const el = editorRef.current;
       if (!el) return;
 
-      let newEl: HTMLElement;
-      let focusTarget: HTMLElement;
-      if (kind === 'h3') {
-        const h3 = document.createElement('h3');
-        h3.dataset.headingLevel = '3';
-        h3.textContent = '新小节标题';
-        newEl = h3;
-        focusTarget = h3;
-      } else if (kind === 'ul') {
-        const ul = document.createElement('ul');
-        const li = document.createElement('li');
-        li.textContent = '在此填写要点';
-        ul.appendChild(li);
-        newEl = ul;
-        focusTarget = li;
-      } else if (kind === 'todo') {
-        const todo = createTodoElement(false, '待办事项', context, false);
-        newEl = todo;
-        focusTarget = (todo.querySelector('.lm-htpl-todo__text') as HTMLElement | null) ?? todo;
-      } else {
-        const p = document.createElement('p');
-        p.className = 'lm-htpl-prompt';
-        p.dataset.htplPrompt = 'true';
-        p.textContent = '引导问题：今天最想记录的一件事是……';
-        newEl = p;
-        focusTarget = p;
-      }
+      const activeRange = getLiveOrRememberedRange(el);
+      const anchor = findAnchorTopBlock(el, activeRange);
 
-      const anchor = findAnchorTopBlock(el, lastRangeRef.current);
+      let targetFocus: HTMLElement;
+
       if (anchor) {
-        anchor.insertAdjacentElement('afterend', newEl);
+        const tag = anchor.tagName.toLowerCase();
+        const isCurrentPrompt = anchor.dataset.htplPrompt === 'true' || anchor.classList.contains('lm-htpl-prompt');
+        const isCurrentTodo = anchor.dataset.htplTodo === 'true' || anchor.classList.contains('lm-htpl-todo');
+        const isCurrentHeading = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4';
+        const isCurrentPlainP = tag === 'p' && !isCurrentPrompt;
+
+        // 判断是否点中了当前块同类型 -> 切换回普通段落；否则原地转换当前单行块，保留用户已写内容，绝不塞假字
+        const isSameKind = (kind === 'h3' && isCurrentHeading)
+          || (kind === 'prompt' && isCurrentPrompt)
+          || (kind === 'todo' && isCurrentTodo)
+          || (kind === 'ul' && tag === 'ul');
+
+        if (isSameKind && tag === 'ul' && activeRange) {
+          const startEl = activeRange.startContainer.nodeType === Node.TEXT_NODE
+            ? activeRange.startContainer.parentElement
+            : (activeRange.startContainer as HTMLElement);
+          const li = startEl?.closest?.('li') as HTMLElement | null;
+          if (li && anchor.contains(li)) {
+            const innerMd = serializeElementChildren(li);
+            const { block, focusTarget } = buildBlockElement('p', innerMd);
+            const siblingCount = anchor.querySelectorAll(':scope > li').length;
+            if (siblingCount <= 1) {
+              anchor.replaceWith(block);
+            } else {
+              anchor.insertAdjacentElement('afterend', block);
+              li.remove();
+            }
+            targetFocus = focusTarget;
+          } else {
+            const { block, focusTarget } = buildBlockElement(kind, '');
+            anchor.insertAdjacentElement('afterend', block);
+            targetFocus = focusTarget;
+          }
+        } else if (isPlainOrSingleConvertible(isCurrentPlainP, isCurrentHeading, isCurrentPrompt, isCurrentTodo)) {
+          const sourceEl = isCurrentTodo
+            ? ((anchor.querySelector('.lm-htpl-todo__text') as HTMLElement | null) ?? anchor)
+            : anchor;
+          const innerMd = serializeElementChildren(sourceEl);
+          const nextKind = isSameKind ? 'p' : kind;
+          const { block, focusTarget } = buildBlockElement(nextKind, innerMd);
+          anchor.replaceWith(block);
+          targetFocus = focusTarget;
+        } else {
+          const { block, focusTarget } = buildBlockElement(kind, '');
+          anchor.insertAdjacentElement('afterend', block);
+          targetFocus = focusTarget;
+        }
       } else {
-        el.appendChild(newEl);
+        const { block, focusTarget } = buildBlockElement(kind, '');
+        el.appendChild(block);
+        targetFocus = focusTarget;
       }
 
       el.focus();
-      const range = document.createRange();
-      range.selectNodeContents(focusTarget);
-      range.collapse(false);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      // 同步更新记录光标，确保连续操作顺序准确
-      lastRangeRef.current = range.cloneRange();
-      emitChange();
-    }, [context, emitChange, isEditable]);
+      lastRangeRef.current = focusEndOfElement(targetFocus).cloneRange();
+      emitChange({ forceNewHistory: true });
+    }, [buildBlockElement, emitChange, isEditable]);
 
     const resolveSafeInsertRange = (el: HTMLElement, rawRange: Range): Range => {
       const range = rawRange.cloneRange();
@@ -743,7 +933,7 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       const tokens = text.split(TEMPLATE_VAR_SPLIT_RE);
       for (const token of tokens) {
         if (!token) continue;
-        const varMatch = /^\{\{(date|doneTasks|focusDuration|sleepSummary|waterSummary)\}\}$/.exec(token);
+        const varMatch = TEMPLATE_VAR_EXACT_RE.exec(token);
         if (varMatch && varMatch[1] && TEMPLATE_VAR_LABEL_MAP[varMatch[1] as JournalTemplateVarKey]) {
           container.appendChild(createChipElement(varMatch[1] as JournalTemplateVarKey, context, false));
         } else {
@@ -814,10 +1004,14 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
         sel.addRange(afterRange);
         lastRangeRef.current = afterRange.cloneRange();
       }
-      emitChange();
+      emitChange({ forceNewHistory: true });
     };
 
     const insertVar = useCallback((key: JournalTemplateVarKey) => {
+      if (onInsertVarOverride) {
+        onInsertVarOverride(`{{${key}}}`, key);
+        return;
+      }
       if (!isEditable) return;
       const el = editorRef.current;
       if (!el) return;
@@ -825,9 +1019,9 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       const chip = createChipElement(key, context, false);
       let range: Range;
 
-      const remembered = lastRangeRef.current;
-      if (remembered && el.contains(remembered.startContainer)) {
-        range = resolveSafeInsertRange(el, remembered);
+      const liveOrRemembered = getLiveOrRememberedRange(el);
+      if (liveOrRemembered) {
+        range = resolveSafeInsertRange(el, liveOrRemembered);
       } else {
         let targetBlock = el.lastElementChild as HTMLElement | null;
         if (!targetBlock) {
@@ -840,7 +1034,6 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
         range.collapse(false);
       }
 
-      // 根级选区先包入 <p> 块，避免芯片裸插到 editorRef 顶层
       if (range.startContainer === el) {
         const p = document.createElement('p');
         const refNode = el.childNodes[range.startOffset] ?? null;
@@ -850,7 +1043,6 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
         range.collapse(true);
       }
 
-      // 删除目标块中占位 <br> 避免多余空行
       const parentEl = range.startContainer.nodeType === Node.TEXT_NODE
         ? range.startContainer.parentElement
         : (range.startContainer as HTMLElement);
@@ -869,7 +1061,6 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       range.deleteContents();
       range.insertNode(chip);
 
-      // 同步推进光标到芯片紧后方（不使用 requestAnimationFrame，彻底消除连点双芯片乱序）
       const afterRange = document.createRange();
       afterRange.setStartAfter(chip);
       afterRange.collapse(true);
@@ -878,17 +1069,20 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       sel?.addRange(afterRange);
       lastRangeRef.current = afterRange.cloneRange();
 
-      emitChange();
-    }, [context, emitChange, isEditable]);
+      emitChange({ forceNewHistory: true });
+    }, [context, emitChange, isEditable, onInsertVarOverride]);
 
     useImperativeHandle(ref, () => ({
       focus: () => editorRef.current?.focus(),
       insertBlock,
       insertVar,
-    }), [insertBlock, insertVar]);
+      undo,
+      redo,
+    }), [insertBlock, insertVar, redo, undo]);
 
     const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      const mod = event.ctrlKey || event.metaKey;
+      if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault();
         event.stopPropagation();
         onSaveShortcut?.();
@@ -900,6 +1094,22 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       }
 
       if (!isEditable) return;
+
+      if (mod && !event.altKey && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+        return;
+      }
+
+      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+        return;
+      }
 
       if (event.key === 'Tab') {
         event.preventDefault();
@@ -933,27 +1143,55 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       const el = editorRef.current;
       if (!el || !startEl) return;
 
-      const todoRow = startEl.closest('.lm-htpl-todo');
+      // 行首 Markdown 快捷输入：在普通段落内输入 `## ` / `### ` / `- ` / `- [ ] ` / `> ` 时即时转换
+      if (event.key === ' ' && range.collapsed) {
+        const plainP = startEl.closest('p') as HTMLElement | null;
+        if (
+          plainP
+          && plainP.parentNode === el
+          && !plainP.dataset.htplPrompt
+          && !plainP.querySelector('[data-tpl-var]')
+        ) {
+          const rawText = (plainP.textContent ?? '').replace(/\u200B/g, '');
+          let matchedKind: 'h2' | 'h3' | 'ul' | 'todo' | 'prompt' | null = null;
+          if (rawText === '##') matchedKind = 'h2';
+          else if (rawText === '###') matchedKind = 'h3';
+          else if (rawText === '-' || rawText === '*') matchedKind = 'ul';
+          else if (rawText === '- [ ]' || rawText === '[]') matchedKind = 'todo';
+          else if (rawText === '>') matchedKind = 'prompt';
+
+          if (matchedKind) {
+            event.preventDefault();
+            const { block, focusTarget } = buildBlockElement(matchedKind, '');
+            plainP.replaceWith(block);
+            lastRangeRef.current = focusEndOfElement(focusTarget).cloneRange();
+            emitChange({ forceNewHistory: true });
+            return;
+          }
+        }
+      }
+
+      const todoRow = startEl.closest('.lm-htpl-todo') as HTMLElement | null;
       if (todoRow && el.contains(todoRow)) {
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           const textSpan = todoRow.querySelector('.lm-htpl-todo__text');
           const hasChip = Boolean(textSpan?.querySelector('[data-tpl-var]'));
           const plain = (textSpan?.textContent ?? '').replace(/\u200B/g, '').trim();
-          const p = document.createElement('p');
-          p.appendChild(document.createElement('br'));
           if (!plain && !hasChip) {
+            // 空待办再按回车：自然退出待办列表变为普通段落
+            const p = document.createElement('p');
+            p.appendChild(document.createElement('br'));
             todoRow.replaceWith(p);
+            lastRangeRef.current = focusEndOfElement(p).cloneRange();
           } else {
-            todoRow.insertAdjacentElement('afterend', p);
+            // 非空待办按回车：连续创建下一条待办
+            const nextTodo = createTodoElement(false, '', context, false);
+            todoRow.insertAdjacentElement('afterend', nextTodo);
+            const nextText = (nextTodo.querySelector('.lm-htpl-todo__text') as HTMLElement | null) ?? nextTodo;
+            lastRangeRef.current = focusEndOfElement(nextText).cloneRange();
           }
-          const nextRange = document.createRange();
-          nextRange.setStart(p, 0);
-          nextRange.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(nextRange);
-          lastRangeRef.current = nextRange.cloneRange();
-          emitChange();
+          emitChange({ forceNewHistory: true });
           return;
         }
         if (event.key === 'Backspace') {
@@ -965,34 +1203,48 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
             const p = document.createElement('p');
             p.appendChild(document.createElement('br'));
             todoRow.replaceWith(p);
-            const nextRange = document.createRange();
-            nextRange.setStart(p, 0);
-            nextRange.collapse(true);
-            sel.removeAllRanges();
-            sel.addRange(nextRange);
-            lastRangeRef.current = nextRange.cloneRange();
-            emitChange();
+            lastRangeRef.current = focusEndOfElement(p).cloneRange();
+            emitChange({ forceNewHistory: true });
             return;
           }
         }
       }
 
-      const promptRow = startEl.closest('.lm-htpl-prompt');
-      if (promptRow && el.contains(promptRow) && event.key === 'Backspace') {
+      const headingRow = startEl.closest('h1, h2, h3, h4') as HTMLElement | null;
+      if (headingRow && headingRow.parentNode === el && event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const p = document.createElement('p');
+        p.appendChild(document.createElement('br'));
+        headingRow.insertAdjacentElement('afterend', p);
+        lastRangeRef.current = focusEndOfElement(p).cloneRange();
+        emitChange({ forceNewHistory: true });
+        return;
+      }
+
+      const promptRow = startEl.closest('.lm-htpl-prompt') as HTMLElement | null;
+      if (promptRow && el.contains(promptRow)) {
         const hasChip = Boolean(promptRow.querySelector('[data-tpl-var]'));
         const plain = (promptRow.textContent ?? '').replace(/\u200B/g, '').trim();
-        if (!plain && !hasChip) {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          const p = document.createElement('p');
+          p.appendChild(document.createElement('br'));
+          if (!plain && !hasChip) {
+            promptRow.replaceWith(p);
+          } else {
+            promptRow.insertAdjacentElement('afterend', p);
+          }
+          lastRangeRef.current = focusEndOfElement(p).cloneRange();
+          emitChange({ forceNewHistory: true });
+          return;
+        }
+        if (event.key === 'Backspace' && !plain && !hasChip) {
           event.preventDefault();
           const p = document.createElement('p');
           p.appendChild(document.createElement('br'));
           promptRow.replaceWith(p);
-          const nextRange = document.createRange();
-          nextRange.setStart(p, 0);
-          nextRange.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(nextRange);
-          lastRangeRef.current = nextRange.cloneRange();
-          emitChange();
+          lastRangeRef.current = focusEndOfElement(p).cloneRange();
+          emitChange({ forceNewHistory: true });
         }
       }
     };
@@ -1019,7 +1271,7 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
           sel?.removeAllRanges();
           sel?.addRange(nextRange);
           lastRangeRef.current = nextRange.cloneRange();
-          emitChange();
+          emitChange({ forceNewHistory: true });
         }
         return;
       }
@@ -1034,7 +1286,7 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
           row.dataset.checked = nextChecked ? 'true' : 'false';
           row.classList.toggle('is-done', nextChecked);
           todoToggle.setAttribute('aria-label', nextChecked ? '标记为未完成' : '标记为已完成');
-          emitChange();
+          emitChange({ forceNewHistory: true });
         }
         return;
       }
@@ -1088,48 +1340,57 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
       insertPlainTextWithTokens(el, targetRange, plain);
     };
 
+    const showFormatBar = toolbarMode === 'full';
+    const showVarsBar = toolbarMode === 'full' || toolbarMode === 'vars-only';
+
     return (
       <div className="lm-htpl-rich">
-        <div className="lm-htpl-toolbars" aria-label="模板排版与动态数据工具栏">
-          <div className="lm-htpl-toolbar">
-            <span className="lm-htpl-toolbar__label">插入结构</span>
-            {TEMPLATE_FORMAT_TOOLS.map((tool) => (
-              <button
-                key={tool.key}
-                type="button"
-                className="lm-htpl-tool-btn"
-                disabled={isToolDisabled}
-                data-testid={`home-template-fmt-${tool.key}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => insertBlock(tool.key)}
-              >
-                <FigmaIcon name={tool.icon} size={13} />
-                <span>{tool.label}</span>
-              </button>
-            ))}
+        {toolbarMode !== 'hidden' ? (
+          <div className="lm-htpl-toolbars" aria-label="模板排版与动态数据工具栏">
+            {showFormatBar ? (
+              <div className="lm-htpl-toolbar">
+                <span className="lm-htpl-toolbar__label">格式</span>
+                {TEMPLATE_FORMAT_TOOLS.map((tool) => (
+                  <button
+                    key={tool.key}
+                    type="button"
+                    className="lm-htpl-tool-btn"
+                    disabled={isFormatDisabled}
+                    data-testid={`home-template-fmt-${tool.key}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertBlock(tool.key)}
+                  >
+                    <FigmaIcon name={tool.icon} size={13} />
+                    <span>{tool.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {showVarsBar ? (
+              <div className="lm-htpl-toolbar" aria-label="动态数据芯片">
+                <span className="lm-htpl-toolbar__label">动态数据</span>
+                {JOURNAL_TEMPLATE_VARS.map((chip) => {
+                  const liveVal = getJournalTemplateVarValue(context, chip.key);
+                  return (
+                    <button
+                      key={chip.key}
+                      type="button"
+                      className="lm-htpl-var-btn"
+                      disabled={isVarDisabled}
+                      data-testid={`home-template-chip-${chip.key}`}
+                      title={liveVal ? `插入${chip.label}（当前值：${liveVal}）` : `插入${chip.label}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => insertVar(chip.key)}
+                    >
+                      <FigmaIcon name={TEMPLATE_VAR_ICON_MAP[chip.key]} size={12} />
+                      <span>{chip.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
-          <div className="lm-htpl-toolbar" aria-label="动态数据芯片">
-            <span className="lm-htpl-toolbar__label">动态芯片</span>
-            {JOURNAL_TEMPLATE_VARS.map((chip) => {
-              const liveVal = context[chip.key] ?? '';
-              return (
-                <button
-                  key={chip.key}
-                  type="button"
-                  className="lm-htpl-var-btn"
-                  disabled={isToolDisabled}
-                  data-testid={`home-template-chip-${chip.key}`}
-                  title={liveVal ? `插入${chip.label}（当前值：${liveVal}）` : `插入${chip.label}`}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => insertVar(chip.key)}
-                >
-                  <FigmaIcon name={TEMPLATE_VAR_ICON_MAP[chip.key]} size={12} />
-                  <span>{chip.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        ) : null}
 
         {showCanvas ? (
           <div
@@ -1181,3 +1442,10 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
     );
   },
 );
+
+const isPlainOrSingleConvertible = (
+  isPlainP: boolean,
+  isHeading: boolean,
+  isPrompt: boolean,
+  isTodo: boolean,
+): boolean => isPlainP || isHeading || isPrompt || isTodo;

@@ -62,6 +62,17 @@ import UserOptionsFocusTab from './settings/UserOptionsFocusTab';
 import UserOptionsAiTab from './settings/UserOptionsAiTab';
 import UserOptionsDataTab, { type DataOverviewCounts } from './settings/UserOptionsDataTab';
 import UserOptionsAboutTab from './settings/UserOptionsAboutTab';
+import HomeTemplateStudioModal from '../pages/home/HomeTemplateStudioModal';
+import {
+  buildJournalTemplateContextFromData,
+  dispatchJournalTemplatesChanged,
+  loadJournalTemplateStore,
+  SAMPLE_TEMPLATE_CONTEXT,
+  toPersistedJournalTemplateStore,
+  type JournalTemplateContext,
+  type JournalTemplateStore,
+} from '../services/dailyJournalTemplates';
+import { formatLogicalDate } from '../utils/logicalDate';
 import './settings/settings-paper.css';
 
 interface UserOptionsModalProps {
@@ -348,6 +359,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
   const [aiKeySaveError, setAiKeySaveError] = useState<string | null>(null);
   const [resetSessionToken, setResetSessionToken] = useState(0);
   const [resetDefaultsConfirmOpen, setResetDefaultsConfirmOpen] = useState(false);
+  const [templateStudioOpen, setTemplateStudioOpen] = useState(false);
+  const [templateStudioContext, setTemplateStudioContext] = useState<JournalTemplateContext>(SAMPLE_TEMPLATE_CONTEXT);
+  const [templateStudioTargetDate, setTemplateStudioTargetDate] = useState<string | undefined>(undefined);
 
   const aiModelDiscoveryRequestIdRef = useRef(0);
   const aiModelDiscoveryHandledKeyRef = useRef<string | null>(null);
@@ -2968,6 +2982,17 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
                   sectionRef={(node) => { sectionRefs.current.display = node; }}
                   onCommit={commitSettings}
                   onExternalZoomChange={handleExternalZoomChange}
+                  onOpenTemplateStudio={() => {
+                    const dayStartHour = activeSettings.schedule?.dayStartHour ?? 0;
+                    const todayText = formatLogicalDate(undefined, dayStartHour);
+                    setTemplateStudioTargetDate(todayText);
+                    setTemplateStudioOpen(true);
+                    void getDB().then((db) => {
+                      setTemplateStudioContext(buildJournalTemplateContextFromData(db, todayText));
+                    }).catch(() => {
+                      setTemplateStudioContext(SAMPLE_TEMPLATE_CONTEXT);
+                    });
+                  }}
                 />
 
                 <UserOptionsScheduleTab
@@ -3117,6 +3142,28 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           </p>
         </div>
       </PaperModal>
+      <HomeTemplateStudioModal
+        open={templateStudioOpen}
+        store={loadJournalTemplateStore(activeSettings.dailySummary?.journalTemplates)}
+        context={templateStudioContext}
+        targetDate={templateStudioTargetDate}
+        contextKind="settings"
+        entryMode="manage"
+        onSaveStore={async (nextStore: JournalTemplateStore) => {
+          const persisted = toPersistedJournalTemplateStore(nextStore);
+          dispatchJournalTemplatesChanged(nextStore);
+          commitSettings({
+            dailySummary: {
+              journalTemplates: {
+                ...persisted,
+                migratedFromLegacy: true,
+              },
+            },
+          }, { immediate: true });
+          return flushPendingSaves();
+        }}
+        onClose={() => setTemplateStudioOpen(false)}
+      />
     </PaperModal>
   );
 };

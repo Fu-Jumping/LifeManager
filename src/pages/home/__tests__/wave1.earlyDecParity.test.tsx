@@ -97,14 +97,14 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     expect(fallback.customTemplates).toHaveLength(1);
   });
 
-  it('A-02 & B-01: renders template studio preset copy/chip insert and apply choice dialog', async () => {
+  it('A-02 & B-01: renders template studio direct preset editing/chip insert and apply choice dialog', async () => {
     const onSaveStore = vi.fn(() => true);
     const onApplyTemplate = vi.fn();
     const initialStore = {
-      version: 1 as const,
+      version: 3 as const,
       customTemplates: [],
       defaultTemplateId: null,
-      autoApplyOnNewDay: true,
+      autoApplyOnNewDay: false,
     };
 
     render(
@@ -121,8 +121,6 @@ describe('Wave 1 early-Dec prototype parity (home & BUG-01)', () => {
     );
 
     expect(screen.getByTestId('home-template-dialog')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('home-template-duplicate-preset-btn'));
-    expect(onSaveStore).toHaveBeenCalledTimes(1);
     fireEvent.click(await screen.findByTestId('home-template-chip-focusDuration'));
     expect(screen.getByTestId('home-template-content-input').getAttribute('data-canonical-markdown')).toContain('{{focusDuration}}');
 

@@ -650,6 +650,16 @@ describe('Batch 3C — Daily Summary & Home', () => {
     it('does not lock failedAutoInitDatesRef permanently when auto-init fails due to external write lease', async () => {
       dbState.current = createEmptyDb({
         journals: {},
+        settings: mergeSettings({
+          dailySummary: {
+            journalTemplates: {
+              version: 3,
+              autoApplyOnNewDay: true,
+              defaultTemplateId: 'preset-morning-three',
+              customTemplates: [],
+            },
+          },
+        }),
       });
 
       const leaseError = Object.assign(new Error('只读观战模式：外部写入占用'), {

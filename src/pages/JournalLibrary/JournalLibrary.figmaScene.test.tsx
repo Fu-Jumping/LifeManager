@@ -305,7 +305,9 @@ describe('JournalLibrary prototype workbench scene', () => {
     await screen.findByTestId('notes-figma-scene');
 
     fireEvent.contextMenu(screen.getByText('2026-05-09'));
-    fireEvent.click(await screen.findByText('套用日记模板'));
+    const submenuTrigger = await screen.findByText('套用日记模板');
+    fireEvent.mouseEnter(submenuTrigger);
+    fireEvent.click(await screen.findByText('我的默认模板（默认）'));
 
     await waitFor(() => {
       expect(hookState.openFile).toHaveBeenCalledWith(otherFile);

@@ -1,7 +1,7 @@
 import React, { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { App, Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { DSButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon, getSidebarToggleIconName } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import type { AppSettings, DBData } from '../../types';
 import CustomLoading from '../../components/CustomLoading';
@@ -11,15 +11,15 @@ import { formatClockTimeByHourCycle, formatDate } from '../../utils/dateFormatti
 import { useDailyJournalTemplates } from '../../hooks/useDailyJournalTemplates';
 import {
   buildJournalTemplateContextFromData,
-  createCustomTemplate,
   findJournalTemplateById,
   getOrderedQuickTemplates,
   resolveJournalTemplateVariables,
+  setAutoApplyOnNewDay,
   type JournalTemplateContext,
 } from '../../services/dailyJournalTemplates';
 import { countMarkdownVisibleChars } from '../../utils/markdownPlainText';
 import HomeTemplateApplyModal from '../home/HomeTemplateApplyModal';
-import HomeTemplateStudioModal from '../home/HomeTemplateStudioModal';
+import HomeTemplateStudioModal, { type HomeTemplateDraftSeed } from '../home/HomeTemplateStudioModal';
 import PrototypeFileTree, { type JournalTreeMenuHandlers } from '../Notes/components/FileSidebar/PrototypeFileTree';
 import {
   getDisplayModeLabel,
@@ -157,8 +157,14 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [dbSnapshot, setDbSnapshot] = useState<DBData | null>(null);
   const [templateStudioOpen, setTemplateStudioOpen] = useState(false);
   const [studioInitialTemplateId, setStudioInitialTemplateId] = useState<string | null>(null);
+  const [studioInitialDraft, setStudioInitialDraft] = useState<HomeTemplateDraftSeed | null>(null);
   const [studioTargetFile, setStudioTargetFile] = useState<string | null>(null);
   const [studioTargetDate, setStudioTargetDate] = useState<string | null>(null);
+  const [journalUndoState, setJournalUndoState] = useState<{
+    path: string;
+    previousContent: string;
+    message: string;
+  } | null>(null);
   const [pendingTemplateApply, setPendingTemplateApply] = useState<{
     targetFile: string;
     targetDate: string;
@@ -247,7 +253,6 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const sidebarWidthRef = useRef(sidebarWidth);
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
   const todayActionLockRef = useRef(false);
-  const savingTemplateRef = useRef(false);
   const treeScrollbar = useTransientScrollbar();
 
   const refreshDbSnapshot = useCallback(async (): Promise<DBData | null> => {
@@ -573,15 +578,22 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   );
 
   const resolveAutoApplyTodayTemplate = useCallback(async (targetDate?: string): Promise<string> => {
+    const resolvedDate = targetDate ?? resolvedTodayDate;
+    const freshDb = (await refreshDbSnapshot()) ?? dbSnapshot;
+    // 若当日在主库已有记录（例如用户在每日总结中刻意清空成空白），绝不重新灌回模板
+    if (freshDb?.journals && Object.prototype.hasOwnProperty.call(freshDb.journals, resolvedDate)) {
+      return '';
+    }
     if (!templateStore.autoApplyOnNewDay || !templateStore.defaultTemplateId) {
       return '';
     }
     const defaultTpl = findJournalTemplateById(templateStore, templateStore.defaultTemplateId);
-    if (!defaultTpl || !defaultTpl.content.trim()) {
+    if (!defaultTpl || defaultTpl.isHidden || !defaultTpl.content.trim()) {
       return '';
     }
-    return resolveTemplateForDate(defaultTpl.content, targetDate ?? resolvedTodayDate, { forceFreshDb: true });
-  }, [resolveTemplateForDate, resolvedTodayDate, templateStore]);
+    const ctx = buildJournalTemplateContextFromData(freshDb, resolvedDate);
+    return resolveJournalTemplateVariables(defaultTpl.content, ctx);
+  }, [dbSnapshot, refreshDbSnapshot, resolvedTodayDate, templateStore]);
 
   const handleOpenToday = async () => {
     if (todayActionLockRef.current || isCreatingTodayJournal) {
@@ -644,6 +656,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       existingContent: string,
       resolvedContent: string,
       mode: 'append' | 'replace',
+      templateName?: string,
     ) => {
       const nextContent = mode === 'append' && existingContent.trim().length > 0
         ? `${existingContent}${
@@ -659,17 +672,59 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         messageApi.warning('未能写入目标日记，请确认当前已切换至该日记后再试');
         return false;
       }
+      const label = templateName ? `模板「${templateName}」` : '日记模板';
+      setJournalUndoState({
+        path: targetFile,
+        previousContent: existingContent,
+        message: mode === 'append' && existingContent.trim().length > 0
+          ? `已将${label}追加到末尾`
+          : `已套用${label}`,
+      });
       if (mode === 'append' && existingContent.trim().length > 0) {
-        messageApi.success('已将日记模板追加到末尾');
+        messageApi.success(`已将${label}追加到末尾`);
       } else if (existingContent.trim().length > 0) {
-        messageApi.success('已用模板替换当前内容');
+        messageApi.success(`已用${label}替换当前内容`);
       } else {
-        messageApi.success('已套用日记模板');
+        messageApi.success(`已套用${label}`);
       }
       return true;
     },
     [messageApi, updateDraft],
   );
+
+  const handleUndoTemplateApply = useCallback(() => {
+    if (!journalUndoState) return;
+    if (isExternalLeaseLocked) return;
+    const restored = updateDraft(journalUndoState.path, journalUndoState.previousContent);
+    setJournalUndoState(null);
+    if (restored) {
+      messageApi.success('已恢复套用前的内容');
+    }
+  }, [isExternalLeaseLocked, journalUndoState, messageApi, updateDraft]);
+
+  const handleToggleAutoApplyTemplate = useCallback(async (nextEnabled: boolean) => {
+    if (isExternalLeaseLocked) return;
+    const nextStore = setAutoApplyOnNewDay(templateStore, nextEnabled);
+    if (nextEnabled && !nextStore.defaultTemplateId) {
+      messageApi.warning('暂无可用模板，请先在模板库中新建或恢复模板');
+      setStudioInitialDraft(null);
+      setTemplateStudioOpen(true);
+      return;
+    }
+    const ok = await saveTemplateStore(nextStore);
+    if (!ok) {
+      messageApi.error('更新自动套用设置失败，请重试');
+      return;
+    }
+    if (nextEnabled) {
+      const defaultTpl = findJournalTemplateById(nextStore, nextStore.defaultTemplateId);
+      messageApi.success(defaultTpl
+        ? `已开启新的一天自动套用（默认：${defaultTpl.name}）`
+        : '已开启新的一天自动套用');
+    } else {
+      messageApi.success('已关闭自动套用，新的一天将空白开始');
+    }
+  }, [isExternalLeaseLocked, messageApi, saveTemplateStore, templateStore]);
 
   const openTemplateApplyFlow = useCallback(
     async (
@@ -680,14 +735,14 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       const targetDate = getBasename(targetFile).replace(/\.md$/i, '') || resolvedTodayDate;
       const chosenTemplate = templateSpec
         ?? findJournalTemplateById(templateStore, templateStore.defaultTemplateId)
-        ?? getOrderedQuickTemplates(templateStore, 1)[0]
         ?? null;
 
       if (!chosenTemplate || !chosenTemplate.content.trim()) {
-        messageApi.info('还没有可用的日记模板，请先在模板库中新建或选择预设');
+        messageApi.info(chosenTemplate ? '当前模板内容为空，请先编辑后再套用' : '请先在模板库中选择要套用的模板');
         setStudioTargetFile(targetFile);
         setStudioTargetDate(targetDate);
         setStudioInitialTemplateId(null);
+        setStudioInitialDraft(null);
         setTemplateStudioOpen(true);
         return;
       }
@@ -713,7 +768,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         : targetContent;
 
       if (latestContent.trim().length === 0) {
-        executeApplyJournalTemplate(targetFile, latestContent, resolvedContent, 'replace');
+        executeApplyJournalTemplate(targetFile, latestContent, resolvedContent, 'replace', chosenTemplate.name);
         return;
       }
       if (latestContent === resolvedContent) {
@@ -733,7 +788,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   );
 
   const handleOpenTemplateStudio = useCallback(
-    (targetFile?: string | null, initialTemplateId?: string | null) => {
+    (
+      targetFile?: string | null,
+      initialTemplateId?: string | null,
+      initialDraft?: HomeTemplateDraftSeed | null,
+    ) => {
       const resolvedFile = targetFile ?? activeFile;
       const resolvedDate = resolvedFile
         ? (getBasename(resolvedFile).replace(/\.md$/i, '') || resolvedTodayDate)
@@ -742,6 +801,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       setStudioTargetFile(resolvedFile ?? null);
       setStudioTargetDate(resolvedDate);
       setStudioInitialTemplateId(initialTemplateId ?? null);
+      setStudioInitialDraft(initialDraft ?? null);
       setTemplateStudioOpen(true);
     },
     [activeFile, refreshDbSnapshot, resolvedTodayDate],
@@ -765,8 +825,21 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
   };
 
+  const visibleQuickTemplates = useMemo(
+    () => getOrderedQuickTemplates(templateStore, 0),
+    [templateStore],
+  );
+
   const journalMenuHandlers: JournalTreeMenuHandlers = useMemo(() => ({
-    onApplyTemplate: (targetPath: string) => {
+    templateOptions: visibleQuickTemplates.map((tpl) => ({
+      id: tpl.id,
+      name: tpl.name,
+      isDefault: tpl.id === templateStore.defaultTemplateId,
+    })),
+    onManageTemplates: (targetPath: string) => {
+      handleOpenTemplateStudio(targetPath);
+    },
+    onApplyTemplate: (targetPath: string, templateId?: string) => {
       void (async () => {
         // TPL-22: 严格校验 openFile 返回值；切文件失败时立刻阻断并禁止弹出假成功提示。
         if (!activeFile || !isSamePath(activeFile, targetPath)) {
@@ -778,7 +851,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         }
         const content = await readJournalTextForPath(targetPath);
         if (content === null) return;
-        await openTemplateApplyFlow(targetPath, content);
+        const picked = templateId ? findJournalTemplateById(templateStore, templateId) : null;
+        await openTemplateApplyFlow(
+          targetPath,
+          content,
+          picked ? { name: picked.name, content: picked.content } : undefined,
+        );
       })();
     },
     onSelectMood: (targetPath: string, mood: JournalMood) => {
@@ -838,30 +916,20 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       })();
     },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [activeFile, fileContent, openFile, openTemplateApplyFlow, reveal, updateJournalMeta]);
+  }), [activeFile, fileContent, handleOpenTemplateStudio, openFile, openTemplateApplyFlow, reveal, templateStore, updateJournalMeta, visibleQuickTemplates]);
 
-  const handleSaveTemplate = async () => {
-    if (!activeFile || savingTemplateRef.current) return;
+  const handleSaveTemplate = () => {
+    if (!activeFile) return;
     if (!fileContent.trim()) {
-      messageApi.warning('当前日记正文为空，无法保存为空模板');
+      messageApi.warning('当前日记正文为空，无法存为模板');
       return;
     }
-    savingTemplateRef.current = true;
-    try {
-      const { store: nextStore, created } = createCustomTemplate(templateStore, {
-        name: `${activeJournalDate || resolvedTodayDate} 日记模板`,
-        content: fileContent,
-      });
-      const ok = await saveTemplateStore(nextStore);
-      if (!ok) {
-        messageApi.error('保存日记模板失败，请稍后重试');
-        return;
-      }
-      messageApi.success(`已存为新模板「${created.name}」`);
-      handleOpenTemplateStudio(activeFile, created.id);
-    } finally {
-      savingTemplateRef.current = false;
-    }
+    const labelDate = activeJournalDate || resolvedTodayDate;
+    handleOpenTemplateStudio(activeFile, null, {
+      name: `${labelDate} 模板`,
+      content: fileContent,
+      sourceLabel: `${labelDate} 日记`,
+    });
   };
 
   const handleCreateTodayJournal = async () => {
@@ -1480,15 +1548,23 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   <Dropdown
                     menu={{
                       items: [
-                        ...getOrderedQuickTemplates(templateStore, 6).map((tpl) => ({
-                          key: `tpl:${tpl.id}`,
-                          label: tpl.id === templateStore.defaultTemplateId
-                            ? `${tpl.name}（默认）`
-                            : tpl.name,
-                        })),
+                        ...(visibleQuickTemplates.length > 0
+                          ? visibleQuickTemplates.map((tpl) => ({
+                              key: `tpl:${tpl.id}`,
+                              label: tpl.id === templateStore.defaultTemplateId
+                                ? `${tpl.name}（默认）`
+                                : tpl.name,
+                            }))
+                          : [{ key: 'empty-hint', label: '暂无可用模板', disabled: true }]),
                         { type: 'divider' as const },
-                        { key: 'save-as-template', label: '存为模板' },
-                        { key: 'manage-templates', label: '管理模板' },
+                        {
+                          key: 'toggle-auto-apply',
+                          label: templateStore.autoApplyOnNewDay
+                            ? '新的一天自动套用：已开启'
+                            : '新的一天自动套用：已关闭',
+                        },
+                        { key: 'save-as-template', label: '将当前内容存为模板…' },
+                        { key: 'manage-templates', label: '管理模板库…' },
                       ],
                       onClick: ({ key }: { key: string }) => {
                         if (key.startsWith('tpl:') && activeFile) {
@@ -1501,8 +1577,12 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                           }
                           return;
                         }
+                        if (key === 'toggle-auto-apply') {
+                          void handleToggleAutoApplyTemplate(!templateStore.autoApplyOnNewDay);
+                          return;
+                        }
                         if (key === 'save-as-template') {
-                          void handleSaveTemplate();
+                          handleSaveTemplate();
                           return;
                         }
                         if (key === 'manage-templates') {
@@ -1600,6 +1680,48 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
               {conflictBannerNode}
 
+              {journalUndoState && activeFile && isSamePath(journalUndoState.path, activeFile) ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  data-testid="journal-library-undo-bar"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '7px 16px',
+                    borderBottom: '1px solid var(--lm-paper-accent-line)',
+                    background: 'var(--lm-paper-accent-soft)',
+                    color: 'var(--lm-paper-text)',
+                    fontSize: 13,
+                    flexShrink: 0,
+                  }}
+                >
+                  <span>{journalUndoState.message}</span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <DSButton
+                      htmlType="button"
+                      size="sm"
+                      intent="themed"
+                      mode="outlined"
+                      icon="undo"
+                      data-testid="journal-library-undo-btn"
+                      onClick={handleUndoTemplateApply}
+                    >
+                      撤销
+                    </DSButton>
+                    <DSGhostButton
+                      size="sm"
+                      iconOnly
+                      aria-label="关闭撤销提示"
+                      icon={<FigmaIcon name="close" size={12} />}
+                      onClick={() => setJournalUndoState(null)}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
               <Suspense fallback={journalEditorLoadingFallback}>
                 <MdxEditorWrapper
                   key={activeFile}
@@ -1615,6 +1737,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                     if (isExternalLeaseLocked) {
                       return;
                     }
+                    setJournalUndoState((prev) => (prev && isSamePath(prev.path, activeFile) ? null : prev));
                     const hadText = fileContent.trim().length > 0;
                     const isNowEmpty = markdown.trim().length === 0;
                     if (!isNowEmpty) {
@@ -1765,7 +1888,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         context={buildJournalTemplateContextFromData(dbSnapshot, studioTargetDate ?? (activeJournalDate || resolvedTodayDate)) as JournalTemplateContext}
         targetDate={studioTargetDate ?? (activeJournalDate || resolvedTodayDate)}
         contextKind="journal-library"
+        entryMode="manage"
         initialActiveTemplateId={studioInitialTemplateId}
+        initialDraft={studioInitialDraft}
         onSaveStore={saveTemplateStore}
         onApplyTemplate={(tpl) => {
           const targetFile = studioTargetFile ?? activeFile;
@@ -1774,6 +1899,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             return;
           }
           setTemplateStudioOpen(false);
+          setStudioInitialDraft(null);
           void (async () => {
             if (!activeFile || !isSamePath(activeFile, targetFile)) {
               const opened = await openFile(targetFile);
@@ -1787,7 +1913,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             await openTemplateApplyFlow(targetFile, content, tpl);
           })();
         }}
-        onClose={() => setTemplateStudioOpen(false)}
+        onClose={() => {
+          setTemplateStudioOpen(false);
+          setStudioInitialDraft(null);
+        }}
       />
 
       <HomeTemplateApplyModal
@@ -1809,6 +1938,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             latestExisting,
             payload.resolvedContent,
             'append',
+            payload.templateName,
           );
         }}
         onReplace={() => {
@@ -1823,6 +1953,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             latestExisting,
             payload.resolvedContent,
             'replace',
+            payload.templateName,
           );
         }}
         onCancel={() => setPendingTemplateApply(null)}

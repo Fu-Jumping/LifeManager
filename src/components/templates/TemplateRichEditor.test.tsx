@@ -1,16 +1,19 @@
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { TemplateRichEditor } from './TemplateRichEditor';
+import { TemplateMarkdownPreview, TemplateRichEditor } from './TemplateRichEditor';
 
-describe('TemplateRichEditor (LM-083)', () => {
+describe('TemplateRichEditor (LM-083 + Redesign)', () => {
   const context = {
     date: '2026-05-10',
     doneTasks: '3',
+    pendingTasks: '1 项（写测试）',
     focusDuration: '2 小时',
     sleepSummary: '7h30m',
     waterSummary: '1500ml',
+    habitsSummary: '2/3 项',
+    dietSummary: '2 餐',
   };
 
   it('splits multi-line paste into separate blocks and inserts drop text safely', () => {
@@ -45,7 +48,6 @@ describe('TemplateRichEditor (LM-083)', () => {
     expect(editable.querySelectorAll('[data-tpl-var] [data-tpl-var]')).toHaveLength(0);
     expect(onChange).toHaveBeenCalled();
 
-    // 触发安全拖放：不得嵌套芯片或报错
     fireEvent.dragOver(editable);
     fireEvent.drop(editable, {
       clientX: 0,
@@ -120,5 +122,76 @@ describe('TemplateRichEditor (LM-083)', () => {
     const paragraphs = Array.from(editable.querySelectorAll('p')).map((p) => p.textContent);
     expect(paragraphs).toContain('#复盘标签');
     expect(paragraphs).toContain('##### 五级标题原文');
+  });
+
+  it('converts active paragraph without inserting fake placeholder text, continues todo on Enter, and supports Ctrl+Z undo', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <TemplateRichEditor
+        value="今天要完成"
+        context={context}
+        onChange={onChange}
+      />,
+    );
+
+    const editable = container.querySelector('[contenteditable="true"]') as HTMLElement;
+    const p = editable.querySelector('p')!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    // Click H3 converts current paragraph in-place without inserting fake text
+    fireEvent.click(screen.getByTestId('home-template-fmt-h3'));
+    expect(editable.querySelector('h3')).toHaveTextContent('今天要完成');
+    expect(editable.textContent).not.toContain('新小节标题');
+
+    // Click Todo converts to todo item preserving text
+    fireEvent.click(screen.getByTestId('home-template-fmt-todo'));
+    expect(editable.querySelectorAll('.lm-htpl-todo')).toHaveLength(1);
+    expect(editable.querySelector('.lm-htpl-todo__text')).toHaveTextContent('今天要完成');
+
+    // Press Enter on non-empty todo creates a second empty todo row
+    fireEvent.keyDown(editable, { key: 'Enter' });
+    expect(editable.querySelectorAll('.lm-htpl-todo')).toHaveLength(2);
+
+    // Press Enter on the newly created empty todo exits back to <p>
+    fireEvent.keyDown(editable, { key: 'Enter' });
+    expect(editable.querySelectorAll('.lm-htpl-todo')).toHaveLength(1);
+    expect(editable.querySelectorAll('p')).toHaveLength(1);
+
+    // Insert dynamic chip then Ctrl+Z undoes it
+    fireEvent.click(screen.getByTestId('home-template-chip-habitsSummary'));
+    expect(editable.querySelector('[data-tpl-var="habitsSummary"]')).not.toBeNull();
+    fireEvent.keyDown(editable, { key: 'z', ctrlKey: true });
+    expect(editable.querySelector('[data-tpl-var="habitsSummary"]')).toBeNull();
+  });
+
+  it('supports hiding toolbar in preview mode and highlighting dynamic variables in TemplateMarkdownPreview', () => {
+    const { container } = render(
+      <TemplateRichEditor
+        value="## {{date}}"
+        context={context}
+        toolbarMode="hidden"
+        showCanvas={false}
+        onChange={vi.fn()}
+        renderContent={(
+          <TemplateMarkdownPreview
+            markdown={'## {{date}}\n- 习惯：{{habitsSummary}}'}
+            highlightContext={context}
+            dataTestId="highlighted-preview"
+          />
+        )}
+      />,
+    );
+
+    expect(container.querySelector('.lm-htpl-toolbars')).toBeNull();
+    const preview = screen.getByTestId('highlighted-preview');
+    const marks = preview.querySelectorAll('mark.lm-htpl-preview-var');
+    expect(marks).toHaveLength(2);
+    expect(marks[0]).toHaveTextContent('2026-05-10');
+    expect(marks[1]).toHaveTextContent('2/3 项');
   });
 });

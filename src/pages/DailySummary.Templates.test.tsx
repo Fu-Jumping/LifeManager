@@ -91,6 +91,57 @@ describe('DailySummary templates with real BlockEditor (no editor mock)', () => 
     }
   });
 
+  it('defaults to blank on a clean database (no forced evening-review auto-apply) and blocks applying empty custom templates', async () => {
+    getDbMock.mockResolvedValueOnce(makeDb({ journals: {} }));
+    const view = render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+    await screen.findByTestId('home-journal-card');
+    expect(upsertEntryMock).not.toHaveBeenCalled();
+
+    // Open template dropdown -> exposes 1-click auto-apply toggle
+    fireEvent.click(screen.getByTestId('home-journal-template'));
+    expect(await screen.findByText('新的一天自动套用：已关闭')).toBeInTheDocument();
+    view.unmount();
+
+    // Applying an empty custom template onto an empty journal must NOT write or report success
+    getDbMock.mockResolvedValueOnce(
+      makeDb({
+        journals: {},
+        settings: mergeSettings({
+          dailySummary: {
+            journalTemplates: {
+              version: 3,
+              customTemplates: [
+                {
+                  id: 'tpl-empty',
+                  name: '空白自定义模板',
+                  content: '   ',
+                  isPreset: false,
+                  updatedAt: '2026-12-27T00:00:00.000Z',
+                },
+              ],
+              defaultTemplateId: null,
+              autoApplyOnNewDay: false,
+              migratedFromLegacy: true,
+            },
+          },
+        }),
+      }),
+    );
+    render(
+      <AntdApp>
+        <DailySummary />
+      </AntdApp>,
+    );
+    await screen.findByTestId('home-journal-card');
+    fireEvent.click(screen.getByTestId('home-journal-template'));
+    fireEvent.click(await screen.findByText('空白自定义模板'));
+    expect(upsertEntryMock).not.toHaveBeenCalled();
+  });
+
   it('does not persist ghost empty journal rows when autoApplyOnNewDay is false or skip flag is set', async () => {
     getDbMock.mockResolvedValueOnce(
       makeDb({

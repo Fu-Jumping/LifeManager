@@ -417,12 +417,12 @@ describe('HomeSummaryScene layout', () => {
 
     const moreBtn = screen.getByTestId('home-journal-more');
     expect(moreBtn).not.toBeDisabled();
+    expect(screen.getByTestId('home-journal-template')).toBeDisabled();
     fireEvent.click(moreBtn);
     const exportItem = await screen.findByText('导出图片');
     const clearItem = screen.getByText('清空内容').closest('[role="menuitem"]');
-    const templateItem = screen.getByText('模板设置').closest('[role="menuitem"]');
     expect(clearItem).toHaveAttribute('aria-disabled', 'true');
-    expect(templateItem).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText('模板设置')).not.toBeInTheDocument();
     fireEvent.click(exportItem);
     expect(onExport).toHaveBeenCalledTimes(1);
     expect(onClear).not.toHaveBeenCalled();

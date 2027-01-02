@@ -31,7 +31,7 @@ export const USER_OPTIONS_NAV_GROUPS: ReadonlyArray<ReadonlyArray<UserOptionsNav
       key: 'display',
       label: '外观',
       icon: 'palette',
-      keywords: '外观 显示设置 深色 浅色 暖炭 昼夜自动 跟随系统 主题色 强调色 晨雾 朝阳 晴空 翠叶 暮光 沃土 流转 缩放 比例 每日总结 板块',
+      keywords: '外观 显示设置 深色 浅色 暖炭 昼夜自动 跟随系统 主题色 强调色 晨雾 朝阳 晴空 翠叶 暮光 沃土 流转 缩放 比例 每日总结 板块 记录模板 日记模板 模板 自动套用 空白开始 默认模板',
     },
     {
       key: 'schedule',
@@ -128,6 +128,8 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItemSpec[] = [
   { id: 'sum-progress', section: 'display', group: 'daily-summary', keywords: '外观 每日总结显示板块 每日总结 板块 项目进度 进度 显示 隐藏' },
   { id: 'sum-habits', section: 'display', group: 'daily-summary', keywords: '外观 每日总结显示板块 每日总结 板块 习惯打卡 习惯 显示 隐藏' },
   { id: 'sum-tomorrow', section: 'display', group: 'daily-summary', keywords: '外观 每日总结显示板块 每日总结 板块 明日计划 计划 显示 隐藏' },
+  { id: 'sum-template-auto', section: 'display', group: 'daily-summary-templates', keywords: '外观 每日记录模板 记录模板 日记模板 模板 新的一天自动套用 自动套用 空白开始 不套模板 关闭模板' },
+  { id: 'sum-template-default', section: 'display', group: 'daily-summary-templates', keywords: '外观 每日记录模板 记录模板 日记模板 模板 默认模板 预设 晚间复盘 晨间三件事 管理模板库' },
 
   // 时间与日程
   { id: 'schedule-range', section: 'schedule', group: 'schedule-rules', keywords: '时间与日程 日程与换日规则 时间 日程 周历显示范围 周历 显示范围 开始时间 结束时间 课表' },

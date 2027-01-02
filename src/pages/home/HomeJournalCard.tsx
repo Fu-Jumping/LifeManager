@@ -171,6 +171,8 @@ type HomeJournalCardProps = {
   readOnly?: boolean;
   targetDate?: string;
   templateMenuItems?: JournalTemplateItem[];
+  defaultTemplateId?: string | null;
+  autoApplyOnNewDay?: boolean;
   clearConfirmOpen?: boolean;
   undoBanner?: HomeJournalUndoBanner | null;
   conflictBanner?: HomeJournalConflictBanner | null;
@@ -182,6 +184,7 @@ type HomeJournalCardProps = {
   onCancelClear?: () => void;
   onTemplate: (targetDate?: string) => void;
   onQuickApplyTemplate?: (template: JournalTemplateItem) => void;
+  onToggleAutoApplyTemplate?: (nextEnabled: boolean) => void;
   onSaveCurrentJournalAsTemplate?: (targetDate?: string) => void;
 };
 
@@ -191,6 +194,8 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   readOnly = false,
   targetDate,
   templateMenuItems = [],
+  defaultTemplateId = null,
+  autoApplyOnNewDay = false,
   clearConfirmOpen = false,
   undoBanner = null,
   conflictBanner = null,
@@ -202,29 +207,42 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
   onCancelClear,
   onTemplate,
   onQuickApplyTemplate,
+  onToggleAutoApplyTemplate,
   onSaveCurrentJournalAsTemplate,
 }) => {
   const menuItems = useMemo(() => [
     { key: 'export', label: '导出图片' },
-    ...(onSaveCurrentJournalAsTemplate
-      ? [{ key: 'save-as-template', label: '将当前内容存为新模板', disabled: readOnly }]
-      : []),
-    { key: 'template', label: '模板设置', disabled: readOnly },
     { key: 'clear', label: '清空内容', disabled: readOnly },
-  ], [onSaveCurrentJournalAsTemplate, readOnly]);
+  ], [readOnly]);
 
   const templateDropdownItems = useMemo(() => [
-    ...templateMenuItems.map((item) => ({
-      key: `apply:${item.id}`,
-      label: `套用：${item.name}`,
-      disabled: readOnly,
-    })),
-    ...(templateMenuItems.length > 0 ? [{ type: 'divider' as const }] : []),
+    ...(templateMenuItems.length > 0
+      ? templateMenuItems.map((item) => ({
+          key: `apply:${item.id}`,
+          label: item.id === defaultTemplateId ? `${item.name}（默认）` : item.name,
+          disabled: readOnly,
+        }))
+      : [{ key: 'empty-hint', label: '暂无可用模板', disabled: true }]),
+    { type: 'divider' as const },
+    ...(onToggleAutoApplyTemplate
+      ? [{
+          key: 'toggle-auto-apply',
+          label: autoApplyOnNewDay ? '新的一天自动套用：已开启' : '新的一天自动套用：已关闭',
+          disabled: readOnly,
+        }]
+      : []),
     ...(onSaveCurrentJournalAsTemplate
-      ? [{ key: 'save-as-template', label: '将当前内容存为新模板', disabled: readOnly }]
+      ? [{ key: 'save-as-template', label: '将当前内容存为模板…', disabled: readOnly }]
       : []),
     { key: 'manage', label: '管理模板库…', disabled: readOnly },
-  ], [onSaveCurrentJournalAsTemplate, readOnly, templateMenuItems]);
+  ], [
+    autoApplyOnNewDay,
+    defaultTemplateId,
+    onSaveCurrentJournalAsTemplate,
+    onToggleAutoApplyTemplate,
+    readOnly,
+    templateMenuItems,
+  ]);
 
   const previewBlocks = useMemo(() => {
     if (!modalOpen || !view.value.trim()) return [];
@@ -276,6 +294,10 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
                 onClick: ({ key }) => {
                   if (key === 'manage') {
                     onTemplate(targetDate);
+                    return;
+                  }
+                  if (key === 'toggle-auto-apply') {
+                    onToggleAutoApplyTemplate?.(!autoApplyOnNewDay);
                     return;
                   }
                   if (key === 'save-as-template') {
@@ -334,9 +356,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
               onClick: ({ key }) => {
                 if (key === 'export') onExport();
                 if (readOnly) return;
-                if (key === 'save-as-template') onSaveCurrentJournalAsTemplate?.(targetDate);
                 if (key === 'clear') onClear();
-                if (key === 'template') onTemplate(targetDate);
               },
             }}
           >
