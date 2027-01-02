@@ -717,7 +717,7 @@ if (unpackedResourcesDirs.length === 0) {
           /^build\/Release\/.*\.node$/i.test(rel),
         );
         const betterSqlite3PrebuildNodes = unpackedBetterSqlite3NodeFiles.filter((rel) =>
-          /^prebuilds\/[^/]+\/.*\.node$/i.test(rel),
+          /^prebuilds\/(?:[^/]+\/)*[^/]+\.node$/i.test(rel),
         );
         const betterSqlite3PlatformMatch =
           betterSqlite3NativeUnpacked
@@ -725,9 +725,13 @@ if (unpackedResourcesDirs.length === 0) {
           && (
             betterSqlite3BuildReleaseNodes.length > 0
             || expectedTargets.every((target) =>
-              betterSqlite3PrebuildNodes.some((rel) =>
-                rel.toLowerCase().startsWith(`prebuilds/${target}/`),
-              ),
+              betterSqlite3PrebuildNodes.some((rel) => {
+                const lower = rel.toLowerCase();
+                return (
+                  lower === `prebuilds/${target}.node`
+                  || lower.startsWith(`prebuilds/${target}/`)
+                );
+              }),
             )
           );
 
