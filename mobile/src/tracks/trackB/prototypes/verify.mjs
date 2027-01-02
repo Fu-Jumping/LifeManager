@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import './verify-options.mjs'
 import { anchorDate, anchorTime } from './testClock.mjs'
 
 const cache = process.env.npm_config_cache || process.env.NPM_CONFIG_CACHE || resolve(process.env.LOCALAPPDATA || '.', 'npm-cache')
@@ -72,7 +73,7 @@ async function openPage(number, width = 390, height = 844) {
     }
     return route.continue()
   })
-  await page.goto(base + (number ? '?route='+number : ''),{waitUntil:'networkidle'})
+  await page.goto(base + (number ? '?route='+number : '?route=all'),{waitUntil:'networkidle'})
   await page.locator('.home-surface').first().waitFor()
   await page.evaluate(() => document.fonts.ready)
   for (const phone of await page.locator('.phone').all()) {

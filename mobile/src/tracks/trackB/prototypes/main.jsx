@@ -15,4 +15,9 @@ import './poster.css'
 import './study/study.css'
 import './study/ambient.css'
 
+import './study/navigation.css'
+import './study/overview.css'
+import './study/sections.css'
+import './study/preferences.css'
+
 createRoot(document.getElementById('root')).render(<App />)

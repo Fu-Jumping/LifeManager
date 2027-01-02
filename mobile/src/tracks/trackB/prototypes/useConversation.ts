@@ -28,7 +28,7 @@ export function useConversation(db: DBData, date: string, replace: (db: DBData) 
     const letters = Array.from(stream.text)
     let count = 0
     const tick = window.setInterval(() => {
-      count += Math.max(2, Math.ceil(letters.length / 35))
+      count += db.settings?.ai?.enableStreaming === false ? letters.length : Math.max(2, Math.ceil(letters.length / 35))
       const finished = count >= letters.length
       const next: Message = finished ? stream : { ...stream, text: letters.slice(0, count).join(''), status: 'streaming' }
       setThreads(all => all.map(t => t.id !== stream.sessionId ? t : {
@@ -41,7 +41,7 @@ export function useConversation(db: DBData, date: string, replace: (db: DBData) 
       }
     }, 30)
     return () => window.clearInterval(tick)
-  }, [stream])
+  }, [stream, db.settings?.ai?.enableStreaming])
 
   function send() {
     if (sending.current || !canSend) return

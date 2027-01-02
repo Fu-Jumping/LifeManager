@@ -49,7 +49,7 @@ async function loadSampleNotes() {
 function Notes() {
   const { db, d, open } = usePreview()
   const [notes, setNotes] = useState<MobileNoteDocument[]>([])
-  const [tab, select] = useState(0)
+  const [tab, select] = useState(usePreview().page==='notebook'?1:0)
   useEffect(() => { void loadSampleNotes().then(setNotes) }, [])
   return <><SubHeader title="笔记与日记库"/><div className="content notes">
     <div className="segment view-switch"><button onClick={() => select(0)} aria-pressed={!tab}>日记库</button>
@@ -95,10 +95,10 @@ export function Records() {
   const { page } = usePreview()
   switch (page) {
     case 'tasks': return <TasksPage/>
-    case 'health': return <HealthPage/>
+    case 'meals': case 'sleep': case 'health': return <HealthPage/>
     case 'habits': case 'projects': return <Projects/>
     case 'calendar': return <Calendar/>
-    case 'notes': return <Notes/>
+    case 'notebook': case 'notes': return <Notes/>
     case 'statistics': return <Statistics/>
     case 'logs': return <><SubHeader title="专注记录"/><div className="content"><WeekStrip/><FocusHistory/></div></>
     case 'hub': return <RecordHub/>

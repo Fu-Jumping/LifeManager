@@ -7,6 +7,8 @@ import { Still } from './Stills'
 import { Meal, Sleep, Water } from './Health'
 import { TaskForm } from './Tasks'
 import { FinishFocus, SubjectList } from './Focus'
+import { useStudy } from './study/study'
+import { QuickObjects } from './study/Samples'
 import { Catalog } from './RecordHub'
 import { ClockOptions } from './study/AmbientTimer'
 import { ModeList, Sessions } from './AssistantView'
@@ -56,6 +58,7 @@ function DatePicker() {
   </div>
 }
 function PanelContent({ panel }: { panel: Panel }) {
+  const sample = useStudy()
   const { open, d, target } = usePreview()
   const log = d.focusLogs.find(item => item.id === target)
   switch (panel) {
@@ -65,7 +68,7 @@ function PanelContent({ panel }: { panel: Panel }) {
       <p>{formatDate(d.date)} · {log.startTime} – {log.endTime} · {log.duration} 分钟</p>{log.content && <p>{log.content}</p>}
       <Tool className="primary" icon="check" label="完成" onClick={() => open(null)}>完成</Tool></div>
     case 'date': return <DatePicker/>
-    case 'quick': return <div className="quick-menu">{shortcuts.map(([key, label]) =>
+    case 'quick': return sample ? <QuickObjects/> : <div className="quick-menu">{shortcuts.map(([key, label]) =>
       <button key={key} onClick={() => open(key)}><Still kind={key}/>{label}</button>)}</div>
     case 'journal': return <JournalEditor/>
     case 'meal': return <Meal/>
@@ -90,7 +93,7 @@ export function Sheet({ panel }: { panel: Panel }) {
     return () => { if (origin instanceof HTMLElement) origin.focus({ preventScroll: true }) }
   }, [panel])
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') open(null) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && (dialog.current?.contains(document.activeElement) || document.activeElement===document.body)) open(null) }
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [open])

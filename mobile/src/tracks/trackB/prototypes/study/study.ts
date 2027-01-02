@@ -1,4 +1,6 @@
 import { createContext, useContext, useState } from 'react'
+import { DEFAULT_SETTINGS } from '@desktop-core/shared/settings'
+import type { AppSettings } from '@/shared/desktopCore'
 import type { Page } from '../ui'
 
 export const samples = [
@@ -10,13 +12,17 @@ export const themes = ['海岸','雾林','翻页钟'] as const
 export const sounds = ['静音','细雨','海浪'] as const
 export type Sound = (typeof sounds)[number]
 export type Theme = (typeof themes)[number]
-export function useStudySettings(desk:boolean) {
+export type Variant = 'browse'|'tasks'
+export function useStudySettings(desk:boolean, variant:Variant, prefs:AppSettings=DEFAULT_SETTINGS, save:(next:AppSettings)=>void=()=>{}) {
+  const [section, setSection] = useState('')
+  const [mode, setMode] = useState('')
+  const [planner, plan] = useState({all:true,pending:false,quadrant:'q1' as import('@/shared/desktopCore').TaskQuadrant})
   const [theme, setTheme] = useState<Theme>(desk ? '翻页钟' : '海岸')
   const [immersive, expand] = useState(desk)
   const [sound, setSound] = useState<Sound>('静音')
   const [level, setLevel] = useState(35)
-  function reset() { setTheme('海岸'); expand(false); setSound('静音'); setLevel(35) }
-  return {theme, setTheme, immersive, expand, sound, setSound, level, setLevel, reset}
+  function reset() { setSection(''); setMode(''); plan({all:true,pending:false,quadrant:'q1'}); setTheme('海岸'); expand(false); setSound('静音'); setLevel(35) }
+  return {variant, prefs, save, section, setSection, mode, setMode, planner, plan, theme, setTheme, immersive, expand, sound, setSound, level, setLevel, reset}
 }
 export const Study = createContext<ReturnType<typeof useStudySettings> | null>(null)
 export const useStudy = () => useContext(Study)

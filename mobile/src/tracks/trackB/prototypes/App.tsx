@@ -1,6 +1,6 @@
 /** @jsxImportSource react */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { DBData } from '@/shared/desktopCore'
+import { normalizeSettings, type DBData } from '@/shared/desktopCore'
 import { anchor, createPreviewData, day, demoTime, mutate, type Edit } from './model'
 import { useConversation } from './useConversation'
 import { useClock } from './useClock'
@@ -16,6 +16,11 @@ import { AmbientTimer } from './study/AmbientTimer'
 import { Glyph } from './study/Glyph'
 import { QuickSample } from './study/Samples'
 import { History } from './study/History'
+import { Comparison, Navigation } from './study/Compare'
+import { Explore, JournalLibrary, SearchRecords } from './study/Explore'
+import { Planner } from './study/Planner'
+import { Preferences, Profile, accentColors } from './study/Preferences'
+import type { Variant } from './study/study'
 
 const tabs: ['home'|'ai'|'hub'|'focus'|'mine', string, IconName][] = [
   ['home', '今日', 'home'], ['focus', '专注', 'focus'], ['ai', 'AI 助手', 'sparkle'],
@@ -42,14 +47,24 @@ function StatusBar() {
 function TabBar() {
   const sample = useStudy()
   const { route, activeTab: active, navigate, clock } = usePreview()
+  if (sample) return <Navigation/>
   return <nav className="tabbar" aria-label="主导航">{tabs.map(([id, label, icon]) =>
     <button key={id} className={id === 'ai' ? 'tab-ai' : undefined} aria-label={label} onClick={() => navigate(id)} aria-current={active === id ? 'page' : undefined}>
-      <span>{sample ? <Glyph name={id} size={27}/> : <Icon name={id === 'hub' ? route === '竹笺' ? 'book' : route === '刻度' ? 'appstore' : 'history' : icon} size={id==='ai'?27:24}/>}</span>
+      <span>{<Icon name={id === 'hub' ? route === '竹笺' ? 'book' : route === '刻度' ? 'appstore' : 'history' : icon} size={id==='ai'?27:24}/>}</span>
       <div>{label}{id === 'focus' && clock.active && <b className="timer-indicator" aria-hidden="true">{clock.display}</b>}</div>
     </button>)}</nav>
 }
 
 function ScrollContent({ page, study }: { page: Page; study: boolean }) {
+  const sample=useStudy()
+  if (sample) {
+    if (page==='hub') return sample.variant==='tasks'?<Planner/>:<Explore/>
+    if (page==='tasks') return <Planner/>
+    if (page==='search') return <SearchRecords/>
+    if (page==='library') return <JournalLibrary/>
+    if (page==='mine') return <Profile/>
+    if (page==='preferences') return <Preferences/>
+  }
   if (page === 'home') return study ? <QuickSample/> : <Home/>
   if (study && page === 'logs') return <History/>
   return <Records/>
@@ -72,7 +87,8 @@ function Phone({ notice, undo, sheetDate }: { notice?: Notice; undo: () => void;
     return () => { saved.set(key, node.scrollTop) }
   }, [page, route, d.date])
   const tabName = tabs.find(([id]) => id === view.activeTab)?.[1]
-  return <section aria-label={sample ? tabName : route} className="phone" data-route={sample ? '样稿' : route} data-page={page}
+  const accent=sample && accentColors.find(c=>c.id===sample.prefs.interface.themeAccent)
+  return <section style={accent ? {'--accent':view.dark?accent.night:accent.color} as React.CSSProperties : undefined} data-option={sample?.variant} aria-label={sample && tabName==='回看' ? (sample.variant==='tasks'?'任务':'浏览') : sample ? tabName : route} className="phone" data-route={sample ? '样稿' : route} data-page={page}
     data-scene={focus ? sample.theme : undefined} data-full={focus && sample.immersive || undefined}>
     <div className="screen" inert={!!panel}>
       <StatusBar/>
@@ -96,7 +112,9 @@ const params = new URLSearchParams(location.search)
 const initialRoute = routes[Number(params.get('route')) - 1]
 const studyId = params.get('study')
 const initialSample = samples.find(s => s.id === studyId)
-const inStudy = !!initialSample || studyId === 'all'
+const inStudy = !params.has('route')
+const direct = studyId==='tasks' || studyId==='browse'
+const comparison = inStudy && !direct && !initialSample && studyId!=='all'
 const startSideways = studyId === 'focus' && params.get('desk') === '1'
 const nameOf = (route: Route) => inStudy ? samples[routes.indexOf(route)].name : route
 // Comparison controls never share a modal or navigation state with the phone.
@@ -212,26 +230,35 @@ function useVisibleHeight(study: boolean) {
 
 export function App() {
   useVisibleHeight(inStudy)
+  if(comparison) return <Comparison>{(mode,dark)=><Studio variant={mode} paired={dark}/>}</Comparison>
+  return <Studio variant={studyId==='tasks'?'tasks':'browse'}/>
+}
+function Studio({ variant, paired }:{ variant:Variant; paired?:boolean }) {
+  const embedded=paired!==undefined
+  const singleOption=embedded || direct
   const canCompare = useSyncExternalStore(watch, () => wide.matches)
-  const settings = useStudySettings(startSideways)
   const [sideways, rotate] = useState(startSideways)
-  const [compare, setCompare] = useState(inStudy ? !initialSample : !initialRoute)
+  const [compare, setCompare] = useState(!singleOption && (inStudy ? !initialSample : !initialRoute))
   const [choice, choose] = useState<Route>(initialRoute || routes[0])
-  const [dark, setDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const [dark, setDark] = useState(() => paired ?? window.matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(()=>{ if(paired!==undefined) setDark(paired) },[paired])
   const [db, setDb] = useState(createPreviewData)
+  const prefs=useMemo(()=>normalizeSettings(db.settings).settings,[db.settings])
+  const [notice, notify] = useState<Notice>()
+  const settings=useStudySettings(startSideways,variant,prefs,next=>{ notify(undefined); setDb(current=>({...current,settings:next})) })
+  const homeDate=useRef<string>(anchor)
   const [date, changeDate] = useState<string>(anchor)
-  const [page, go] = useState<Page>(inStudy ? initialSample?.page ?? 'focus' : 'home')
+  const [page, go] = useState<Page>(singleOption?'hub':inStudy ? initialSample?.page ?? 'focus' : 'home')
   const [revision, setRevision] = useState(0)
   const [history, setHistory] = useState<{page: Page; date?: string}[]>([])
   const [storySection, selectStorySection] = useState(0)
   const [matrix, switchMatrix] = useState<boolean>()
   const [archive, changeArchive] = useState(initialArchive)
   const [popup, setPopup] = useState<{ owner: Route; panel: Panel; target?: string; date?: string } | null>(null)
-  const [notice, notify] = useState<Notice>()
   const together = canCompare && compare
   const activeTab = [page, ...history.map(entry => entry.page).reverse()].find(p => tabs.some(([id]) => p === id)) ?? 'home'
   const d = useMemo(() => day(db, date), [db, date])
-  const clock = useClock()
+  const clock = useClock(prefs.focus.defaultDuration)
   const { expand } = settings
   const wasActive = useRef(false)
   useEffect(() => {
@@ -245,26 +272,31 @@ export function App() {
     return () => window.clearTimeout(timeout)
   }, [notice])
   useEffect(() => {
-    document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-  }, [dark])
-  const theme = () => setDark(!dark)
+    if (!embedded) document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  }, [dark,embedded])
+  const theme = () => { settings.setMode(''); setDark(!dark) }
   function navigate(next: Page, destination?: string, from: Page = page) {
     setPopup(null)
     notify(undefined)
     if (inStudy) {
       setCompare(false)
-      if (next === 'focus') destination = anchor
+      if (from==='home') homeDate.current=date
+      if(next==='search') changeArchive({...initialArchive,kind:from==='library'?'diary':'all'})
+      if (next==='home') destination=homeDate.current
+      else if (tabs.some(([id])=>id===next)) destination=anchor
+      if (next==='tasks') settings.plan({...settings.planner,all:from!=='home',pending:false})
     }
     // The live session belongs to today even while the reader browses an older day.
     if (!inStudy && next === 'focus' && clock.active && date !== anchor) {
       if (page === 'focus') { changeDate(anchor); return }
       destination = anchor
     }
+    if (inStudy && next==='hub' && from!=='hub') settings.plan({...settings.planner,all:true,pending:false})
     if (next === 'tasks' && from !== 'tasks') switchMatrix(from === 'ai' ? false : undefined)
     if (tabs.some(([id]) => id === next) && next !== 'focus') setHistory([])
     else if (next !== from) {
       const previousDate = inStudy && from === 'focus' ? anchor : date
-      setHistory([...history, { page:from, date: destination ? previousDate : undefined }])
+      setHistory([...history, { page:from, date: inStudy || destination ? previousDate : undefined }])
     }
     if (destination) changeDate(destination)
     go(next)
@@ -278,11 +310,14 @@ export function App() {
     if (previous?.date) changeDate(previous.date)
   }
   function setDate(next: string) {
+    if(inStudy && (page==='tasks'||(page==='hub'&&variant==='tasks'))) settings.plan({...settings.planner,all:false})
+    if(page==='home') homeDate.current=next
     changeDate(next)
     setPopup(null)
     notify(undefined)
   }
   function reset() {
+    homeDate.current=anchor
     setDb(createPreviewData())
     setDate(anchor)
     switchMatrix(undefined)
@@ -293,7 +328,7 @@ export function App() {
     settings.reset()
     rotate(false)
     setHistory([])
-    go(inStudy ? samples.find(s => s.page === activeTab)?.page ?? 'focus' : 'home')
+    go(singleOption?'hub':inStudy ? samples.find(s => s.page === activeTab)?.page ?? 'focus' : 'home')
     setRevision(n => n + 1)
   }
   function switchTo(route?: Route) {
@@ -332,29 +367,30 @@ export function App() {
     notify(undefined)
   }
   useEffect(() => {
-    if (!inStudy) return
+    if (!inStudy || singleOption) return
     const url = new URL(location.href)
     url.searchParams.set('study', together ? 'all' : samples.find(s => s.page === activeTab)?.id ?? 'quick')
     if (!together && activeTab === 'focus' && sideways) url.searchParams.set('desk','1')
     else url.searchParams.delete('desk')
     window.history.replaceState(null, '', url)
-  }, [activeTab, together, sideways])
+  }, [activeTab, together, sideways, singleOption])
   return <Study.Provider value={inStudy ? settings : null}><div className="studio" data-dark={dark} data-study={inStudy || undefined} data-direct={inStudy || !!initialRoute || undefined} style={{ colorScheme: dark ? 'dark' : 'light' }}>
-    <header className="toolbar">
+    {!embedded && <header className="toolbar">
       <div className="brand"><span className="brand-logo"/>青竹</div>
-      <nav className="switcher" aria-label="方案切换">
+      {singleOption ? <div className="option-title"><a href="?study=compare"><Icon name="compare" size={18}/>并排</a>{variant==='tasks'?'2 · 任务':'1 · 浏览'}</div> : <nav className="switcher" aria-label="方案切换">
         {routes.map((r, index) => <button key={r} aria-pressed={!together && (inStudy ? activeTab === samples[index].page : choice === r)} onClick={() => switchTo(r)}>
           {inStudy ? <Glyph name={samples[index].page} size={18}/> : <b>{index + 1}</b>}{nameOf(r)}</button>)}
         {canCompare && <button aria-pressed={together} onClick={() => switchTo()}><Icon name="compare" size={18}/>并排</button>}
-      </nav>
+      </nav>}
       <div className="tools">
+        {inStudy && !singleOption && <a href="?study=compare"><Icon name="compare" size={17}/>两版对比</a>}
         {inStudy && !together && page==='focus' && <button className="tool rotate" onClick={()=>rotate(!sideways)}>
           <Glyph name="clock" size={21}/><span>{sideways ? '竖屏':'横屏'}</span></button>}
         <ResetPreview reset={reset}/>
         <Tool icon={dark ? 'sun' : 'moon'} label={dark ? '切换浅色' : '切换深色'} onClick={theme}>
           <span>{dark ? '浅色' : '深色'}</span></Tool>
       </div>
-    </header>
+    </header>}
     <main className={'stage' + (together ? ' together' : '')} data-sideways={(sideways && !together && page==='focus') || undefined} key={revision}>
       {(together ? routes : [choice]).map((slot, i) => {
         // A study column owns its own dialogs, but all three use the same supporting pages.

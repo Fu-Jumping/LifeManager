@@ -8,7 +8,7 @@ import type { Clock, Subject } from './useClock'
 
 export const routes = ['竹笺', '刻度', '拾光'] as const
 export type Route = typeof routes[number]
-export type Page = 'home' | 'ai' | 'hub' | 'focus' | 'mine' | 'tasks' | 'health' | 'habits' | 'poster' | 'projects' | 'calendar' | 'notes' | 'statistics' | 'logs'
+export type Page = 'home' | 'ai' | 'hub' | 'focus' | 'mine' | 'tasks' | 'health' | 'habits' | 'poster' | 'projects' | 'calendar' | 'notes' | 'statistics' | 'logs' | 'library' | 'search' | 'sleep' | 'meals' | 'preferences' | 'notebook'
 export type Entry = 'meal' | 'water' | 'sleep'
 export type Panel = Entry | 'quick' | 'date' | 'journal' | 'task' | 'sessions' | 'modes' | 'subject' | 'finish' | 'catalog' | 'log' | 'scene' | 'sound' | 'count'
 export type IconName = keyof typeof FIGMA_ICON_REGISTRY | 'drop' | 'compare' | 'cup' | 'grid' | 'focus'

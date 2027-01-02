@@ -223,17 +223,18 @@ function SleepTrend() {
   </section>
 }
 export function HealthPage() {
-  const { d, open, route } = usePreview()
-  const [sleeping, setSleeping] = useState(false)
+  const { d, open, route, page } = usePreview()
+  const category=page==='sleep'||page==='meals'
+  const [sleeping, setSleeping] = useState(page==='sleep')
   const sleep = d.sleep
   const energy = WAKE_ENERGY_OPTIONS.find(option => option.value === sleep?.wakeEnergy)?.label
   const details = [
     sleep?.sleepLatencyMinutes !== undefined && '入睡耗时 ' + sleep.sleepLatencyMinutes + ' 分钟',
     sleep?.nightAwakenings !== undefined && '夜醒 ' + sleep.nightAwakenings + ' 次',
   ].filter(Boolean).join(' · ')
-  return <><SubHeader title="健康记录"/><div className={'content health health-' + route}>
-    <div className="segment view-switch"><button onClick={() => setSleeping(false)} aria-pressed={!sleeping}><Icon name="utensils"/>饮食与饮水</button>
-      <button onClick={() => setSleeping(true)} aria-pressed={sleeping}><Icon name="moon"/>睡眠记录</button></div>
+  return <><SubHeader title={category ? sleeping?'睡眠记录':'饮食与饮水' : '健康记录'}/><div className={'content health health-' + route}>
+    {!category && <div className="segment view-switch"><button onClick={() => setSleeping(false)} aria-pressed={!sleeping}><Icon name="utensils"/>饮食与饮水</button>
+      <button onClick={() => setSleeping(true)} aria-pressed={sleeping}><Icon name="moon"/>睡眠记录</button></div>}
     {sleeping ? <section className="sleep-brief">
       <Heading>{sleep && !d.sleepMinutes ? '午睡' : '昨夜睡眠'}</Heading>
       {sleep && <><strong>{duration(d.sleepMinutes ?? d.napMinutes)}</strong>{d.sleepMinutes !== undefined && <div className="sleep-track"><Icon name="moon"/><b>{sleep.bedTime}</b>

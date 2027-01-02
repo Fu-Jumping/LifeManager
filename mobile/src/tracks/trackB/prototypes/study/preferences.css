@@ -1,0 +1,42 @@
+[data-study] .phone[data-page=mine] .screen {background:linear-gradient(153deg,var(--mint),var(--paper) 42%)}
+.personal,.pref-detail {padding:12px var(--edge) 36px}
+.personal header,.identity,.accent-panel>button,.pref-menu button,.pref-row,.swatches {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.personal header {padding:19px 0 28px}
+.identity {text-align:left;gap:16px}
+.identity strong {width:74px;height:74px;flex:none;display:grid;place-items:center;background:linear-gradient(140deg,var(--accent),color-mix(in srgb,var(--accent),var(--ink) 29%));font:600 33px var(--serif);color:var(--on);border-radius:50%}
+.identity span {display:grid;gap:6px;min-width:0}
+.identity b {display:flex;align-items:center;gap:6px;font-size:25px;overflow-wrap:anywhere}
+.identity small {font-size:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.personal header .tool {background:var(--glass)}
+.accent-panel {border-radius:26px;padding:12px 17px 15px;background:var(--surface);box-shadow:var(--shadow);margin-bottom:17px}
+.accent-panel>button {width:100%;font-size:19px}
+.accent-panel>button span {font-size:14px;display:flex;align-items:center;gap:6px;color:var(--muted)}
+.swatches {gap:0}
+.swatches button {flex:1;border-radius:50%;height:51px}
+.swatches i {height:34px;width:34px;display:grid;place-items:center;border-radius:50%;color:var(--on);box-shadow:inset 0 4px 6px #ffffff32,inset 0 -3px 5px #0001}
+.swatches button[aria-pressed=true] i {outline:2px solid var(--accent);outline-offset:3px}
+.pref-menu button {width:100%;min-height:67px;gap:12px;text-align:left;border-radius:20px;padding:6px 4px}
+.pref-menu button b {font-size:17px;font-weight:550;flex:1}
+.pref-menu button small {font-size:14px;text-overflow:ellipsis;max-width:35%;overflow:hidden;white-space:nowrap}
+.pref-menu button>i {color:var(--accent);background:var(--tint);border-radius:50%;width:42px;height:42px;display:grid;place-items:center;flex:none}
+.pref-menu button:nth-child(3n+2)>i {background:color-mix(in srgb,var(--surface),#698dc9 18%);color:var(--water)}
+.pref-menu button:nth-child(3n)>i {background:color-mix(in srgb,var(--surface),#db9647 18%);color:var(--warn)}
+.pref-menu button>.icon {color:var(--muted)}
+.pref-menu button[data-item="5"] {margin-top:20px}
+.pref-menu:empty:after {display:block;content:'没有匹配的设置';text-align:center;color:var(--muted);margin-top:25px}
+.pref-detail h2,.pref-choice legend,.edit-profile label {font-size:18px;font-weight:620}
+.pref-detail h2 {padding:16px 0 9px}
+.pref-row {width:100%;min-height:64px;font-size:17px;text-align:left}
+.pref-row strong,.pref-row input {font-weight:500;font-size:16px;color:var(--accent)}
+.pref-row i {background:color-mix(in srgb,var(--muted) 30%,var(--surface));padding:3px;border-radius:40px;width:51px;transition:background .2s}
+.pref-row i:after {content:'';display:block;width:25px;height:25px;background:white;border-radius:50%;box-shadow:0 1px 4px #0002;transition:transform .2s}
+.pref-row[aria-checked=true] i {background:var(--accent)}
+.pref-row[aria-checked=true] i:after {transform:translateX(20px);background:var(--on)}
+.pref-choice {margin:12px 0 24px}
+.pref-choice>div {display:flex;gap:9px;flex-wrap:wrap;margin-top:13px}
+.pref-choice button {flex:1;white-space:nowrap;padding-inline:14px;min-width:max-content;background:var(--surface);border-radius:50px;font-size:15px;min-height:47px}
+.pref-choice button[aria-pressed=true] {color:var(--on);background:var(--accent)}
+.edit-profile {display:grid;gap:22px;padding:10px 0 20px}
+.edit-profile label {display:grid;gap:14px}
+.edit-profile :is(input,textarea) {padding:16px;background:var(--surface);border-radius:18px;font-size:17px;font-weight:400}
+@container(max-width:345px){.pref-menu button{gap:7px}.pref-menu button b{font-size:16px}.swatches i{width:29px;height:29px}.identity strong{width:62px;height:62px}.identity{gap:10px}}

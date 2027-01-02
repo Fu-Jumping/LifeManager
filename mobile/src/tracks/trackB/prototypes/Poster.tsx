@@ -4,6 +4,7 @@ import { getStatusLabel } from '@/shared/desktopCore'
 import { stripMarkdownToPlainText } from '@desktop-core/utils/markdownPlainText'
 import { duration, eventsFor, formatDate, meals, qualityText, weekday } from './model'
 import { Tool, usePreview } from './ui'
+import { useStudy } from './study/study'
 import { Still } from './Stills'
 
 function Reading({label,value,max,suffix}: {label:string;value:number;max:number;suffix?:string}) {
@@ -11,7 +12,15 @@ function Reading({label,value,max,suffix}: {label:string;value:number;max:number
     <i><b style={{width:Math.min(100,100*value/Math.max(1,max))+'%'}}/></i></div>
 }
 function PosterBody() {
-  const { d, route } = usePreview()
+  const { d:source, route } = usePreview()
+  const sections=useStudy()?.prefs.dailySummary.sections
+  const d=sections?{...source,
+    tasks:sections.tasks?source.tasks:[], habits:sections.habits?source.habits:[],
+    projects:sections.projectProgress?source.projects:[], tomorrowTasks:sections.tomorrowTasks?source.tomorrowTasks:[],
+    journal:sections.journal?source.journal:'', focusLogs:sections.focus?source.focusLogs:[],
+    waterRecord:sections.diet?source.waterRecord:undefined,dietRecords:sections.diet?source.dietRecords:[],
+    sleepMinutes:sections.sleep?source.sleepMinutes:undefined,napMinutes:sections.sleep?source.napMinutes:0,
+  }:source
   const framed = route === '刻度'
   const events = eventsFor(d).reverse()
   const date = d.date.slice(0,4) + ' 年 ' + formatDate(d.date) + ' ' + weekday(d.date)

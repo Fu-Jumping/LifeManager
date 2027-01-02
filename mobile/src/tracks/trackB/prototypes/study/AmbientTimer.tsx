@@ -93,7 +93,7 @@ function DurationPicker() {
   }}>
     {(Object.keys(modeNames) as FocusMode[]).map(id=><button key={id} type="button" aria-pressed={mode===id} onClick={()=>choose(id)}>
       <Icon name={mode===id?'check':'focus'}/>{modeNames[id]}
-      {id !== 'stopwatch' && <small>{id === 'pomodoro' ? '25 分钟 · 1 轮' : '5–180 分钟'}</small>}
+      {id !== 'stopwatch' && <small>{id === 'pomodoro' ? clock.pomodoro+' 分钟 · 1 轮' : '5–180 分钟'}</small>}
     </button>)}
     {mode==='custom' && <><div className="study-length">
       <Tool icon="minus" label="减少五分钟" disabled={ok && +value<=5} onClick={()=>set(ok?+value-5:25)}/>

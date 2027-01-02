@@ -1,0 +1,49 @@
+.sample-diary article .journal-library {font-size:21px;font-weight:650;gap:2px;margin-right:auto;white-space:nowrap}
+.sample-diary article .journal-library .icon {color:var(--muted)}
+.sample-diary article header {gap:8px}
+.sample-diary article header .journal-library+.tool {margin-left:auto}
+.sample-diary .sample-days .today-return {font-weight:600}
+@container(max-width:365px){
+  .sample-diary .sample-days button {width:44px;height:44px}
+  .sample-diary article header button:not(.journal-library) {padding-inline:10px;gap:3px;font-size:14px}
+  .sample-diary article header {gap:4px}
+}
+.sheet>.study-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:15px 8px;padding:10px 0 24px }
+.sheet>.study-grid button {flex-direction:column;gap:8px;font-size:16px;font-weight:580;border-radius:18px;min-height:100px}
+.sheet>.study-grid img {width:64px;height:64px}
+.overview {padding:0 var(--edge) 28px}
+.overview>section {margin-top:26px}
+.overview-title,.overview-title>button {display:flex;align-items:center}
+.overview-title {justify-content:space-between;margin-bottom:6px}
+.overview-title>button:first-child,.day-events h2 {font-size:21px;font-weight:670;gap:9px}
+.overview-title span {font-size:15px;color:var(--accent);font-weight:550}
+.overview-title .tool,.see-tasks {font-size:14px;background:var(--surface);color:var(--accent);border-radius:40px;padding-inline:14px}
+.overview .today-tasks .task-row {background:none;border:0;box-shadow:none;padding:1px 0;min-height:48px}
+.overview .today-tasks .task-list {gap:3px}
+.overview .today-tasks .task-detail b,.overview .habit-toggle {font-size:16px;line-height:1.55}
+.overview .today-tasks .task-title {padding-right:2px}
+.overview .today-tasks .toggle-check {margin-left:-9px}
+.overview .today-tasks .check {width:23px;height:23px;border-radius:50%}
+.today-habits .habit-row {background:none;min-height:60px}
+.today-health {background:var(--surface);padding:10px 17px 12px;border-radius:26px;box-shadow:var(--shadow)}
+.today-health button {text-align:left;width:100%;gap:15px;min-height:80px}
+.today-health img,.today-pair img {width:54px;height:54px}
+.today-health span {display:grid;gap:6px;flex:1;font-size:19px}
+.today-health small,.day-events small {font-size:15px;line-height:1.55}
+.today-health progress {width:100%;height:10px;accent-color:var(--water)}
+.today-pair,.more-links {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
+.today-pair button {flex-direction:column;align-items:start;border-radius:25px;background:var(--book);padding:17px;gap:6px;font-size:16px}
+.today-pair button:first-child {background:color-mix(in srgb,#929adf 16%,var(--surface))}
+.today-pair b {font-size:clamp(16px,4.7cqw,21px)}
+.more-links button {background:var(--surface);border-radius:99px;min-height:53px;font-weight:550;gap:9px;font-size:16px}
+.more-links button .icon {color:var(--accent)}
+.day-events h2 {margin-bottom:13px}
+.day-events button {width:100%;text-align:left;justify-content:start;gap:14px;position:relative;min-height:72px}
+.day-events button time {font-weight:550;color:var(--muted);width:44px}
+.day-events button i {flex:none;width:11px;height:11px;background:var(--accent);border-radius:50%;position:relative}
+.day-events [data-kind=meal] i {background:#d58b3f}
+.day-events [data-kind=water] i {background:#5297bf}
+.day-events [data-kind=sleep] i {background:#9583c1}
+.day-events button:not(:last-child) i:after {content:'';position:absolute;width:2px;top:17px;left:4.5px;height:48px;background:var(--line)}
+.day-events button span {display:grid;gap:3px;flex:1;font-size:16px}
+@container(max-width:350px){.more-links button {font-size:14px}.today-health {padding-inline:12px}.today-health button {gap:9px}}

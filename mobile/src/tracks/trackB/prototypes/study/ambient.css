@@ -1,11 +1,11 @@
 /* The sky is the clock face. The coast sits below the ring, above the controls. */
 [data-study] .phone[data-scene] {
-  --sky-veil:linear-gradient(180deg,#080f2957 0%,#131d4156 35%,#29203557 46%,#2920350d 59%,transparent 67%,#090c238c 84%,#080e23ed 100%);
+  --sky-veil:linear-gradient(180deg,#050b1b8f 0%,#0b16307d 35%,#1a203f70 46%,#2920351b 59%,transparent 62%,#030714eb 72%,#02050bf9 100%);
   --view:url('./images/coast.webp');
 }
 [data-study] .phone[data-scene='雾林'] {
   --view:url('./images/forest.webp');
-  --sky-veil:linear-gradient(180deg,#041f2b83,#062b3b74 38%,#102a337f 46%,#102a3315 56%,transparent 66%,#03191fa8 90%);
+  --sky-veil:linear-gradient(180deg,#031825a8,#062b3b92 38%,#102a338c 46%,#102a3320 56%,transparent 62%,#021015ec 72%,#01070cf8 100%);
 }
 [data-study] .phone[data-scene='翻页钟'] { --view:linear-gradient(#0f1115,#08090b); --sky-veil:none }
 [data-study] .phone[data-scene] .screen { position:relative; isolation:isolate; background:#132039 }
@@ -19,7 +19,7 @@
 .ambient button:focus-visible { outline:2px solid white; outline-offset:2px }
 .ambient button:active { background:#ffffff28 }
 .ambient > header { position:absolute; display:flex; justify-content:space-between; align-items:center; inset:7px 13px auto 18px; z-index:1 }
-.ambient .study-history { font-size:14px; font-weight:550; padding:0 5px; gap:7px }
+.ambient .study-history { font-size:14px; font-weight:550; padding:0 10px; gap:7px; background:#071827c9; box-shadow:0 4px 18px #06111f55 }
 .study-expand { width:46px; height:46px; background:#0d18364f; box-shadow:0 1px #ffffff24 inset }
 .ambient-face { position:absolute; top:32%; left:50%; transform:translate(-50%,-50%); width:min(79cqw,43cqh); aspect-ratio:1; display:flex; flex-direction:column; align-items:center; justify-content:center; isolation:isolate }
 .ambient-face[data-flip=false]::before {
@@ -39,7 +39,7 @@
 .ambient .clock-toggle:active { background:#dce6ef }
 .clock-toggle:has(+.clock-stop),.ambient .clock-stop { height:66px; width:66px }
 .ambient .clock-stop { background:#18203582; box-shadow:0 0 0 1.5px #ffffff80 inset }
-.ambient .ambient-tool { display:flex; flex-direction:column; gap:5px; min-width:52px; min-height:62px; font-size:13px; font-weight:520 }
+.ambient .ambient-tool { display:flex; flex-direction:column; gap:5px; min-width:52px; min-height:62px; padding:4px 8px; font-size:13px; font-weight:520; background:#071827d4; box-shadow:0 4px 18px #06111f55 }
 .ambient-tool svg { width:44px; height:44px; padding:8px; background:#ffffff17; border-radius:50%; stroke-width:1.8 }
 .ambient[data-flip=true] .study-expand { background:#ffffff12 }
 .ambient-face[data-flip=true] { width:91cqw; height:min(46cqh,91cqw); top:43% }

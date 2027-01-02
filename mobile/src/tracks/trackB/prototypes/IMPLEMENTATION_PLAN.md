@@ -507,3 +507,36 @@ git status --short --branch --untracked-files=all
 7. 全部通过后运行 auto-sync-milestone.mjs 的既定 B 轨命令，保持 M1-B-Proto 10%，自动提交和同步。同步结束后仅交最新样稿供用户验收并等待用户决策，禁止开始 M1-B、M2-B、M3-B、M4-B 或 M8。
 
 **方案自检**　测试覆盖两种浏览器缩屏模型、可视区顶部偏移、真实的发送与保存点按、消息流和表单反馈、键盘关闭复原；各字段可读且能在剩余区域滚动。检查范围包含计划文件指明的唯一样稿、表单和回归脚本，工作区白名单不扩张。原生输入法没有接入当前浏览器环境，因此没有把视口模拟写成真机结果；后续原生接入沿用计划中的安全区与 KeyboardAvoidingView 边界。无 UI 占位说明、无新增业务能力、无外部 AI 调用。计划自检通过，随后才实现这项补充测试。
+
+### 10.10 在合并样稿比较「浏览」和「任务」（2027-01-02）
+
+**目标与范围**　保持 M1-B-Proto 10%。第四入口分别直达内容分类和任务管理。保留最新样稿的日记、专注、助手与输入法避让。两个版本都要能记录、查找、编辑并返回。只在本目录写原型、测试与说明，不更动其他轨道、正式应用、共享规则、老三套设计、截图和缓存。无真实 AI、凭据、存储或同步。完成即暂停等用户决定。
+
+**取舍与防复犯**　旧回看同时有按天和跨日两种计数，局部换名无法消除范围歧义。今日承担单日内容，浏览承担分类查看，任务版从今日各区进入对应内容。复用 study、日期聚合、记录表单、专注计时与助手，通过独立 React 实例对比相同初始数据，导航、日期、设置、消息、弹层、计时和修改隔离。保留单页直达，比较控件在手机外。旧版仅保留原测试入口，不把旧三稿作为任何新稿的设计分支。设置仅接入可验证的本地状态，设备操作保持只读。键盘与安全区沿用合并稿。
+
+**文件及原子步骤**
+
+1. 先在 verify.mjs、verify-study.mjs 和新 verify-options.mjs 补入口、两机互不影响、第四栏、跨日期、保存返回、浅深、键盘和窄屏断言。演示时钟固定 2027-01-01 13:30 +08:00，昨天 2026-12-31，本周从 2026-12-28 起。
+2. 在 App.tsx、ui.tsx 与 study/Compare.tsx 定义并排、单独预览、分支状态及页面返回栈。根路径进入比较，?study=browse 和 ?study=tasks 直达。今日日期独立于浏览详情，返回保留滚动位置。study/Glyph.tsx、study/navigation.css、main.jsx 实现连续轮廓、共享选中底色、点击反馈、计时/沉浸和键盘收起。
+3. study/Samples.tsx、Sheets.tsx、study/Overview.tsx 和 study/overview.css 改造今日。保留日期、日记、总结，点击快记再展开六项。读取 model.ts 的 day 和 eventsFor，分开计划与已发生事件。任务版把日记库、饮食饮水、睡眠、习惯、历史和搜索安排在今日可触及的位置。
+4. 在 study/Explore.tsx、study/Planner.tsx 和 study/sections.css 实现分类预览、跨日查找、任务清单和四象限。接入 Records.tsx、Health.tsx、Tasks.tsx、study/History.tsx 已有详情及编辑动作。搜索只计当前结果。任务管理覆盖跨日普通任务，日期和重复任务遵守桌面规则。用相同详情处理来自不同入口的记录。
+5. study/Preferences.tsx、study/preferences.css 与 study/study.ts 管理个人资料、外观、总结板块、日程、专注及提醒、助手偏好、数据、隐私与版本，按实际功能分组。通过 Poster.tsx、useClock.ts 和样稿状态联动可验证的选项，避免生成虚假成功状态。明确本机演示边界。
+6. 更新 DESIGN_COMPARISON.md。看实际截图检查 1366 及以上桌面、390×844、320 窄屏、深色、缩短视口键盘和返回路径。按下列命令复检。若原有服务失效，仅使用本仓 mobile/node_modules/.bin/vite.cmd --config mobile/src/tracks/trackB/prototypes/vite.config.mjs --host 127.0.0.1 --port 4387 --strictPort，禁止启动默认桌面配置。
+
+**验证与提交切片**　PowerShell 7 于移动工作树运行。原型是独立 Vite 入口，无 mobile dev 命令，按用户限定使用专用预览做最终启动验证。
+
+~~~pwsh
+$env:PATH='E:/software/develop/envs/nodejs-24.22.1;'+$env:PATH
+$env:PLAYWRIGHT_EXECUTABLE_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe'
+node mobile/src/tracks/trackB/prototypes/verify-options.mjs
+$clock=[uri]::new((Resolve-Path -LiteralPath 'mobile/src/tracks/trackB/prototypes/testClock.mjs').Path).AbsoluteUri
+$env:NODE_OPTIONS="--import=$clock"
+npm --prefix mobile run typecheck && npm --prefix mobile run lint && npm --prefix mobile run test
+node mobile/src/tracks/trackB/prototypes/verify.mjs
+node mobile/src/tracks/trackB/prototypes/verify-study.mjs
+git diff --check
+git status --short --branch --untracked-files=all
+node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=feat --summary="对比青竹移动端浏览与任务两种导航原型" --dry-run
+~~~
+
+**验收与自检**　先核对了 7aa343264199 的现有依赖、目录、截图和预览，新增文件均在本目录。两版可各自查今天任务与饮食、切换一天、跨日找日记、看睡眠趋势、调整任务、使用专注和助手、配置个人偏好。没有审稿文案，没有外部请求。通过全部检查、人工复核截图及白名单后才执行上述同步命令去掉 --dry-run，以单个可验收切片同步。遇越界改动先停止。不同步本地预览产物，不推进后续里程碑。

@@ -11,7 +11,7 @@ const initial: Subject = { title:'' }
 const origin = parseHourMinute(demoTime)!.totalMinutes
 
 // One in-memory timer follows the preview across tabs. The demo's wall clock starts at 13:30.
-export function useClock() {
+export function useClock(pomodoro=25) {
   const [subject, setSubject] = useState(initial)
   const [mode, setMode] = useState<FocusMode>('pomodoro')
   const [customMinutes, setCustomMinutes] = useState('45')
@@ -21,7 +21,7 @@ export function useClock() {
   const [startMinute, setStartMinute] = useState<number>()
   const [cursor, setCursor] = useState(origin)
   const valid = mode !== 'custom' || (Number.isInteger(+customMinutes) && +customMinutes >= 5 && +customMinutes <= 180)
-  const length = mode === 'stopwatch' ? 0 : mode === 'pomodoro' ? 25 : valid ? +customMinutes : 0
+  const length = mode === 'stopwatch' ? 0 : mode === 'pomodoro' ? pomodoro : valid ? +customMinutes : 0
   const active = startMinute !== undefined
   const running = started !== null
   const complete = length > 0 && elapsed >= length * 60
@@ -74,7 +74,7 @@ export function useClock() {
       startTime, endTime, duration:minutes, createdAt:isoAt(anchor), updatedAt:isoAt(anchor),
     }
   }
-  return { subject, setSubject, mode, setMode, customMinutes, setCustomMinutes, length, elapsed, minutes, valid, startTime, endTime,
+  return { pomodoro, subject, setSubject, mode, setMode, customMinutes, setCustomMinutes, length, elapsed, minutes, valid, startTime, endTime,
     running, complete, active, toggle, pause, reset, finish,
     display:valid ? pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60) : '–:–' }
 }

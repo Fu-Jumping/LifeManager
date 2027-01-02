@@ -5,6 +5,8 @@ const cut='var(--glyph-cut,currentColor)'
 const glyphs={
   home:<><path fill={fill} d="M3 12q0-2 1.9-3.5l6.7-5.1q2.4-1.8 4.8 0l6.7 5.1Q25 10 25 12l-.9 9q-.4 3.4-4 3.4H7.9q-3.6 0-4-3.4Z"/><path d="M10.2 19.5q3.8 2 7.6 0" stroke={cut}/></>,
   ai:<><path fill={fill} d="M3 15.5C3 10 7.1 7 13.9 7S25 10 25 15.5 20.4 24 13.7 24c-2 0-3.6-.3-5.2-.7l-4.3 1.4.9-3.9Q3 19 3 15.5Z"/><path d="M10.4 14.2v2.9m7.2-2.9v2.9" strokeWidth="2.4" stroke={cut}/><path d="M14 7Q12 3 8.5 3M14 7q.4-4.4 4.7-5"/></>,
+  tasks:<><rect x="4" y="4.5" width="20" height="20" rx="6" fill={fill}/><path d="m9 14 3.5 3.5 6.8-7.3" stroke={cut} strokeWidth="2.5"/></>,
+  browse:<><rect x="3.5" y="3.5" width="8.2" height="8.2" rx="2.5" fill={fill}/><circle cx="20.4" cy="7.6" r="4.1" fill={fill}/><rect x="3.5" y="16.2" width="8.2" height="8.2" rx="2.5" fill={fill}/><rect x="16.3" y="16.2" width="8.2" height="8.2" rx="2.5" fill={fill}/></>,
   hub:<><path fill={fill} d="M7.6 3.4h12.9q3 0 3 3v15q0 3-3 3H7.6q-3.2 0-3.2-3.2V6.6q0-3.2 3.2-3.2Z"/><path stroke={cut} d="M9.4 3.6v20.6M14 9h5m-5 4.6h3.4"/></>,
   focus:<><circle cx="14" cy="15.5" r="9.9" fill={fill}/><path d="M11.4 2.6h5.2M14 2.6v2.7M22 8l1.7-1.7"/><path d="M14 15.5l3.2-4.2" stroke={cut}/><circle cx="14" cy="15.5" r="1" stroke={cut}/></>,
   mine:<><circle cx="14" cy="8.5" r="5.6" fill={fill}/><path d="M14 17.1q8.2 0 9.6 5.1.7 2.6-2.6 2.6H7q-3.3 0-2.6-2.6Q5.8 17.1 14 17.1Z" fill={fill}/></>,
