@@ -34,7 +34,11 @@ async function open(mode, width=390, height=844) {
     if(u.protocol.startsWith('http')&&u.origin!==new URL(base).origin){ errors.push(u.href); return r.abort() }
     return r.continue()
   })
+  const modules=[]
+  page.on('request',r=>modules.push(new URL(r.url()).pathname))
   await page.goto(base+'?study='+mode,{waitUntil:'networkidle'})
+  assert.deepEqual(modules.filter(path=>/\/(?:mobile\/src\/(?:tracks\/trackA|storage|ai|sync)|node_modules\/react-native)\//.test(path)),[],'浏览器预览加载了原生依赖')
+  assert(modules.some(path=>path.endsWith('/previewBootstrap.ts')),'未加载浏览器演示入口')
   assert.equal(await page.locator('.studio[data-study]').count(),1,'缺少独立视觉样稿')
   assert.equal(await page.locator('.phone').first().locator('.tabbar button').count(),mode.includes('desk=1') ? 0 : 5)
   return page

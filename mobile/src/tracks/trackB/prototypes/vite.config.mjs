@@ -6,19 +6,11 @@ const mobile = resolve(root, '../../../..')
 export default {
   root,
   publicDir: false,
-  cacheDir: resolve(root, '.cache'),
+  cacheDir: resolve(root, process.env.QINGZHU_PREVIEW_CHECK === '1' ? '.checks/vite-cache' : '.cache'),
   oxc: { jsx: { runtime: 'automatic', importSource: 'react' } },
-  plugins: [{
-    // Even when Track A ships, its real storage, native imports and AI stay out of this browser build.
-    name: 'demo-only', enforce: 'pre',
-    resolveId(id) {
-      if (id === '@/tracks/trackA/adapterBootstrap') return '\0demo-only'
-    },
-    load(id) {
-      if (id === '\0demo-only') return 'export const createTrackAPlatformAdapter = () => null'
-    },
-  }],
   resolve: { alias: {
+    // Resolve before the broad @ alias, including during the cold dependency scan.
+    '@/tracks/trackA/adapterBootstrap': resolve(root, 'previewBootstrap.ts'),
     '@': resolve(mobile, 'src'),
     '@desktop-core': resolve(mobile, '../src'),
     dayjs: resolve(mobile, 'node_modules/dayjs'),

@@ -657,3 +657,26 @@ node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --p
 $env:PATH="$(Resolve-Path 'mobile/node_modules/.bin');"+$env:PATH
 npm run dev -- mobile/src/tracks/trackB/prototypes --config mobile/src/tracks/trackB/prototypes/vite.config.mjs --configLoader native --host 127.0.0.1 --port 4399 --strictPort
 ~~~
+
+### 10.14 验收补修 · 预览冷启动与原生代码隔离
+
+**复现、目标和范围**　10.13 已按流程同步。最终独立启动检查遇到同项目 4387 常驻进程锁。保留该进程，按 Vite 提示用 --bypass-lock 在空闲的 4399 检查时，首次打包误读 react-native/index.js，报 Flow is not supported 后退出。此时 4387 的已运行页面还能点开快记。检查浏览器收到的平台入口，发现它引用了真实移动端启动文件。目标是在无缓存的浏览器预览中也只走演示入口。只调整本目录预览配置、验证脚本、说明与隔离入口，不编辑原生代码、契约或任何正式页面。不删现有缓存，不改用户其他服务。
+
+**方案和文件**　仅排除 react-native 仍会让浏览器尝试加载原生数据库、模型与同步代码。旧 vite.config.mjs 的插件只识别原始路径，通用 @ 别名先展开路径，导致插件没有匹配。改为在通用别名前加入专用入口别名，指向同目录 previewBootstrap.ts。保持原设计的空返回值，让现有契约选择演示适配器。给测试用的独立进程使用本目录下分开的缓存路径，避免两个服务竞争同一目录。verify-refinements.mjs 断言页面使用本地入口，且加载过程中不请求原生模块。
+
+**原子步骤与验证**
+
+1. 保存以上实际报错和原因，增加浏览器加载路径断言，在 4387 复现。核实契约的 createActivePlatformAdapter 已实现空值回退。
+2. 先放入独立的空入口，再将其精确别名放到 @ 之前。让本地服务重读配置，核实常驻预览和独立启动都能进入页面。使用原型专用 Vite 配置，不使用桌面配置。
+3. 按 10.12 规定的环境及命令运行 verify-refinements.mjs、verify-study.mjs、typecheck、lint、完整测试和 verify.mjs。复核实际手机截图、git diff --check、git status --short --branch --untracked-files=all 和脚本预检。
+4. 本问题在前一切片已同步后才由独立进程复现，单独走一次 M1-B-Proto 10% 的 fix 脚本，摘要为「隔离青竹移动原型预览的原生启动依赖」。绝不改写提交或强推。核对远端后，使用 10.13 的 npm run dev 命令加 --bypass-lock 并为独立进程设置 QINGZHU_PREVIEW_CHECK=1。仅在常驻进程运行时需要并行启动参数。用浏览器检查启动、底栏、快记及无原生请求，关闭本次临时服务，保留 4387。
+
+**自检与验收**　依据既有入口契约和实际转换结果，不改变数据或演示功能。检查独立启动在依赖扫描后保持可用、页面不加载 A 轨、常用入口可刷新、无外部请求、仅原型文件及自动进度同步。
+
+**2027-01-03 复测**　修复前，新检查在浏览器中记录到手机平台入口及其原生依赖，未观察到外部服务请求。修复后在独立缓存的 4399 和原 4387 页面均已核实加载本地演示入口、原生请求为零、六个快记操作可见。类型检查、规范检查、固定演示时钟的 29 个测试文件 212 项测试，以及三个浏览器检查均通过。实看浅深底栏、手机与横屏快记。常用入口保持 4387，以下命令仅供与其并行的独立复测。
+
+~~~pwsh
+$env:QINGZHU_PREVIEW_CHECK='1'
+$env:PATH="$(Resolve-Path 'mobile/node_modules/.bin');"+$env:PATH
+npm run dev -- mobile/src/tracks/trackB/prototypes --config mobile/src/tracks/trackB/prototypes/vite.config.mjs --configLoader native --host 127.0.0.1 --port 4399 --strictPort --bypass-lock
+~~~
