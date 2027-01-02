@@ -43,21 +43,102 @@ if (!fs.existsSync(indexHtmlPath)) {
     failures.push('dist/index.html 不得包含外部 Google Fonts 引用');
   }
 
-  const cspMatch = indexHtml.match(
-    /<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i,
-  );
-  if (!cspMatch) {
+  const parseCspDirectives = (policy) => {
+    const directives = new Map();
+    const duplicates = new Set();
+    for (const rawPart of String(policy ?? '').split(';')) {
+      const part = rawPart.trim();
+      if (!part) continue;
+      const tokens = part.split(/\s+/).filter(Boolean);
+      const name = tokens[0].toLowerCase();
+      if (directives.has(name)) {
+        duplicates.add(name);
+        continue;
+      }
+      directives.set(name, tokens.slice(1).map((token) => token.toLowerCase()));
+    }
+    return { directives, duplicates };
+  };
+
+  const indexHtmlWithoutComments = indexHtml
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!--[\s\S]*$/, '');
+  const cspPolicies = [];
+  for (const metaMatch of indexHtmlWithoutComments.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = metaMatch[0];
+    const httpEquivMatch = tag.match(/(?:^|[\s/])http-equiv\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const httpEquiv = (httpEquivMatch?.[1] ?? httpEquivMatch?.[2] ?? httpEquivMatch?.[3] ?? '').trim().toLowerCase();
+    if (httpEquiv !== 'content-security-policy') continue;
+    const contentMatch = tag.match(/(?:^|[\s/])content\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    cspPolicies.push(contentMatch ? (contentMatch[1] ?? contentMatch[2] ?? contentMatch[3] ?? '') : '');
+  }
+
+  if (cspPolicies.length === 0) {
     failures.push('dist/index.html 缺少 Content-Security-Policy 元标签');
   } else {
-    const cspContent = cspMatch[1];
-    const scriptSrcMatch = cspContent.match(/(?:^|;)\s*script-src\s+([^;]+)/i);
-    if (!scriptSrcMatch || /'unsafe-inline'/i.test(scriptSrcMatch[1])) {
-      failures.push('dist/index.html 生产 CSP script-src 严禁包含 unsafe-inline');
-    }
-    const connectSrcMatch = cspContent.match(/(?:^|;)\s*connect-src\s+([^;]+)/i);
-    if (!connectSrcMatch || /\bws:/i.test(connectSrcMatch[1]) || /\bws:\/\//i.test(connectSrcMatch[1])) {
-      failures.push('dist/index.html 生产 CSP connect-src 严禁包含 ws:');
-    }
+    cspPolicies.forEach((cspContent, idx) => {
+      const labelSuffix = cspPolicies.length > 1 ? `（第 ${idx + 1} 条）` : '';
+      const { directives, duplicates } = parseCspDirectives(cspContent);
+      if (duplicates.size > 0) {
+        failures.push(
+          `dist/index.html 生产 CSP${labelSuffix} 存在重复指令（按首次生效原则请移除重复项）: ${Array.from(duplicates).join(', ')}`,
+        );
+      }
+      const defaultSrc = directives.get('default-src');
+      if (
+        !defaultSrc
+        || defaultSrc.length === 0
+        || defaultSrc.includes('*')
+        || defaultSrc.includes("'unsafe-inline'")
+        || defaultSrc.includes("'unsafe-eval'")
+      ) {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} default-src 过宽或缺失（严禁 */unsafe-inline/unsafe-eval）`);
+      }
+      const hasForbiddenScriptSrcToken = (tokens) =>
+        !tokens
+        || tokens.length === 0
+        || tokens.includes("'unsafe-inline'")
+        || tokens.includes("'unsafe-eval'")
+        || tokens.includes('*')
+        || tokens.includes('data:')
+        || tokens.includes('blob:');
+      const scriptSrc = directives.get('script-src');
+      if (hasForbiddenScriptSrcToken(scriptSrc)) {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} script-src 严禁包含 unsafe-inline/unsafe-eval/*/data:/blob:`);
+      }
+      for (const scriptDirectiveName of ['script-src-elem', 'script-src-attr']) {
+        if (!directives.has(scriptDirectiveName)) continue;
+        if (hasForbiddenScriptSrcToken(directives.get(scriptDirectiveName))) {
+          failures.push(
+            `dist/index.html 生产 CSP${labelSuffix} ${scriptDirectiveName} 严禁包含 unsafe-inline/unsafe-eval/*/data:/blob:`,
+          );
+        }
+      }
+      const objectSrc = directives.get('object-src');
+      if (!objectSrc || objectSrc.length !== 1 || objectSrc[0] !== "'none'") {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} object-src 必须为 'none'`);
+      }
+      const frameSrc = directives.get('frame-src');
+      if (!frameSrc || frameSrc.length !== 1 || frameSrc[0] !== "'none'") {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} frame-src 必须为 'none'`);
+      }
+      const connectSrc = directives.get('connect-src');
+      if (
+        !connectSrc
+        || connectSrc.length === 0
+        || connectSrc.some((token) => token === '*' || /^wss?(?::|$)/i.test(token) || /^https?:$/i.test(token))
+      ) {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} connect-src 严禁包含 ws:/wss:/*/http:/https:`);
+      }
+      const baseUri = directives.get('base-uri');
+      if (!baseUri || baseUri.length === 0 || baseUri.includes('*')) {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} base-uri 缺失或包含通配符 *`);
+      }
+      const formAction = directives.get('form-action');
+      if (!formAction || formAction.length !== 1 || formAction[0] !== "'none'") {
+        failures.push(`dist/index.html 生产 CSP${labelSuffix} form-action 必须为 'none'`);
+      }
+    });
   }
 }
 
@@ -142,10 +223,11 @@ const collectTransitiveImports = (entryFileName) => {
   return visited;
 };
 
-for (const chunk of jsChunks) {
-  if (!chunk.fileName.startsWith('App-')) {
-    continue;
-  }
+const appChunks = jsChunks.filter((chunk) => chunk.fileName.startsWith('App-'));
+if (appChunks.length === 0) {
+  failures.push('dist/assets/ 未匹配到关键分块前缀（请核对 Vite 分块命名）: App-');
+}
+for (const chunk of appChunks) {
   const transitiveImports = collectTransitiveImports(chunk.fileName);
   const reachedMdx = Array.from(transitiveImports).filter((dep) => dep.includes('vendor-mdxeditor'));
   if (reachedMdx.length > 0) {
@@ -160,21 +242,28 @@ const chartIsolatedPrefixes = [
   'TomorrowPlanningModal-',
 ];
 
-for (const chunk of jsChunks) {
-  if (!chartIsolatedPrefixes.some((prefix) => chunk.fileName.startsWith(prefix))) {
+for (const prefix of chartIsolatedPrefixes) {
+  const matchedChunks = jsChunks.filter((chunk) => chunk.fileName.startsWith(prefix));
+  if (matchedChunks.length === 0) {
+    if (prefix !== 'App-') {
+      failures.push(`dist/assets/ 未匹配到关键分块前缀（请核对 Vite 分块命名）: ${prefix}`);
+    }
     continue;
   }
-  const transitiveImports = collectTransitiveImports(chunk.fileName);
-  const reachedCharts = Array.from(transitiveImports).filter((dep) => dep.startsWith('vendor-charts-'));
-  if (reachedCharts.length > 0) {
-    failures.push(`${chunk.fileName} 存在静态传递依赖到达图表块: ${reachedCharts.join(', ')}`);
+  for (const chunk of matchedChunks) {
+    const transitiveImports = collectTransitiveImports(chunk.fileName);
+    const reachedCharts = Array.from(transitiveImports).filter((dep) => dep.startsWith('vendor-charts-'));
+    if (reachedCharts.length > 0) {
+      failures.push(`${chunk.fileName} 存在静态传递依赖到达图表块: ${reachedCharts.join(', ')}`);
+    }
   }
 }
 
-for (const chunk of jsChunks) {
-  if (!chunk.fileName.startsWith('SplashScreen-')) {
-    continue;
-  }
+const splashChunks = jsChunks.filter((chunk) => chunk.fileName.startsWith('SplashScreen-'));
+if (splashChunks.length === 0) {
+  failures.push('dist/assets/ 未匹配到关键分块前缀（请核对 Vite 分块命名）: SplashScreen-');
+}
+for (const chunk of splashChunks) {
   const transitiveImports = collectTransitiveImports(chunk.fileName);
   const reachedApp = Array.from(transitiveImports).filter((dep) => dep.startsWith('App-'));
   if (reachedApp.length > 0) {
@@ -232,6 +321,9 @@ const asarUnpack = Array.isArray(packageJson.build?.asarUnpack) ? packageJson.bu
 const hasDistCliFile = buildFiles.includes('dist-cli/**/*');
 const hasDistCliUnpack =
   asarUnpack.includes('dist-cli/**/*') || asarUnpack.includes('dist-cli/lm-cli.mjs');
+const hasBetterSqlite3Unpack = asarUnpack.some(
+  (item) => typeof item === 'string' && /^(?:\*\*\/)?node_modules\/better-sqlite3(?:\/\*\*|\/\*|\/)?$/.test(item),
+);
 const hasKoffiNativeUnpack = asarUnpack.includes('**/node_modules/@koromix/koffi-*/**');
 const badBroadKoffiUnpack = asarUnpack.filter(
   (item) => typeof item === 'string' && /^(?:\*\*\/)?node_modules\/koffi(?:\/\*\*|\/\*|\/)?$/.test(item),
@@ -242,6 +334,7 @@ const badDistElectronUnpack = asarUnpack.filter(
 const asarConfigOk =
   hasDistCliFile
   && hasDistCliUnpack
+  && hasBetterSqlite3Unpack
   && hasKoffiNativeUnpack
   && badBroadKoffiUnpack.length === 0
   && badDistElectronUnpack.length === 0;
@@ -251,6 +344,9 @@ if (!hasDistCliFile) {
 }
 if (!hasDistCliUnpack) {
   failures.push('package.json build.asarUnpack 缺少 dist-cli/**/* 配置');
+}
+if (!hasBetterSqlite3Unpack) {
+  failures.push('package.json build.asarUnpack 缺少 **/node_modules/better-sqlite3/** 原生数据库解包配置');
 }
 if (!hasKoffiNativeUnpack) {
   failures.push('package.json build.asarUnpack 缺少 **/node_modules/@koromix/koffi-*/** 原生二进制解包配置');
@@ -306,6 +402,87 @@ if (!hasFocusExtensionExtraResource) {
     'package.json build.extraResources 缺少 dist-extension/focus-guard-chromium -> focus-guard-extension 配置',
   );
 }
+
+const validateFocusExtensionDir = (extDir, label) => {
+  if (!fs.existsSync(extDir)) {
+    failures.push(`${label}缺少浏览器伴侣插件目录: ${path.relative(repoRoot, extDir)}`);
+    return { status: 'missing_dir', fileCount: 0, leakedTests: [] };
+  }
+  const packagedExtFiles = collectRelativeFiles(extDir, () => true);
+  const leakedTests = packagedExtFiles.filter((rel) => /\.test\.[a-z]+$/i.test(rel));
+  const packagedExtSet = new Set(packagedExtFiles);
+  const missingExtFiles = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => !packagedExtSet.has(rel));
+  const fileCount = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => packagedExtSet.has(rel)).length;
+
+  let manifestValid = false;
+  const packagedManifestPath = path.join(extDir, 'manifest.json');
+  if (fs.existsSync(packagedManifestPath)) {
+    try {
+      const parsedManifest = JSON.parse(fs.readFileSync(packagedManifestPath, 'utf8'));
+      manifestValid = parsedManifest?.manifest_version === 3;
+    } catch {
+      manifestValid = false;
+    }
+  }
+
+  if (missingExtFiles.length > 0) {
+    failures.push(`${label} focus-guard-extension 目录缺失必需文件: ${missingExtFiles.join(', ')}`);
+    return { status: 'incomplete', fileCount, leakedTests };
+  }
+  if (leakedTests.length > 0) {
+    failures.push(`${label} focus-guard-extension 目录意外包含测试文件: ${leakedTests.join(', ')}`);
+    return { status: 'leaked_test', fileCount, leakedTests };
+  }
+  if (!manifestValid) {
+    failures.push(`${label} focus-guard-extension/manifest.json 解析失败或 manifest_version !== 3`);
+    return { status: 'invalid_manifest', fileCount, leakedTests };
+  }
+  return { status: 'ok', fileCount, leakedTests };
+};
+
+const checkNonEmptyFile = (absPath, label) => {
+  if (!fs.existsSync(absPath)) {
+    failures.push(`${label}缺失: ${path.relative(repoRoot, absPath)}`);
+    return false;
+  }
+  const stat = fs.statSync(absPath);
+  if (!stat.isFile() || stat.size <= 0) {
+    failures.push(`${label}为空或不是文件: ${path.relative(repoRoot, absPath)}`);
+    return false;
+  }
+  return true;
+};
+
+const prebuiltMainOk = checkNonEmptyFile(path.join(repoRoot, 'dist-electron', 'main.js'), '预打包主进程产物');
+const prebuiltPreloadOk = checkNonEmptyFile(path.join(repoRoot, 'dist-electron', 'preload.mjs'), '预打包预加载脚本');
+const prebuiltCliOk = checkNonEmptyFile(path.join(repoRoot, 'dist-cli', 'lm-cli.mjs'), '预打包 CLI 产物');
+const prebuiltFocusExtensionResult = validateFocusExtensionDir(
+  path.join(repoRoot, 'dist-extension', 'focus-guard-chromium'),
+  '预打包产物 ',
+);
+
+const resolveExpectedNativeTargets = (bundleRel) => {
+  const normalized = bundleRel.replace(/\\/g, '/');
+  const segments = normalized.split('/');
+  const winSeg = segments.find((seg) => /^win(?:-(x64|arm64|ia32))?-unpacked$/i.test(seg));
+  if (winSeg) {
+    const match = winSeg.match(/^win(?:-(x64|arm64|ia32))?-unpacked$/i);
+    return [`win32-${(match?.[1] ?? 'x64').toLowerCase()}`];
+  }
+  const linuxSeg = segments.find((seg) => /^linux(?:-(x64|arm64|ia32))?-unpacked$/i.test(seg));
+  if (linuxSeg) {
+    const match = linuxSeg.match(/^linux(?:-(x64|arm64|ia32))?-unpacked$/i);
+    return [`linux-${(match?.[1] ?? 'x64').toLowerCase()}`];
+  }
+  const macSeg = segments.find((seg) => /^mac(?:-(x64|arm64|universal))?$/i.test(seg));
+  if (macSeg) {
+    const match = macSeg.match(/^mac(?:-(x64|arm64|universal))?$/i);
+    const arch = (match?.[1] ?? 'x64').toLowerCase();
+    if (arch === 'universal') return ['darwin-x64', 'darwin-arm64'];
+    return [`darwin-${arch}`];
+  }
+  return [];
+};
 
 const sourceSkillsDir = path.join(repoRoot, 'electron', 'ai', 'skills');
 const expectedSkillMdFiles = collectRelativeFiles(sourceSkillsDir, (rel) =>
@@ -387,6 +564,11 @@ let packagedFocusExtensionLeakedTestFiles = [];
 let packagedAsarStatus = 'skipped_no_unpacked';
 let packagedAsarDetails = {};
 const packagedBundles = [];
+const recordAggregatedStatus = (current, next) => {
+  if (current === 'skipped_no_unpacked') return next;
+  if (current === 'ok' && next !== 'ok') return next;
+  return current;
+};
 
 if (unpackedResourcesDirs.length === 0) {
   if (requireUnpacked) {
@@ -399,13 +581,27 @@ if (unpackedResourcesDirs.length === 0) {
   let allSkillsOk = true;
   let allExtOk = true;
   let allAsarOk = true;
+  let minSkillMdCount = Infinity;
+  let minExtFileCount = Infinity;
+  const aggregatedAsarBoolFields = {
+    mainPackedOk: true,
+    preloadPackedOk: true,
+    cliBinExists: true,
+    cliBundleExists: true,
+    koffiNativeUnpacked: true,
+    koffiPlatformMatch: true,
+    betterSqlite3NativeUnpacked: true,
+    betterSqlite3PlatformMatch: true,
+  };
 
   for (const unpackedResourcesDir of unpackedResourcesDirs) {
     const bundleRel = path.relative(repoRoot, unpackedResourcesDir);
+    const expectedTargets = resolveExpectedNativeTargets(bundleRel);
     const unpackedSkillsDir = path.join(unpackedResourcesDir, 'skills');
     const unpackedFocusExtensionDir = path.join(unpackedResourcesDir, 'focus-guard-extension');
     let bundleSkillsStatus = 'ok';
-    let bundleExtStatus = 'ok';
+    let bundleSkillMdCount = 0;
+    let bundleLeakedTs = [];
     let bundleAsarStatus = 'ok';
 
     if (!fs.existsSync(unpackedSkillsDir)) {
@@ -416,13 +612,13 @@ if (unpackedResourcesDirs.length === 0) {
       const packagedMdFiles = collectRelativeFiles(unpackedSkillsDir, (rel) =>
         rel.toLowerCase().endsWith('.md'),
       );
-      const bundleLeakedTs = collectRelativeFiles(unpackedSkillsDir, (rel) =>
+      bundleLeakedTs = collectRelativeFiles(unpackedSkillsDir, (rel) =>
         /\.(?:ts|tsx|mts|cts)$/i.test(rel),
       );
       packagedSkillLeakedTsFiles.push(...bundleLeakedTs);
       const packagedMdSet = new Set(packagedMdFiles);
       const missingMdFiles = expectedSkillMdFiles.filter((rel) => !packagedMdSet.has(rel));
-      packagedSkillMdCount = packagedMdFiles.length;
+      bundleSkillMdCount = packagedMdFiles.length;
 
       if (missingMdFiles.length > 0) {
         bundleSkillsStatus = 'incomplete';
@@ -438,60 +634,17 @@ if (unpackedResourcesDirs.length === 0) {
         );
       }
     }
-    if (bundleSkillsStatus !== 'ok' || packagedSkillsStatus === 'skipped_no_unpacked') {
-      packagedSkillsStatus = bundleSkillsStatus;
-    }
+    minSkillMdCount = Math.min(minSkillMdCount, bundleSkillMdCount);
+    packagedSkillsStatus = recordAggregatedStatus(packagedSkillsStatus, bundleSkillsStatus);
 
-    if (!fs.existsSync(unpackedFocusExtensionDir)) {
-      bundleExtStatus = 'missing_dir';
+    const extResult = validateFocusExtensionDir(unpackedFocusExtensionDir, `打包产物 (${bundleRel}) `);
+    const bundleExtStatus = extResult.status;
+    packagedFocusExtensionLeakedTestFiles.push(...extResult.leakedTests);
+    minExtFileCount = Math.min(minExtFileCount, extResult.fileCount);
+    if (bundleExtStatus !== 'ok') {
       allExtOk = false;
-      failures.push(
-        `打包产物缺少浏览器伴侣插件目录: ${path.relative(repoRoot, unpackedFocusExtensionDir)}`,
-      );
-    } else {
-      const packagedExtFiles = collectRelativeFiles(unpackedFocusExtensionDir, () => true);
-      const bundleLeakedTests = packagedExtFiles.filter((rel) => /\.test\.[a-z]+$/i.test(rel));
-      packagedFocusExtensionLeakedTestFiles.push(...bundleLeakedTests);
-      const packagedExtSet = new Set(packagedExtFiles);
-      const missingExtFiles = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) => !packagedExtSet.has(rel));
-      packagedFocusExtensionFileCount = EXPECTED_FOCUS_EXTENSION_FILES.filter((rel) =>
-        packagedExtSet.has(rel),
-      ).length;
-
-      let manifestValid = false;
-      const packagedManifestPath = path.join(unpackedFocusExtensionDir, 'manifest.json');
-      if (fs.existsSync(packagedManifestPath)) {
-        try {
-          const parsedManifest = JSON.parse(fs.readFileSync(packagedManifestPath, 'utf8'));
-          manifestValid = parsedManifest?.manifest_version === 3;
-        } catch {
-          manifestValid = false;
-        }
-      }
-
-      if (missingExtFiles.length > 0) {
-        bundleExtStatus = 'incomplete';
-        allExtOk = false;
-        failures.push(
-          `打包产物 focus-guard-extension 目录缺失必需文件 (${bundleRel}): ${missingExtFiles.join(', ')}`,
-        );
-      } else if (bundleLeakedTests.length > 0) {
-        bundleExtStatus = 'leaked_test';
-        allExtOk = false;
-        failures.push(
-          `打包产物 focus-guard-extension 目录意外包含测试文件 (${bundleRel}): ${bundleLeakedTests.join(', ')}`,
-        );
-      } else if (!manifestValid) {
-        bundleExtStatus = 'invalid_manifest';
-        allExtOk = false;
-        failures.push(
-          `打包产物 focus-guard-extension/manifest.json 解析失败或 manifest_version !== 3 (${bundleRel})`,
-        );
-      }
     }
-    if (bundleExtStatus !== 'ok' || packagedFocusExtensionStatus === 'skipped_no_unpacked') {
-      packagedFocusExtensionStatus = bundleExtStatus;
-    }
+    packagedFocusExtensionStatus = recordAggregatedStatus(packagedFocusExtensionStatus, bundleExtStatus);
 
     const asarPath = path.join(unpackedResourcesDir, 'app.asar');
     const unpackedCliBin = path.join(unpackedResourcesDir, 'app.asar.unpacked', 'bin', 'lm.mjs');
@@ -507,10 +660,19 @@ if (unpackedResourcesDirs.length === 0) {
       'node_modules',
       '@koromix',
     );
+    const unpackedBetterSqlite3Dir = path.join(
+      unpackedResourcesDir,
+      'app.asar.unpacked',
+      'node_modules',
+      'better-sqlite3',
+    );
     let bundleAsarDetails = {};
     if (!fs.existsSync(asarPath)) {
       bundleAsarStatus = 'missing_asar';
       allAsarOk = false;
+      for (const key of Object.keys(aggregatedAsarBoolFields)) {
+        aggregatedAsarBoolFields[key] = false;
+      }
       failures.push(`打包产物缺少 app.asar: ${path.relative(repoRoot, asarPath)}`);
     } else {
       let header = null;
@@ -519,6 +681,9 @@ if (unpackedResourcesDirs.length === 0) {
       } catch (error) {
         bundleAsarStatus = 'invalid';
         allAsarOk = false;
+        for (const key of Object.keys(aggregatedAsarBoolFields)) {
+          aggregatedAsarBoolFields[key] = false;
+        }
         const message = error instanceof Error ? error.message : String(error);
         failures.push(`打包产物 app.asar 解析失败 (${path.relative(repoRoot, asarPath)}): ${message}`);
       }
@@ -538,14 +703,50 @@ if (unpackedResourcesDirs.length === 0) {
           /^koffi-[^/]+\/.*\.node$/i.test(rel),
         );
         const koffiNativeUnpacked = unpackedKoffiNodeFiles.length > 0;
+        const koffiPlatformMatch =
+          koffiNativeUnpacked
+          && expectedTargets.length > 0
+          && expectedTargets.every((target) =>
+            unpackedKoffiNodeFiles.some((rel) => rel.toLowerCase().startsWith(`koffi-${target}/`)),
+          );
+        const unpackedBetterSqlite3NodeFiles = collectRelativeFiles(unpackedBetterSqlite3Dir, (rel) =>
+          /\.node$/i.test(rel),
+        );
+        const betterSqlite3NativeUnpacked = unpackedBetterSqlite3NodeFiles.length > 0;
+        const betterSqlite3BuildReleaseNodes = unpackedBetterSqlite3NodeFiles.filter((rel) =>
+          /^build\/Release\/.*\.node$/i.test(rel),
+        );
+        const betterSqlite3PrebuildNodes = unpackedBetterSqlite3NodeFiles.filter((rel) =>
+          /^prebuilds\/[^/]+\/.*\.node$/i.test(rel),
+        );
+        const betterSqlite3PlatformMatch =
+          betterSqlite3NativeUnpacked
+          && expectedTargets.length > 0
+          && (
+            betterSqlite3BuildReleaseNodes.length > 0
+            || expectedTargets.every((target) =>
+              betterSqlite3PrebuildNodes.some((rel) =>
+                rel.toLowerCase().startsWith(`prebuilds/${target}/`),
+              ),
+            )
+          );
+
         bundleAsarDetails = {
+          expectedTargets,
           mainPackedOk,
           preloadPackedOk,
           cliBinExists,
           cliBundleExists,
           koffiNativeUnpacked,
+          koffiPlatformMatch,
+          koffiNativeFiles: unpackedKoffiNodeFiles,
+          betterSqlite3NativeUnpacked,
+          betterSqlite3PlatformMatch,
+          betterSqlite3NativeFiles: unpackedBetterSqlite3NodeFiles,
         };
-        packagedAsarDetails = bundleAsarDetails;
+        for (const key of Object.keys(aggregatedAsarBoolFields)) {
+          aggregatedAsarBoolFields[key] = aggregatedAsarBoolFields[key] && Boolean(bundleAsarDetails[key]);
+        }
 
         if (!mainPackedOk) {
           failures.push(`app.asar 头部中的 dist-electron/main.js 缺失或被误标为 unpacked (${bundleRel})`);
@@ -565,29 +766,55 @@ if (unpackedResourcesDirs.length === 0) {
           failures.push(
             `打包产物缺少 app.asar.unpacked/node_modules/@koromix/koffi-*/**/*.node 原生模块: ${path.relative(repoRoot, unpackedKoromixDir)}`,
           );
+        } else if (!koffiPlatformMatch) {
+          failures.push(
+            `打包产物 koffi 原生模块平台/架构不匹配 (${bundleRel}, 预期 ${expectedTargets.join(', ') || 'unknown'}): ${unpackedKoffiNodeFiles.join(', ')}`,
+          );
+        }
+        if (!betterSqlite3NativeUnpacked) {
+          failures.push(
+            `打包产物缺少 app.asar.unpacked/node_modules/better-sqlite3/**/*.node 原生模块: ${path.relative(repoRoot, unpackedBetterSqlite3Dir)}`,
+          );
+        } else if (!betterSqlite3PlatformMatch) {
+          failures.push(
+            `打包产物 better-sqlite3 原生模块平台/架构不匹配 (${bundleRel}, 预期 ${expectedTargets.join(', ') || 'unknown'}): ${unpackedBetterSqlite3NodeFiles.join(', ')}`,
+          );
         }
 
         const bundleOk =
-          mainPackedOk && preloadPackedOk && cliBinExists && cliBundleExists && koffiNativeUnpacked;
+          mainPackedOk
+          && preloadPackedOk
+          && cliBinExists
+          && cliBundleExists
+          && koffiNativeUnpacked
+          && koffiPlatformMatch
+          && betterSqlite3NativeUnpacked
+          && betterSqlite3PlatformMatch;
         bundleAsarStatus = bundleOk ? 'ok' : 'invalid';
         if (!bundleOk) {
           allAsarOk = false;
         }
       }
     }
-    if (bundleAsarStatus !== 'ok' || packagedAsarStatus === 'skipped_no_unpacked') {
-      packagedAsarStatus = bundleAsarStatus;
-    }
+    packagedAsarStatus = recordAggregatedStatus(packagedAsarStatus, bundleAsarStatus);
 
     packagedBundles.push({
       resourcesDir: bundleRel,
+      expectedTargets,
       skillsStatus: bundleSkillsStatus,
+      skillMdCount: bundleSkillMdCount,
+      leakedTsCount: bundleLeakedTs.length,
       focusExtensionStatus: bundleExtStatus,
+      focusExtensionFileCount: extResult.fileCount,
+      focusExtensionLeakedTestCount: extResult.leakedTests.length,
       asarStatus: bundleAsarStatus,
       asarDetails: bundleAsarDetails,
     });
   }
 
+  packagedSkillMdCount = Number.isFinite(minSkillMdCount) ? minSkillMdCount : 0;
+  packagedFocusExtensionFileCount = Number.isFinite(minExtFileCount) ? minExtFileCount : 0;
+  packagedAsarDetails = aggregatedAsarBoolFields;
   if (allSkillsOk) packagedSkillsStatus = 'ok';
   if (allExtOk) packagedFocusExtensionStatus = 'ok';
   if (allAsarOk) packagedAsarStatus = 'ok';
@@ -612,25 +839,39 @@ if (fs.existsSync(indexHtmlPath)) {
     const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
     if (hrefMatch?.[1]) candidateUrls.push(hrefMatch[1]);
   }
-  for (const rawUrl of candidateUrls) {
-    const cleanUrl = rawUrl.split(/[?#]/)[0].replace(/^\.\//, '').replace(/^\/+/, '');
-    if (!cleanUrl.toLowerCase().endsWith('.js')) continue;
-    if (seenRelPaths.has(cleanUrl)) continue;
+  const addClosureFile = (cleanUrl, direct) => {
+    if (!cleanUrl.toLowerCase().endsWith('.js')) return;
+    if (seenRelPaths.has(cleanUrl)) return;
     seenRelPaths.add(cleanUrl);
     const fullPath = path.join(distDir, cleanUrl);
     if (!fs.existsSync(fullPath)) {
       failures.push(`dist/index.html 引用的启动 JS 资源不存在: ${cleanUrl}`);
-      continue;
+      return;
     }
     const content = fs.readFileSync(fullPath);
     const gzipBytes = zlib.gzipSync(content).length;
     startupClosureJsFiles.push({
       file: cleanUrl,
+      direct,
       rawBytes: content.length,
       gzipBytes,
     });
     startupClosureRawBytes += content.length;
     startupClosureGzipBytes += gzipBytes;
+  };
+
+  for (const rawUrl of candidateUrls) {
+    const cleanUrl = rawUrl.split(/[?#]/)[0].replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!cleanUrl.toLowerCase().endsWith('.js')) continue;
+    addClosureFile(cleanUrl, true);
+    if (cleanUrl.startsWith('assets/')) {
+      const entryName = cleanUrl.slice('assets/'.length);
+      if (chunkByName.has(entryName)) {
+        for (const dep of collectTransitiveImports(entryName)) {
+          addClosureFile(`assets/${dep}`, false);
+        }
+      }
+    }
   }
 
   if (startupClosureRawBytes > MAX_STARTUP_CLOSURE_RAW_BYTES) {
@@ -675,12 +916,21 @@ const summary = {
   staticChunkGraphAcyclic: !failures.some((failure) => failure.includes('循环依赖')),
   startupClosureJs: {
     files: startupClosureJsFiles,
+    directFileCount: startupClosureJsFiles.filter((item) => item.direct).length,
+    transitiveFileCount: startupClosureJsFiles.length,
     rawBytes: startupClosureRawBytes,
     rawMiB: Math.round((startupClosureRawBytes / 1024 / 1024) * 1000) / 1000,
     gzipBytes: startupClosureGzipBytes,
     gzipKiB: Math.round((startupClosureGzipBytes / 1024) * 10) / 10,
     maxRawBytes: MAX_STARTUP_CLOSURE_RAW_BYTES,
     maxGzipBytes: MAX_STARTUP_CLOSURE_GZIP_BYTES,
+  },
+  prebuiltArtifacts: {
+    mainJsOk: prebuiltMainOk,
+    preloadMjsOk: prebuiltPreloadOk,
+    cliMjsOk: prebuiltCliOk,
+    focusExtensionStatus: prebuiltFocusExtensionResult.status,
+    focusExtensionFileCount: prebuiltFocusExtensionResult.fileCount,
   },
   icoAssets: {
     logoIcoCount: logoIcoFiles.length,

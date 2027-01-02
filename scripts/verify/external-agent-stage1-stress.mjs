@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,17 +33,102 @@ const md5OfFileIfExists = (filePath) => {
   return createHash('md5').update(fs.readFileSync(filePath)).digest('hex');
 };
 
+const resolveRealAppDataDir = () => {
+  let baseDir = null;
+  if (process.platform === 'win32') {
+    baseDir = process.env.APPDATA?.trim() || path.join(os.homedir(), 'AppData', 'Roaming');
+  } else if (process.platform === 'darwin') {
+    baseDir = path.join(os.homedir(), 'Library', 'Application Support');
+  } else {
+    baseDir = process.env.XDG_CONFIG_HOME?.trim() || path.join(os.homedir(), '.config');
+  }
+  if (!baseDir) return null;
+  return path.join(baseDir, 'lifemanager');
+};
+
 const snapshotRealAppDataHashes = () => {
-  const realAppData = process.env.APPDATA
-    ? path.join(process.env.APPDATA, 'lifemanager')
-    : null;
-  if (!realAppData) {
-    return { dir: null, dbMd5: null, configMd5: null };
+  const realAppData = resolveRealAppDataDir();
+  if (!realAppData || !fs.existsSync(realAppData)) {
+    return {
+      status: 'skipped',
+      reason: 'app_data_dir_unreachable',
+      dir: realAppData,
+      dbMd5: null,
+      configMd5: null,
+    };
+  }
+  const dbPath = path.join(realAppData, 'lifemanager.db');
+  const configPath = path.join(realAppData, 'config.json');
+  try {
+    const dbExists = fs.existsSync(dbPath);
+    const configExists = fs.existsSync(configPath);
+    if (!dbExists) {
+      return {
+        status: 'skipped',
+        reason: configExists ? 'db_unreachable_config_checked' : 'db_not_found',
+        dir: realAppData,
+        dbMd5: null,
+        configMd5: configExists ? md5OfFileIfExists(configPath) : null,
+      };
+    }
+    return {
+      status: 'checked',
+      reason: null,
+      dir: realAppData,
+      dbMd5: md5OfFileIfExists(dbPath),
+      configMd5: configExists ? md5OfFileIfExists(configPath) : null,
+    };
+  } catch (error) {
+    return {
+      status: 'skipped',
+      reason: error instanceof Error ? error.message : String(error),
+      dir: realAppData,
+      dbMd5: null,
+      configMd5: null,
+    };
+  }
+};
+
+const evaluateRealAppDataCheck = (before, after) => {
+  if (before.status === 'checked' && after.status === 'checked') {
+    const untouched = before.dbMd5 === after.dbMd5 && before.configMd5 === after.configMd5;
+    return { status: 'checked', untouched, reason: null, dir: before.dir };
+  }
+  if (before.status === 'skipped' && after.status === 'checked') {
+    return {
+      status: 'checked',
+      untouched: false,
+      reason: 'real_app_data_created_during_run',
+      dir: after.dir,
+    };
+  }
+  if (
+    before.status === 'checked'
+    && after.status === 'skipped'
+    && (after.reason === 'app_data_dir_unreachable'
+      || after.reason === 'db_not_found'
+      || after.reason === 'db_unreachable_config_checked')
+  ) {
+    return {
+      status: 'checked',
+      untouched: false,
+      reason: 'real_app_data_removed_during_run',
+      dir: before.dir,
+    };
+  }
+  if (before.configMd5 !== after.configMd5) {
+    return {
+      status: 'checked',
+      untouched: false,
+      reason: 'real_config_modified_during_run',
+      dir: before.dir ?? after.dir,
+    };
   }
   return {
-    dir: realAppData,
-    dbMd5: md5OfFileIfExists(path.join(realAppData, 'lifemanager.db')),
-    configMd5: md5OfFileIfExists(path.join(realAppData, 'config.json')),
+    status: 'skipped',
+    untouched: null,
+    reason: before.status === 'skipped' ? before.reason : after.reason,
+    dir: before.dir ?? after.dir,
   };
 };
 
@@ -53,6 +139,20 @@ const isPidAlive = (pid) => {
     return true;
   } catch {
     return false;
+  }
+};
+
+const terminateProcessTree = (pid, { force = false } = {}) => {
+  if (!isPidAlive(pid)) return;
+  try {
+    if (process.platform === 'win32') {
+      const args = force ? ['/PID', String(pid), '/T', '/F'] : ['/PID', String(pid)];
+      execFileSync('taskkill', args, { stdio: 'ignore' });
+    } else {
+      process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
+    }
+  } catch {
+    // ignore
   }
 };
 
@@ -401,11 +501,7 @@ const main = async () => {
     await waitFor(
       () => {
         if (isPidAlive(bridgePid)) {
-          try {
-            execFileSync('taskkill', ['/PID', String(bridgePid)], { stdio: 'ignore' });
-          } catch {
-            // ignore
-          }
+          terminateProcessTree(bridgePid);
         }
         return !isPidAlive(bridgePid);
       },
@@ -489,9 +585,19 @@ const main = async () => {
     }
 
     const realAfter = snapshotRealAppDataHashes();
-    const realDataUntouched =
-      realBefore.dbMd5 === realAfter.dbMd5 && realBefore.configMd5 === realAfter.configMd5;
-    assert.equal(realDataUntouched, true, '严禁触碰真实 %APPDATA%\\lifemanager');
+    const realDataCheck = evaluateRealAppDataCheck(realBefore, realAfter);
+    if (realDataCheck.status === 'checked') {
+      assert.equal(
+        realDataCheck.untouched,
+        true,
+        `严禁触碰真实用户数据目录 ${realDataCheck.dir ?? ''}（原因: ${realDataCheck.reason ?? 'hash_mismatch'}）`,
+      );
+    } else {
+      console.warn(
+        `[SKIP] 真实用户数据目录或 DB 不可达，校验标为 skipped (${realDataCheck.dir ?? 'unknown'}): ${realDataCheck.reason}`,
+      );
+    }
+    const realDataUntouched = realDataCheck.status === 'checked' ? realDataCheck.untouched : 'skipped';
 
     const durationMs = Math.round(performance.now() - startPerf);
     const report = {
@@ -500,6 +606,7 @@ const main = async () => {
       anchorWeekday: ANCHOR_WEEKDAY,
       isolatedDirs: dirs,
       realDataUntouched,
+      realDataCheck,
       totalRounds: TOTAL_ROUNDS,
       committedRounds: expectedCommittedRounds.size,
       undoneRounds: expectedUndoneRounds.size,
@@ -525,11 +632,7 @@ const main = async () => {
     );
   } finally {
     if (bridgePid && isPidAlive(bridgePid)) {
-      try {
-        execFileSync('taskkill', ['/PID', String(bridgePid), '/T', '/F'], { stdio: 'ignore' });
-      } catch {
-        // ignore
-      }
+      terminateProcessTree(bridgePid, { force: true });
     }
   }
 };

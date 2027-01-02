@@ -104,14 +104,23 @@ jobs:
           for app in release/*/mac*/*.app; do
             [ -d "$app" ] || continue
             FOUND=1
+            NODE_FOUND=0
             echo "=== Verifying $app ==="
             codesign --verify --deep --strict --verbose=2 "$app"
-            for node_file in "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-*/*.node "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/*.node; do
+            for node_file in \
+              "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-*.node \
+              "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-*/*.node \
+              "$app"/Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/*.node; do
               [ -f "$node_file" ] || continue
+              NODE_FOUND=$((NODE_FOUND + 1))
               echo "Native module: $node_file"
               file "$node_file"
               lipo -info "$node_file" || true
             done
+            if [ "$NODE_FOUND" -eq 0 ]; then
+              echo "No better-sqlite3 native .node module found in $app" >&2
+              exit 1
+            fi
           done
           if [ "$FOUND" -eq 0 ]; then
             echo "No macOS .app bundle found under release/*/mac*/*.app"

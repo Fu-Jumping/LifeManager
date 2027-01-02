@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright';
 
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const summariesOnly = process.argv.includes('--summaries');
 const heroOnly = process.argv.includes('--hero');
 assert.deepEqual(process.argv.slice(2), summariesOnly ? ['--summaries'] : heroOnly ? ['--hero'] : [], '可用参数为 --summaries 或 --hero');
@@ -13,7 +15,7 @@ const scale = heroOnly ? 2 : 1;
 const ANCHOR_DATE = '2026-12-30';
 const CAPTURE_TIME = ANCHOR_DATE + 'T10:15:00+08:00';
 const viewport = heroOnly ? { width: 1440, height: 900 } : { width: 1600, height: 1000 };
-const output = path.resolve('website/assets');
+const output = path.join(repoRoot, 'website/assets');
 const week = ['2026-12-28', '2026-12-29', ANCHOR_DATE, '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03'];
 const weekEndTime = week[6] + 'T20:30:00+08:00';
 const scenes = {
@@ -230,9 +232,21 @@ async function captureSummaries(page) {
     ['本周总结', '周二做访谈时', '给同一个按钮画两种样式']);
 }
 
+const normalizePathForCompare = async (targetPath) => {
+  const resolved = await realpath(targetPath).catch(() => path.resolve(targetPath));
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
+
 // 根目录先执行 npx vite build。沿用产品自己的缩放、标题栏、控件与计时器。
-await access('dist/index.html');
-await access('dist-electron/main.js');
+await access(path.join(repoRoot, 'dist/index.html'));
+await access(path.join(repoRoot, 'dist-electron/main.js'));
+if (!summariesOnly) {
+  try {
+    execFileSync('magick', ['-version'], { stdio: 'ignore' });
+  } catch (error) {
+    throw new Error('未检测到 ImageMagick（magick）命令，请先安装并加入 PATH 再执行截图脚本', { cause: error });
+  }
+}
 const sandbox = await mkdtemp(path.join(tmpdir(), 'qingzhu-website-'));
 const userData = path.join(sandbox, 'data');
 const exportDir = path.join(sandbox, 'exports');
@@ -246,17 +260,18 @@ delete env.ELECTRON_RUN_AS_NODE;
 delete env.VITE_DEV_SERVER_URL;
 delete env.LM_RENDERER_ONLY;
 console.log({ ANCHOR_DATE, week, viewport, sandbox });
-await mkdir(userData);
-if (summariesOnly) {
-  await mkdir(exportDir);
-  snapshot.settings.general.exportPath = exportDir;
-}
-const desktop = await electron.launch({
-  args: ['--force-device-scale-factor=' + scale, ...(heroOnly ? ['--disable-lcd-text'] : []), path.resolve('.')], env,
-});
+let desktop;
 try {
+  await mkdir(userData);
+  if (summariesOnly) {
+    await mkdir(exportDir);
+    snapshot.settings.general.exportPath = exportDir;
+  }
+  desktop = await electron.launch({
+    args: ['--force-device-scale-factor=' + scale, ...(heroOnly ? ['--disable-lcd-text'] : []), repoRoot], env,
+  });
   const active = await desktop.evaluate(({ app }) => app.getPath('userData'));
-  assert.equal(path.resolve(active), userData, '当前不是本轮新建的隔离目录，禁止写入');
+  assert.equal(await normalizePathForCompare(active), await normalizePathForCompare(userData), '当前不是本轮新建的隔离目录，禁止写入');
   const page = await desktop.firstWindow();
   const errors = [];
   page.on('pageerror', error => errors.push(error));
@@ -290,7 +305,11 @@ try {
   else await captureScreens(page);
   if (errors.length) throw new AggregateError(errors, '页面运行出现异常');
 } finally {
-  await desktop.close();
+  try {
+    if (desktop) await desktop.close();
+  } finally {
+    await rm(sandbox, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  }
 }
 await mkdir(output, { recursive: true });
 for (const [name, image] of originals) {

@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +19,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const OUT_DIR = path.join(REPO_ROOT, 'artifacts', 'visual-qa', 'summary-export-electron-smoke');
-const USER_DATA_DIR = path.join(OUT_DIR, 'userdata');
-const JOURNAL_ROOT = path.join(OUT_DIR, 'journals');
+const HAS_EXTERNAL_USER_DATA_DIR = Boolean(process.env.LM_USER_DATA_DIR?.trim());
+const HAS_EXTERNAL_JOURNAL_ROOT = Boolean(process.env.LM_JOURNAL_ROOT?.trim());
+const USER_DATA_DIR = HAS_EXTERNAL_USER_DATA_DIR
+  ? path.resolve(process.env.LM_USER_DATA_DIR.trim())
+  : path.join(OUT_DIR, 'userdata');
+const JOURNAL_ROOT = HAS_EXTERNAL_JOURNAL_ROOT
+  ? path.resolve(process.env.LM_JOURNAL_ROOT.trim())
+  : path.join(OUT_DIR, 'journals');
 const APP_DATA_DIR = path.join(OUT_DIR, 'appdata');
 const EXPORT_DIR = path.join(OUT_DIR, 'exports');
 const REPORT_PATH = path.join(OUT_DIR, 'report.json');
@@ -38,17 +45,29 @@ const md5OfFileIfExists = (filePath) => {
 const sha256OfFile = (filePath) =>
   createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 
+const resolveRealAppDataDir = () => {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA?.trim();
+    return appData ? path.join(appData, 'lifemanager') : null;
+  }
+  if (process.platform === 'darwin') {
+    const home = os.homedir();
+    return home ? path.join(home, 'Library', 'Application Support', 'lifemanager') : null;
+  }
+  const configHome = process.env.XDG_CONFIG_HOME?.trim() || (os.homedir() ? path.join(os.homedir(), '.config') : '');
+  return configHome ? path.join(configHome, 'lifemanager') : null;
+};
+
 const snapshotRealAppDataHashes = () => {
-  const realAppData = process.env.APPDATA
-    ? path.join(process.env.APPDATA, 'lifemanager')
-    : null;
+  const realAppData = resolveRealAppDataDir();
   if (!realAppData) {
-    return { dir: null, dbMd5: null, configMd5: null };
+    return { dir: null, dbMd5: null, configMd5: null, skipped: true };
   }
   return {
     dir: realAppData,
     dbMd5: md5OfFileIfExists(path.join(realAppData, 'lifemanager.db')),
     configMd5: md5OfFileIfExists(path.join(realAppData, 'config.json')),
+    skipped: false,
   };
 };
 
@@ -285,6 +304,15 @@ async function main() {
   await fsp.mkdir(JOURNAL_ROOT, { recursive: true });
   await fsp.mkdir(path.join(APP_DATA_DIR, 'lifemanager'), { recursive: true });
   await fsp.mkdir(EXPORT_DIR, { recursive: true });
+
+  const localOnlyProbeHits = [];
+  const localOnlyProbeServer = http.createServer((req, res) => {
+    localOnlyProbeHits.push(req.url || '/');
+    res.writeHead(204);
+    res.end();
+  });
+  await new Promise((resolve) => localOnlyProbeServer.listen(0, '127.0.0.1', resolve));
+  const localOnlyProbePort = localOnlyProbeServer.address().port;
 
   const smokeMealPath = path.join(USER_DATA_DIR, 'media', 'smoke-meal.png');
   const smokeJournalPath = path.join(USER_DATA_DIR, 'media', 'smoke-journal.png');
@@ -601,7 +629,37 @@ async function main() {
       });
     });
 
-    // 4. 第一次真实触发 summary-export=1 独立隐藏窗导出 PNG 落盘
+    // 4. 挂接隔离导图分区响应头与错误观测，然后首次触发 summary-export=1 独立隐藏窗导出 PNG 落盘
+    await app.evaluate(({ session }) => {
+      const targetSession = session.fromPartition('summary-export-sandbox');
+      globalThis.__summaryExportCspSeen = [];
+      globalThis.__summaryExportErrorsSeen = [];
+      globalThis.__summaryExportSmbCompleted = [];
+      targetSession.webRequest.onCompleted({ urls: ['*://*/*', 'file://*/*'] }, (details) => {
+        if (/^file:\/\/evil\.example/i.test(details.url || '')) {
+          globalThis.__summaryExportSmbCompleted.push({
+            url: details.url,
+            resourceType: details.resourceType,
+            statusCode: details.statusCode,
+          });
+        }
+        if (details.resourceType !== 'mainFrame') return;
+        const headers = details.responseHeaders || {};
+        const cspEntry = Object.entries(headers).find(([k]) => k.toLowerCase() === 'content-security-policy');
+        globalThis.__summaryExportCspSeen.push({
+          url: details.url,
+          csp: cspEntry ? (Array.isArray(cspEntry[1]) ? cspEntry[1].join('; ') : String(cspEntry[1])) : null,
+        });
+      });
+      targetSession.webRequest.onErrorOccurred({ urls: ['*://*/*', 'file://*/*'] }, (details) => {
+        globalThis.__summaryExportErrorsSeen.push({
+          url: details.url,
+          error: details.error,
+          resourceType: details.resourceType,
+        });
+      });
+    });
+
     const exportResp1 = await rawHttpJsonRequest({
       port: discovery.port,
       method: 'POST',
@@ -713,6 +771,91 @@ async function main() {
       `file1=${filePath1 ? path.basename(filePath1) : 'none'} file2=${filePath2 ? path.basename(filePath2) : 'none'}`,
     );
 
+    const cspObservations = await app.evaluate(() => globalThis.__summaryExportCspSeen || []);
+    const cspMatched = cspObservations.some(
+      (item) => typeof item.csp === 'string' && /connect-src\s+'none'/i.test(item.csp),
+    );
+    report.cspChecks = cspObservations;
+    recordCheck(
+      '隔离导出分区响应头生效 Content-Security-Policy 且生产态含 connect-src none',
+      cspMatched,
+      JSON.stringify(cspObservations),
+    );
+
+    // 6. 实测 localOnly=true 下外链图片（含跨行 <img>）与 SMB file://host 被三道防线阻断
+    await page.evaluate(async ({ anchorDate, anchorIso, probePort, journalImgPath }) => {
+      const db = await window.electronAPI.dbRead();
+      await window.electronAPI.dbUpdate('journals', {
+        ...(db.journals || {}),
+        [anchorDate]: {
+          date: anchorDate,
+          lifeLog: [
+            '### localOnly 外链与 SMB 阻断冒烟',
+            '',
+            `![远程探测](http://127.0.0.1:${probePort}/leak-md.png)`,
+            `<img\n  src="http://127.0.0.1:${probePort}/leak-img.png"\n  alt="multiline"\n>`,
+            '![SMB探测](file://evil.example/share/leak.png)',
+            `![本地保留](${journalImgPath})`,
+          ].join('\n'),
+          createdAt: anchorIso,
+          updatedAt: anchorIso,
+        },
+      });
+    }, {
+      anchorDate: ANCHOR_DATE,
+      anchorIso: ANCHOR_ISO,
+      probePort: localOnlyProbePort,
+      journalImgPath: smokeJournalPath,
+    });
+
+    // 验证 localOnly=true（由 settings.ai.outboundPolicy = 'local-only' 驱动）：导出成功且阻断外链图片与 SMB file://host
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(`
+      (async () => {
+        const db = await window.electronAPI.dbRead();
+        const prevSettings = db.settings || {};
+        await window.electronAPI.dbUpdate('settings', {
+          ...prevSettings,
+          ai: { ...(prevSettings.ai || {}), outboundPolicy: 'local-only' },
+        });
+      })()
+    `));
+
+    const localOnlyResp = await rawHttpJsonRequest({
+      port: discovery.port,
+      method: 'POST',
+      reqPath: '/v1/tools/call',
+      headers: authHeaders,
+      body: {
+        toolName: 'summary.export_image',
+        args: { template: 'daily', date: ANCHOR_DATE, theme: 'emerald', colorMode: 'light' },
+        context: { clientId: 'codex', scope: 'read' },
+      },
+    });
+    const localOnlyOutcome = localOnlyResp.json?.outcome;
+    const localOnlyErrors = await app.evaluate(() => globalThis.__summaryExportErrorsSeen || []);
+    const smbCompleted = await app.evaluate(() => globalThis.__summaryExportSmbCompleted || []);
+    const smbErrors = localOnlyErrors.filter((item) => /^file:\/\/evil\.example/i.test(item.url || ''));
+    const smbErrorsAllBlocked = smbErrors.every(
+      (item) => /ERR_BLOCKED_BY_CLIENT|ERR_ABORTED/i.test(String(item.error || '')),
+    );
+    report.localOnlyChecks = {
+      degraded: localOnlyOutcome?.data?.degraded,
+      probeHits: [...localOnlyProbeHits],
+      smbCompleted,
+      smbErrors,
+    };
+    recordCheck(
+      'localOnly=true 导出成功且未降级（探测服务端零命中，无未阻断 SMB file://host 请求）',
+      localOnlyResp.status === 200
+        && localOnlyResp.json?.ok === true
+        && localOnlyOutcome?.kind === 'ok'
+        && localOnlyOutcome?.data?.degraded === false
+        && localOnlyProbeHits.length === 0
+        && smbCompleted.length === 0
+        && smbErrorsAllBlocked,
+      `status=${localOnlyResp.status} degraded=${localOnlyOutcome?.data?.degraded} probeHits=${localOnlyProbeHits.length} (${localOnlyProbeHits.join(',')}) smbCompleted=${smbCompleted.length} smbErrors=${JSON.stringify(smbErrors)}`,
+    );
+
     // 确认隐藏导图窗口已彻底清理，无残留窗口泄漏
     await sleep(300);
     const remainingWindowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
@@ -725,18 +868,24 @@ async function main() {
     if (app) {
       await app.close();
     }
+    await new Promise((resolve) => localOnlyProbeServer.close(resolve));
   }
 
-  // 核对真实用户数据库零变动
+  // 核对真实用户数据库零变动（目录不可解析时禁止假通过）
   const realAppDataAfter = snapshotRealAppDataHashes();
+  const realAppDataAvailable =
+    !realAppDataBefore.skipped && !realAppDataAfter.skipped && Boolean(realAppDataBefore.dir && realAppDataAfter.dir);
   const realAppDataProtected =
-    realAppDataBefore.dbMd5 === realAppDataAfter.dbMd5
+    realAppDataAvailable
+    && realAppDataBefore.dbMd5 === realAppDataAfter.dbMd5
     && realAppDataBefore.configMd5 === realAppDataAfter.configMd5;
-  report.realAppDataProtected = realAppDataProtected;
+  report.realAppDataProtected = realAppDataAvailable ? realAppDataProtected : 'skipped';
   recordCheck(
-    '隔离目录运行未触碰本机真实 %APPDATA%\\lifemanager 数据库',
+    '隔离目录运行未触碰本机真实 lifemanager 数据库',
     realAppDataProtected,
-    `dbMd5=${realAppDataAfter.dbMd5 ?? 'absent'}`,
+    realAppDataAvailable
+      ? `dir=${realAppDataAfter.dir} dbMd5=${realAppDataAfter.dbMd5 ?? 'absent'}`
+      : 'skipped: 未能解析真实数据目录（例如 APPDATA 缺失），拒绝假通过',
   );
 
   recordCheck(

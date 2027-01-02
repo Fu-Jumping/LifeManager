@@ -248,7 +248,7 @@ const inspectJsonFile = (filePath) => {
     const data = JSON.parse(rawText);
     if (!isPlainObject(data)) {
       console.log('      [警告] 文件可解析但顶层不是 JSON 对象，跳过逐集合计数。');
-      return;
+      return 1;
     }
     const counts = {};
     for (const collection of DB_COLLECTIONS) {
@@ -258,8 +258,10 @@ const inspectJsonFile = (filePath) => {
     console.log(`      顶层集合键数: ${Object.keys(data).length}（权威全集 26；本文件缺省键: ${missingKeys.length > 0 ? missingKeys.join(', ') : '无'}）`);
     console.log('      逐集合条数:');
     printCounts(counts);
+    return 0;
   } catch (error) {
     console.log(`      [错误] 读取/解析失败：${(error && error.message) || error}`);
+    return 1;
   }
 };
 
@@ -457,7 +459,7 @@ const runStatus = (dbOverride) => {
       const sqlitePath = path.join(targetPath, SQLITE_FILE);
       if (fs.existsSync(jsonPath)) {
         try {
-          inspectJsonFile(jsonPath);
+          hadError = Math.max(hadError, inspectJsonFile(jsonPath));
         } catch (error) {
           console.log(`      [错误] 读取失败：${(error && error.message) || error}`);
           hadError = 1;
@@ -523,7 +525,7 @@ const runStatus = (dbOverride) => {
     if (jsonExists) {
       foundAnyStorage = true;
       try {
-        inspectJsonFile(jsonPath);
+        hadError = Math.max(hadError, inspectJsonFile(jsonPath));
       } catch (error) {
         console.log(`      [错误] 读取失败：${(error && error.message) || error}`);
         hadError = 1;

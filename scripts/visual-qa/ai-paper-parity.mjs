@@ -35,8 +35,8 @@ const page = await browser.newPage({ deviceScaleFactor: 1 });
 const forbiddenRequests = [];
 page.on('request', (request) => {
   const url = request.url();
-    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
-  if (/figma-greenhouse[\\/]task-manager|greenhouse-modal[\\/].*(?:png|webp|jpg)/i.test(url)) {
+    // 负向守卫：确认已拆除的温室素材路径与装饰不再出现（GUARDRAILS.md §0）。
+  if (/figma-greenhouse|daily-summary-garden|greenhouse-modal[\\/].*(?:png|webp|jpg)/i.test(url)) {
     forbiddenRequests.push(url);
   }
 });
@@ -178,10 +178,13 @@ try {
     }
 
     // 检查器：若处于折叠态先通过右边缘展开按钮打开，再点击第二个页签验证面板宽度（340px）。
+    const isPanelOpen = (await page.locator('.aiwb-panel').getAttribute('data-open').catch(() => null)) === 'true';
     const expandBtn = page.getByTestId('ai-inspector-expand-toggle');
     if (await expandBtn.count()) {
       await expandBtn.click();
       await page.waitForTimeout(260);
+    } else if (!isPanelOpen) {
+      check(`${suffix} 检查器展开按钮可用`, false, '检查器未展开且未找到 ai-inspector-expand-toggle');
     }
     const tabs = page.locator('.aiwb-rail__tab');
     if (await tabs.count() > 1) {
@@ -227,9 +230,8 @@ try {
   for (const token of ['bg', 'surface', 'text', 'line']) {
     check(`五主题中性 token ${token} 不变`, new Set(neutral.map((n) => n[token])).size === 1, neutral.map((n) => n[token]));
   }
-  // Vite dev 下 App 静态导入 figmaAssetManifest 会预取任务管理旧素材；这属于新 AI 分支继承的模块图，
-  // 不属于 AI 页自身渲染。AI 页“无温室素材”由共享背景节点数、装饰节点数与工作台背景图断言保证。
-  check('温室素材请求仅来自继承的模块预取', forbiddenRequests.every((url) => url.includes('/src/assets/figma-greenhouse/task-manager/')), { count: forbiddenRequests.length, sample: forbiddenRequests.slice(0, 3) });
+  // 严守 GUARDRAILS.md §0：温室素材与场景已彻底拆除，不得出现任何相关请求。
+  check('无已拆除温室素材请求', forbiddenRequests.length === 0, { count: forbiddenRequests.length, sample: forbiddenRequests.slice(0, 3) });
 } catch (error) {
   errors.push(String(error?.stack ?? error));
 } finally {
