@@ -178,6 +178,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const { message } = App.useApp();
   const shellRef = useRef<HTMLDivElement | null>(null);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const rightOpenRef = useRef(rightOpen);
+  rightOpenRef.current = rightOpen;
+  const prevNarrowStageRef = useRef<boolean | null>(null);
+  const prevWindowNarrowRef = useRef<boolean | null>(null);
+  const rightOpenAnchorWidthRef = useRef<number | null>(null);
+  const restoreRightOnWideRef = useRef(false);
   const [gridScrollCue, setGridScrollCue] = useState<{ left: boolean; right: boolean }>({
     left: false,
     right: false,
@@ -188,6 +194,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     setOpen: setLeftRailOpen,
     closeNarrow: closeLeftNarrow,
   } = leftRail;
+  const closeRightInspector = useCallback(() => {
+    restoreRightOnWideRef.current = false;
+    setRightOpen(false);
+  }, []);
   const toastTimerRef = useRef<number | null>(null);
   const hasInitialDateAlignedRef = useRef(Boolean(initialRestoredDate));
   const hasUserNavigatedRef = useRef(false);
@@ -319,6 +329,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   }, []);
 
   useLayoutEffect(() => {
+    if (rightOpen) {
+      const shell = shellRef.current;
+      const rectWidth = shell?.getBoundingClientRect().width ?? 0;
+      const width = rectWidth > 0 ? rectWidth : (shell?.clientWidth ?? 0);
+      rightOpenAnchorWidthRef.current = width > 0 ? width : null;
+    } else {
+      rightOpenAnchorWidthRef.current = null;
+    }
+  }, [rightOpen]);
+
+  useLayoutEffect(() => {
     const shell = shellRef.current;
     if (!shell) return;
     const readShellWidth = () => {
@@ -327,16 +348,56 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
-      setIsNarrowStage(width < 980);
+      const nextNarrow = width < 980;
+      const prevNarrow = prevNarrowStageRef.current;
+      const winWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+      const winNarrow = winWidth > 0 && winWidth < 1024;
+      const crossedIntoNarrowViewport = winNarrow && prevWindowNarrowRef.current === false;
+      if (rightOpenRef.current) {
+        rightOpenAnchorWidthRef.current = rightOpenAnchorWidthRef.current === null
+          ? width
+          : Math.max(rightOpenAnchorWidthRef.current, width);
+      }
+      const shrankMateriallyInNarrow = nextNarrow
+        && prevNarrow === true
+        && rightOpenRef.current
+        && (
+          (rightOpenAnchorWidthRef.current !== null
+            && rightOpenAnchorWidthRef.current - width >= 80)
+          || crossedIntoNarrowViewport
+        );
+      prevNarrowStageRef.current = nextNarrow;
+      if (winWidth > 0) {
+        prevWindowNarrowRef.current = winNarrow;
+      }
+      setIsNarrowStage(nextNarrow);
+      if ((nextNarrow && prevNarrow !== true && rightOpenRef.current) || shrankMateriallyInNarrow) {
+        restoreRightOnWideRef.current = prevNarrow === false;
+        rightOpenAnchorWidthRef.current = null;
+        setRightOpen(false);
+      } else if (!nextNarrow && prevNarrow === true && restoreRightOnWideRef.current) {
+        restoreRightOnWideRef.current = false;
+        setRightOpen(true);
+      }
     };
     syncNarrow(readShellWidth());
-    if (typeof ResizeObserver === 'undefined') return;
+    const onResize = () => syncNarrow(readShellWidth());
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width ?? readShellWidth();
+      const entry = entries[0];
+      const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+      const width = typeof entryWidth === 'number' && entryWidth > 0 ? entryWidth : readShellWidth();
       syncNarrow(width);
     });
     observer.observe(shell);
-    return () => observer.disconnect();
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
   }, [loading]);
 
   const syncGridScrollCue = useCallback(() => {
@@ -380,7 +441,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       if (hasVisibleAntdOverlay()) return;
       event.preventDefault();
       if (rightOpen) {
-        setRightOpen(false);
+        closeRightInspector();
         return;
       }
       if (isNarrowStage && leftOpen) {
@@ -389,7 +450,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [closeLeftNarrow, hasOpenModal, isNarrowStage, leftOpen, rightOpen]);
+  }, [closeLeftNarrow, closeRightInspector, hasOpenModal, isNarrowStage, leftOpen, rightOpen]);
 
   useEffect(() => {
     const syncNow = () => setNow(dayjs());
@@ -868,7 +929,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       const result = await softDeleteTask(task.id);
       if (!result.changed) return;
       setSelection({ type: 'summary' });
-      setRightOpen(false);
+      closeRightInspector();
       await fetchData();
       showToast(isRecurringOccurrence ? '已跳过此次重复日程' : '已移入回收站');
     } catch (error) {
@@ -1502,7 +1563,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             onClick={() => {
               const next = !leftOpen;
               if (next && isNarrowStage) {
-                setRightOpen(false);
+                closeRightInspector();
               }
               setLeftRailOpen(next);
             }}
@@ -1548,7 +1609,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             title="本周概览"
             onClick={() => {
               if (rightOpen && selection.type === 'summary') {
-                setRightOpen(false);
+                closeRightInspector();
                 return;
               }
               openInspector({ type: 'summary' });
@@ -1683,7 +1744,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                 : null}
             />
           </div>
-          <div className={`cal-scrim${rightOpen ? ' is-on' : ''}`} id="cal-scrim" aria-hidden="true" onClick={() => setRightOpen(false)} />
+          <div className={`cal-scrim${rightOpen ? ' is-on' : ''}`} id="cal-scrim" aria-hidden="true" onClick={closeRightInspector} />
           <CalendarInspector
             open={rightOpen}
             weekDays={weekDays}
@@ -1705,7 +1766,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             courseExceptions={data.courseExceptions || []}
             layers={layers}
             selected={selection}
-            onClose={() => setRightOpen(false)}
+            onClose={closeRightInspector}
             onSelect={setSelection}
             onCourseEdit={(nextCourse) => {
               setEditingCourse(nextCourse);

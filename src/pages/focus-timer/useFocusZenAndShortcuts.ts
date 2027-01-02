@@ -32,6 +32,7 @@ export interface UseFocusZenAndShortcutsResult {
   railWake: boolean;
   zenAuto: boolean;
   isNarrow: boolean;
+  railReady: boolean;
   toggleLeftRail: () => void;
   collapseLeftRail: () => void;
   expandRail: () => void;
@@ -46,10 +47,10 @@ const RAIL_WAKE_EDGE_PX = 16;
 const NARROW_COLLAPSE_VIEWPORT = 900;
 
 const readShellWidth = (shell: HTMLElement | null): number => {
-  const clientWidth = shell?.clientWidth ?? 0;
-  if (clientWidth > 0) return clientWidth;
   const rectWidth = shell?.getBoundingClientRect?.().width ?? 0;
   if (rectWidth > 0) return rectWidth;
+  const clientWidth = shell?.clientWidth ?? 0;
+  if (clientWidth > 0) return clientWidth;
   if (typeof window !== 'undefined' && window.innerWidth > 0) {
     return window.innerWidth;
   }
@@ -153,6 +154,7 @@ export const useFocusZenAndShortcuts = (
   const [railWake, setRailWake] = React.useState(false);
   const [zenAuto, setZenAuto] = React.useState(false);
   const [isNarrow, setIsNarrow] = React.useState(initialNarrow);
+  const [railReady, setRailReady] = React.useState(false);
   const shellEl = options.shellEl ?? null;
   const railEl = options.railEl ?? null;
   const previousRef = React.useRef({ hasStarted: false, isActive: false });
@@ -197,8 +199,11 @@ export const useFocusZenAndShortcuts = (
 
   /* 舞台宽度 < 900px 时自动收起左栏且改为带遮罩抽屉，保留宽屏偏好；缩放回宽屏时按偏好还原。 */
   React.useLayoutEffect(() => {
-    const applyResponsiveRail = () => {
-      const nextNarrow = readShellWidth(shellEl?.current ?? null) < NARROW_COLLAPSE_VIEWPORT;
+    const applyResponsiveRail = (observedWidth?: number) => {
+      const resolvedWidth = typeof observedWidth === 'number' && observedWidth > 0
+        ? observedWidth
+        : readShellWidth(shellEl?.current ?? null);
+      const nextNarrow = resolvedWidth < NARROW_COLLAPSE_VIEWPORT;
       const wasNarrow = isNarrowRef.current;
       const isFirstMeasurement = !hasMeasuredShellRef.current;
       hasMeasuredShellRef.current = true;
@@ -237,18 +242,43 @@ export const useFocusZenAndShortcuts = (
     applyResponsiveRail();
 
     const shell = shellEl?.current;
+    const onResize = () => applyResponsiveRail();
     const observer = shell && typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(applyResponsiveRail)
+      ? new ResizeObserver((entries) => {
+          const entry = entries[0];
+          const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+          applyResponsiveRail(entryWidth);
+        })
       : null;
     if (observer && shell) {
       observer.observe(shell);
     }
-    window.addEventListener('resize', applyResponsiveRail);
+    window.addEventListener('resize', onResize);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', applyResponsiveRail);
+      window.removeEventListener('resize', onResize);
     };
   }, [shellEl]);
+
+  React.useEffect(() => {
+    if (railReady) return undefined;
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      setRailReady(true);
+      return undefined;
+    }
+    let innerRafId: number | null = null;
+    const outerRafId = window.requestAnimationFrame(() => {
+      innerRafId = window.requestAnimationFrame(() => {
+        setRailReady(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerRafId);
+      if (innerRafId !== null) {
+        window.cancelAnimationFrame(innerRafId);
+      }
+    };
+  }, [railReady]);
 
   /* 开始专注或从暂停恢复时自动收栏；暂停 / 结束还原（原型 30204-30217；若用户已在当前运行段手动展开则尊重选择） */
   React.useEffect(() => {
@@ -429,6 +459,7 @@ export const useFocusZenAndShortcuts = (
     railWake,
     zenAuto,
     isNarrow,
+    railReady,
     toggleLeftRail,
     collapseLeftRail,
     expandRail,

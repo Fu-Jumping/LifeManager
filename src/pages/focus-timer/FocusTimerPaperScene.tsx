@@ -138,8 +138,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
 
   const handleCanvasClick = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!zen.leftOpen) return;
-    const width = shellEl.current?.clientWidth || window.innerWidth;
-    if (width >= 900) return;
+    if (!zen.isNarrow) return;
     const target = event.target;
     if (
       target instanceof HTMLElement
@@ -155,6 +154,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
       data-testid="focus-paper-scene"
       data-surface="paper"
       data-background-source="none"
+      data-rail-ready={zen.railReady ? 'true' : 'false'}
       className={`focus-shell${zen.leftOpen ? '' : ' is-rail-hidden'}${zen.railWake ? ' is-rail-wake' : ''}${zen.isNarrow ? ' is-rail-narrow' : ''}`}
       ref={shellEl}
       onPointerMove={zen.handleShellPointerMove}

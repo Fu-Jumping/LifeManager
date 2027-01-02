@@ -65,6 +65,11 @@
   pointer-events: none;
 }
 
+.focus-shell[data-rail-ready="false"] .focus-left-rail,
+.focus-shell[data-rail-ready="false"] .focus-canvas {
+  transition: none;
+}
+
 /* 鼠标移到左边缘临时唤醒：覆盖在画布之上，不挤压舞台（原型 9715-9723） */
 .focus-shell.is-rail-wake .focus-left-rail {
   transform: none;

@@ -1466,6 +1466,144 @@ describe('TaskManagerScene paper workbench contract', () => {
     }
   });
 
+  it('auto-collapses inspector opened at 1200px (overlay band) when shrinking below 980px and lets user reopen the same task', () => {
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    let currentWidth = 1200;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockTmRect() {
+      if (this.getAttribute?.('data-testid') === 'task-manager-stage') {
+        return {
+          x: 0, y: 0, top: 0, bottom: 900, left: 0, right: currentWidth, width: currentWidth, height: 900, toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    try {
+      const task = buildTask({ id: 'inspect-mid-narrow-1', title: '中窄窗打开后缩窄任务', planDate: '2026-06-20' });
+      const onViewTask = vi.fn();
+      const { container } = renderSceneWithProps(
+        {
+          selectedTask: task,
+          onViewTask,
+          onCloseInspector: vi.fn(),
+        },
+        [task],
+      );
+      const panel = container.querySelector('.task-manager-view-panel');
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      expect(screen.getByTestId('task-manager-inspector-backdrop')).toBeInTheDocument();
+
+      // 从 1200px（980..1339 区间）缩窄到 872px（跨过 < 980px）：右详情栏必须自动收起
+      currentWidth = 872;
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: 872 } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+      expect(screen.queryByTestId('task-manager-inspector-backdrop')).not.toBeInTheDocument();
+
+      // 窄窗再次点击同一任务，应当可以重新主动打开
+      fireEvent.click(screen.getByText('中窄窗打开后缩窄任务'));
+      expect(onViewTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'inspect-mid-narrow-1' }));
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      expect(screen.getByTestId('task-manager-inspector-backdrop')).toBeInTheDocument();
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+    }
+  });
+
+  it('auto-collapses inspector when smoothly shrinking >= 80px inside < 980px or crossing viewport 1024px, lets user reopen, and ignores small jitter', () => {
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    const OriginalRO = globalThis.ResizeObserver;
+    const origInnerWidth = window.innerWidth;
+    let currentWidth = 960;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function mockTmRect() {
+      if (this.getAttribute?.('data-testid') === 'task-manager-stage') {
+        return {
+          x: 0, y: 0, top: 0, bottom: 900, left: 0, right: currentWidth, width: currentWidth, height: 900, toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const emitStageWidth = (w: number, winW?: number) => {
+      currentWidth = w;
+      if (typeof winW === 'number') {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: winW });
+      }
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback([{ contentRect: { width: w } } as ResizeObserverEntry], {} as ResizeObserver);
+        });
+      });
+    };
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1200 });
+      const task = buildTask({ id: 'inspect-smooth-1', title: '平滑缩窗自动收起任务', planDate: '2026-06-20' });
+      const onViewTask = vi.fn();
+      const { container } = renderSceneWithProps(
+        {
+          selectedTask: task,
+          onViewTask,
+          onCloseInspector: vi.fn(),
+        },
+        [task],
+      );
+      const panel = container.querySelector('.task-manager-view-panel');
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+
+      // 平滑缩窗 960 -> 920（< 80px）保持打开；继续缩至 880（距峰值 80px）自动收起
+      emitStageWidth(920, 1160);
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      emitStageWidth(880, 1120);
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+      emitStageWidth(788, 872);
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+
+      // 在 788px 再次点击同一任务可重新打开；小幅抖动 788 -> 772（16px < 80px）不误关
+      fireEvent.click(screen.getByText('平滑缩窗自动收起任务'));
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      emitStageWidth(772, 856);
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+
+      // 视口 1072 -> 872（跨 1024px），即使 stageW 净缩仅 44px（832 -> 788）也必须收起
+      emitStageWidth(832, 1072);
+      expect(panel).toHaveAttribute('data-inspector-open', 'true');
+      emitStageWidth(788, 872);
+      expect(panel).toHaveAttribute('data-inspector-open', 'false');
+    } finally {
+      globalThis.ResizeObserver = OriginalRO;
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origInnerWidth });
+    }
+  });
+
   it('targets AntD 6 .ant-popover-container and .ant-select in light and dark popover/filter styles', () => {
     const css = nodeFs.readFileSync('src/pages/task-manager/TaskManagerScene.css', 'utf8');
     expect(css).toContain('.task-manager-paper-popover .ant-popover-container');

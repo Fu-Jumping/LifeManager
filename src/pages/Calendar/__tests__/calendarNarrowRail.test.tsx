@@ -126,4 +126,91 @@ describe('CalendarPage narrow (<980px) left rail auto-collapse and wide restore'
     resizeShell(1280);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('auto-collapses right inspector when shrinking below 980px, restores on widen, and does not reopen if explicitly closed', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    const overviewBtn = await screen.findByRole('button', { name: '本周概览' });
+    const inspector = document.getElementById('cal-inspector') as HTMLElement;
+    const scrim = document.getElementById('cal-scrim') as HTMLElement;
+
+    // 宽屏打开右检查器 -> 缩窄到 < 980px 自动收起并隐藏遮罩 -> 拉回宽屏自动恢复
+    fireEvent.click(overviewBtn);
+    expect(inspector).toHaveClass('is-open');
+    expect(scrim).toHaveClass('is-on');
+
+    resizeShell(880);
+    expect(inspector).not.toHaveClass('is-open');
+    expect(scrim).not.toHaveClass('is-on');
+
+    resizeShell(1280);
+    expect(inspector).toHaveClass('is-open');
+    expect(scrim).toHaveClass('is-on');
+
+    // 缩窄自动收起后，在窄窗手动打开再主动关闭 -> 拉回宽屏不得误弹
+    resizeShell(880);
+    expect(inspector).not.toHaveClass('is-open');
+    fireEvent.click(overviewBtn);
+    expect(inspector).toHaveClass('is-open');
+    fireEvent.click(scrim);
+    expect(inspector).not.toHaveClass('is-open');
+    resizeShell(1280);
+    expect(inspector).not.toHaveClass('is-open');
+
+    // 宽屏主动关闭 -> 缩窄 -> 拉宽，仍保持关闭
+    fireEvent.click(overviewBtn);
+    expect(inspector).toHaveClass('is-open');
+    fireEvent.click(overviewBtn);
+    expect(inspector).not.toHaveClass('is-open');
+    resizeShell(880);
+    resizeShell(1280);
+    expect(inspector).not.toHaveClass('is-open');
+  });
+
+  it('auto-collapses right inspector opened inside <980px on smooth >=80px shrink without reopening on widen, and ignores small jitter', async () => {
+    const origInnerWidth = window.innerWidth;
+    try {
+      currentWidth = 960;
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1200 });
+
+      render(
+        <AntdApp>
+          <CalendarPage />
+        </AntdApp>,
+      );
+
+      const overviewBtn = await screen.findByRole('button', { name: '本周概览' });
+      const inspector = document.getElementById('cal-inspector') as HTMLElement;
+
+      fireEvent.click(overviewBtn);
+      expect(inspector).toHaveClass('is-open');
+
+      resizeShell(920);
+      expect(inspector).toHaveClass('is-open');
+      resizeShell(880);
+      expect(inspector).not.toHaveClass('is-open');
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 872 });
+      resizeShell(788);
+      expect(inspector).not.toHaveClass('is-open');
+
+      // 拉宽到 1280px 不得误自动弹回（窄窗内临时打开被缩窗收起）
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1400 });
+      resizeShell(1280);
+      expect(inspector).not.toHaveClass('is-open');
+
+      // 回到 788px 重新打开后，小幅缩至 772px（16px < 80px）不误关
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 872 });
+      resizeShell(788);
+      fireEvent.click(overviewBtn);
+      expect(inspector).toHaveClass('is-open');
+      resizeShell(772);
+      expect(inspector).toHaveClass('is-open');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origInnerWidth });
+    }
+  });
 });

@@ -464,6 +464,39 @@ describe('useFocusZenAndShortcuts', () => {
     }
   });
 
+  it('uses floating-point getBoundingClientRect width before rounded clientWidth at the 900px boundary', () => {
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get() {
+        if (this.hasAttribute?.('data-shell-width')) {
+          return 900;
+        }
+        return 0;
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function mockFractionalRect() {
+      if (this.hasAttribute?.('data-shell-width')) {
+        return {
+          x: 0, y: 0, top: 0, bottom: 700, left: 0, right: 899.6, width: 899.6, height: 700, toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return origRect.call(this);
+    };
+
+    try {
+      window.innerWidth = 984;
+      render(<Harness />);
+      expect(document.querySelector('[data-rail-state]')).toHaveAttribute('data-rail-state', 'hidden');
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      if (origClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+      }
+    }
+  });
+
   it('exempts Space on ARIA interactive controls, ArrowUp/Down on sliders, and all shortcuts inside plaintext-only contenteditable', () => {
     const onToggleRun = vi.fn();
     const onCustomMinutesChange = vi.fn();
@@ -510,5 +543,72 @@ describe('useFocusZenAndShortcuts', () => {
     expect(onToggleRun).not.toHaveBeenCalled();
     expect(onToggleMute).not.toHaveBeenCalled();
     expect(onCustomMinutesChange).not.toHaveBeenCalled();
+  });
+
+  it('keeps railReady false until two animation frames pass and disables initial rail/canvas transitions in CSS', () => {
+    const queue: Array<{ id: number; cb: FrameRequestCallback }> = [];
+    let nextId = 1;
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextId++;
+      queue.push({ id, cb });
+      return id;
+    });
+    window.cancelAnimationFrame = vi.fn((id: number) => {
+      const idx = queue.findIndex((item) => item.id === id);
+      if (idx >= 0) queue.splice(idx, 1);
+    });
+
+    const ReadyHarness: React.FC = () => {
+      const shellEl = React.useRef<HTMLDivElement | null>(null);
+      const zen = useFocusZenAndShortcuts({
+        shellEl,
+        hasStarted: false,
+        isActive: false,
+        mode: 'custom',
+        customMinutes: 45,
+        immersive: false,
+        onToggleImmersive: vi.fn(),
+        onToggleRun: vi.fn(),
+        onToggleMute: vi.fn(),
+        onCustomMinutesChange: vi.fn(),
+        onToast: vi.fn(),
+      });
+      return <div ref={shellEl} data-testid="ready-flag" data-rail-ready={String(zen.railReady)} />;
+    };
+
+    try {
+      render(<ReadyHarness />);
+      const flag = screen.getByTestId('ready-flag');
+      expect(flag).toHaveAttribute('data-rail-ready', 'false');
+
+      act(() => {
+        const first = queue.shift();
+        first?.cb(16);
+      });
+      expect(flag).toHaveAttribute('data-rail-ready', 'false');
+
+      act(() => {
+        const second = queue.shift();
+        second?.cb(32);
+      });
+      expect(flag).toHaveAttribute('data-rail-ready', 'true');
+
+      const nodeFs = (
+        process as unknown as {
+          getBuiltinModule: (moduleName: 'fs') => {
+            readFileSync: (path: string, encoding: 'utf8') => string;
+          };
+        }
+      ).getBuiltinModule('fs');
+      const css = nodeFs.readFileSync('src/pages/focus-timer/focus-prototype.css', 'utf8');
+      expect(css).toContain('.focus-shell[data-rail-ready="false"] .focus-left-rail');
+      expect(css).toContain('.focus-shell[data-rail-ready="false"] .focus-canvas');
+      expect(css).toMatch(/\.focus-shell\[data-rail-ready="false"\]\s+\.focus-left-rail,\s*\.focus-shell\[data-rail-ready="false"\]\s+\.focus-canvas\s*\{[\s\S]*?transition:\s*none;/);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    }
   });
 });

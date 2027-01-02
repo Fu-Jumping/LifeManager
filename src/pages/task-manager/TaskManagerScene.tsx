@@ -64,6 +64,15 @@ type TaskManagerSceneProps = {
   onTaskRefresh: () => void | Promise<void>;
 };
 
+const INSPECTOR_NARROW_SHRINK_THRESHOLD = 80;
+const NARROW_VIEWPORT_BREAKPOINT = 1024;
+
+const readStageWidth = (stage: HTMLElement | null): number => {
+  if (!stage) return 0;
+  const rectWidth = stage.getBoundingClientRect().width;
+  return rectWidth > 0 ? rectWidth : stage.clientWidth;
+};
+
 const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   loading,
   loadError,
@@ -98,7 +107,11 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [isNarrowStage, setIsNarrowStage] = useState(false);
   const [inspectorSuppressedByNarrow, setInspectorSuppressedByNarrow] = useState(false);
+  const inspectorSuppressedRef = useRef(false);
+  const inspectorAnchorWidthRef = useRef<number | null>(null);
   const prevInspectorNarrowRef = useRef<boolean | null>(null);
+  const prevNarrowStageRef = useRef<boolean | null>(null);
+  const prevWindowNarrowRef = useRef<boolean | null>(null);
   const selectedTaskRef = useRef<Task | null>(selectedTask);
   const prevSelectedTaskIdRef = useRef<string | null>(selectedTask?.id ?? null);
 
@@ -127,43 +140,81 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     const nextId = selectedTask?.id ?? null;
     if (prevSelectedTaskIdRef.current !== nextId) {
       prevSelectedTaskIdRef.current = nextId;
+      inspectorSuppressedRef.current = false;
       setInspectorSuppressedByNarrow(false);
+      if (nextId) {
+        const currentWidth = readStageWidth(stageRef.current);
+        inspectorAnchorWidthRef.current = currentWidth > 0 ? currentWidth : null;
+      } else {
+        inspectorAnchorWidthRef.current = null;
+      }
     }
   }, [selectedTask]);
 
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
-    const readStageWidth = () => {
-      const rectWidth = stage.getBoundingClientRect().width;
-      return rectWidth > 0 ? rectWidth : stage.clientWidth;
-    };
     const syncNarrow = (width: number) => {
       if (width <= 0) return;
       const narrow = width < 980;
       const narrowInspector = width < 1340;
+      const winWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+      const winNarrow = winWidth > 0 && winWidth < NARROW_VIEWPORT_BREAKPOINT;
+      const crossedIntoInspectorOverlay = narrowInspector && prevInspectorNarrowRef.current === false;
+      const crossedIntoNarrowStage = narrow && prevNarrowStageRef.current === false;
+      const crossedIntoNarrowViewport = winNarrow && prevWindowNarrowRef.current === false;
+      const isInspectorVisible = Boolean(selectedTaskRef.current) && !inspectorSuppressedRef.current;
+
+      if (isInspectorVisible) {
+        inspectorAnchorWidthRef.current = inspectorAnchorWidthRef.current === null
+          ? width
+          : Math.max(inspectorAnchorWidthRef.current, width);
+      }
+
+      const shrankMateriallyInNarrow = narrow
+        && isInspectorVisible
+        && (
+          (inspectorAnchorWidthRef.current !== null
+            && inspectorAnchorWidthRef.current - width >= INSPECTOR_NARROW_SHRINK_THRESHOLD)
+          || crossedIntoNarrowViewport
+        );
+
       setIsNarrowStage(narrow);
-      if (narrowInspector && prevInspectorNarrowRef.current === false && selectedTaskRef.current) {
+      if ((crossedIntoInspectorOverlay || crossedIntoNarrowStage || shrankMateriallyInNarrow) && isInspectorVisible) {
+        inspectorSuppressedRef.current = true;
+        inspectorAnchorWidthRef.current = null;
         setInspectorSuppressedByNarrow(true);
       } else if (!narrowInspector && prevInspectorNarrowRef.current === true) {
+        inspectorSuppressedRef.current = false;
         setInspectorSuppressedByNarrow(false);
+        if (selectedTaskRef.current) {
+          inspectorAnchorWidthRef.current = width;
+        }
       }
       prevInspectorNarrowRef.current = narrowInspector;
+      prevNarrowStageRef.current = narrow;
+      if (winWidth > 0) {
+        prevWindowNarrowRef.current = winNarrow;
+      }
     };
-    syncNarrow(readStageWidth());
+    syncNarrow(readStageWidth(stage));
+    const onResize = () => syncNarrow(readStageWidth(stage));
     if (typeof ResizeObserver === 'undefined') {
-      const onResize = () => syncNarrow(readStageWidth());
       window.addEventListener('resize', onResize);
       return () => window.removeEventListener('resize', onResize);
     }
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
-      const width = typeof entryWidth === 'number' && entryWidth > 0 ? entryWidth : readStageWidth();
+      const width = typeof entryWidth === 'number' && entryWidth > 0 ? entryWidth : readStageWidth(stage);
       syncNarrow(width);
     });
     observer.observe(stage);
-    return () => observer.disconnect();
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   const visibleInspectorTask = inspectorSuppressedByNarrow ? null : selectedTask;
@@ -306,7 +357,10 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
     viewState.timeScopeFilter,
   ]);
   const handleViewTask = useCallback((task: Task) => {
+    inspectorSuppressedRef.current = false;
     setInspectorSuppressedByNarrow(false);
+    const currentWidth = readStageWidth(stageRef.current);
+    inspectorAnchorWidthRef.current = currentWidth > 0 ? currentWidth : null;
     onViewTask(task);
   }, [onViewTask]);
 

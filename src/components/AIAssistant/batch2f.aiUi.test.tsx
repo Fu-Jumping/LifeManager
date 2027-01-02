@@ -190,7 +190,7 @@ describe('Batch 2F AI UI acceptance tests (AUD-118, AUD-119, AUD-148, AUD-182)',
     expect(onApprove).not.toHaveBeenCalled();
   });
 
-  it('AUD-182: ChatShell derives data-overlay-mode="both" at 728px and "inspector" at 886px with responsive CSS rules', () => {
+  it('AUD-182: ChatShell derives data-overlay-mode="both" at 728px/886px and "inspector" at 920px with responsive CSS rules', () => {
     let mockedBodyWidth = 728;
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
@@ -227,6 +227,22 @@ describe('Batch 2F AI UI acceptance tests (AUD-118, AUD-119, AUD-148, AUD-182)',
       expect(workspace).toHaveAttribute('data-overlay-mode', 'both');
 
       mockedBodyWidth = 886;
+      fireEvent(window, new Event('resize'));
+      rerender(
+        <ChatShell
+          header={<div>header</div>}
+          sidebar={<div>sidebar</div>}
+          sidebarOpen
+          inspector={<div>inspector</div>}
+          inspectorOpen
+          stream={<div>stream</div>}
+          composer={<div>composer</div>}
+          notices={null}
+        />,
+      );
+      expect(workspace).toHaveAttribute('data-overlay-mode', 'both');
+
+      mockedBodyWidth = 920;
       fireEvent(window, new Event('resize'));
       rerender(
         <ChatShell

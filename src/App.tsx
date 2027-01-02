@@ -373,7 +373,7 @@ const pageLoadingFallback = <PageLoadingState size={48} />;
 const scenicPageLoadingFallback = <PageLoadingState size={48} />;
 
 const AI_DRAWER_WIDTH = 'min(560px, calc(100dvw - 32px))';
-const NARROW_SHELL_SIDEBAR_BREAKPOINT = 920;
+const NARROW_SHELL_SIDEBAR_BREAKPOINT = 1024;
 const COMPACT_AI_DRAWER_BREAKPOINT = 680;
 const VISUAL_PREVIEW_FIXTURE_DATE = '2026-05-10';
 const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
@@ -1844,6 +1844,9 @@ const AppInner: React.FC = () => {
       return;
     }
     if (key === '10') {
+      if (isNarrowShell && manualNarrowExpand) {
+        setManualNarrowExpand(false);
+      }
       if (currentKey === '11') {
         restoreSidebarAfterAI();
         setAiWorkbenchEntry(null);
@@ -1857,11 +1860,18 @@ const AppInner: React.FC = () => {
       return;
     }
 
+    if (isNarrowShell && manualNarrowExpand) {
+      setManualNarrowExpand(false);
+    }
+
     if (key === '9') {
       setNotesEntryMode(undefined);
     }
 
     if (key === '11') {
+      if (isNarrowShell) {
+        setManualNarrowExpand(false);
+      }
       if (currentKey !== '11' || !aiWorkbenchEntry) {
         setAiWorkbenchEntry(buildAutomaticAIAssistantEntry());
       }
@@ -2138,6 +2148,36 @@ const AppInner: React.FC = () => {
     window.addEventListener('keydown', handleGlobalSettingsShortcut);
     return () => window.removeEventListener('keydown', handleGlobalSettingsShortcut);
   }, [openUserOptions]);
+
+  useEffect(() => {
+    if (!isNarrowShell || !manualNarrowExpand || isFocusFullscreen) return undefined;
+    const handleNarrowSidebarEsc = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== 'Escape') return;
+      if (
+        isUserOptionsVisibleRef.current
+        || isAIDrawerOpen
+        || isFocusUnlockModalOpen
+        || isExternalAgentHubOpen
+        || isAppMemoryCenterOpen
+        || hasVisibleOverlay()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setManualNarrowExpand(false);
+    };
+    window.addEventListener('keydown', handleNarrowSidebarEsc);
+    return () => window.removeEventListener('keydown', handleNarrowSidebarEsc);
+  }, [
+    isAIDrawerOpen,
+    isAppMemoryCenterOpen,
+    isExternalAgentHubOpen,
+    isFocusFullscreen,
+    isFocusUnlockModalOpen,
+    isNarrowShell,
+    manualNarrowExpand,
+  ]);
 
   const createAIAssistantEntryContext = (
     request: AIAssistantLaunchRequest,

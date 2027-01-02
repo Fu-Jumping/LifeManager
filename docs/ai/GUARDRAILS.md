@@ -303,6 +303,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2027-01-02（全站窄窗口侧边栏与检查器遮挡主内容区）
+- 错误现象：① 全局顶级侧栏断点仅 `920px`，`960@100%` 仍占 `232px` 且窄窗手动展开后切页/`Esc` 不收起；② 周历右侧检查器打开后缩窗 `< 980px` 不自动收起，盖住主日历 `336px`；③ 任务管理右详情栏在 `980..1339px` 打开后再缩窗 `< 980px` 不收起，盖住主区 `328px`；④ AI 助手左会话栏断点仅 `760px` 且首帧按 `matchMedia` 估宽未禁动画，出现闪盖残影；⑤ 专注时钟读取取整的 `clientWidth`，默认 `110%` 缩放下 `[899.5, 900)` 与 CSS 容器查询失配；⑥ 笔记与日记库窄窗点大纲标题跳转后浮层大纲不收起。
+- 错误方向：各页面仅针对单次跨越某个宽断点或仅针对左栏做折叠，忽略右检查器、中窄区间二次缩窗、首帧过渡动画、小数像素取整及临时展开后的退场动作。
+- 正确做法：全局侧栏断点上移至 `1024px` 并在切页/`Esc` 时收起临时展开态；周历与任务管理右检查器同时监听跨 `< 980px`/`< 1340px` 与窄窗内峰值宽度缩减 `>= 80px` 或跨视口 `< 1024px`（平滑拖拽必触发、小幅抖动不误关，周历仅宽→窄被动折叠拉宽后恢复）；AI 助手左栏断点上移至 `900px` 并加 `data-layout-ready` 禁首帧过渡；专注时钟增加 `railReady`（双帧 `rAF` 后置 `true`）与 `data-rail-ready="false"` 首帧禁过渡消除 `1072px` 切入滑出闪盖，各监听统一以 `borderBoxSize`/`getBoundingClientRect().width` 浮点宽为准；笔记与日记库窄窗点大纲标题自动收起。
+- 触发条件：新增或调整任何全局/页内侧边栏、右侧详情检查器、大纲浮层、缩放比例或断点阈值时。
+- 防复犯检查项：交付前同时跑「冷启动窄窗」「中窄窗内二次平滑缩窗（`1200→872`、`1072→872`）」与「切入首帧连续采样（`50/200/450/900ms`）」三类测试，并核查 `getBoundingClientRect().width` / `borderBoxSize` 浮点宽与 CSS `@container` 阈值严格一致。
+- 关联模块：`src/App.tsx`、`src/pages/Calendar/index.tsx`、`src/pages/task-manager/TaskManagerScene.tsx`、`src/components/AIAssistant/ChatShell.tsx`、`src/pages/AIAssistant/index.tsx`、`src/pages/AIAssistant/index.css`、`src/pages/focus-timer/useFocusZenAndShortcuts.ts`、`src/pages/focus-timer/FocusTimerPaperScene.tsx`、`src/pages/focus-timer/focus-prototype.css`、`src/pages/Notes/index.tsx`、`src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`。
+
 - 日期：2026-12-31（青竹介绍页的下载入口）
 - 错误现象：首屏两个主按钮都用于演示，准备安装的访客找不到下载入口。
 - 正确做法：主按钮留给 Windows、macOS 与 Android（2027-01-01 增加预留入口）。未开放的平台明确展示状态，正式地址就绪后独立启用。Mac 版让访客按芯片选择。AI 助手保留导航入口与首屏之后的独立展示，播放导览移至实拍下方。

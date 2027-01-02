@@ -58,7 +58,9 @@
 }
 
 .aiwb-workbench-body[data-resizing="true"] .aiwb-sidebar,
-.aiwb-workbench-body[data-resizing="true"] .aiwb-panel {
+.aiwb-workbench-body[data-resizing="true"] .aiwb-panel,
+.aiwb-workbench-body[data-layout-ready="false"] .aiwb-sidebar,
+.aiwb-workbench-body[data-layout-ready="false"] .aiwb-panel {
   transition: none;
 }
 
@@ -5737,7 +5739,7 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
 
 /* ---------- 窄窗首帧回退（容器宽度尚未测量前，仅非抽屉且未明确置为 none 时生效） ---------- */
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .aiwb-workspace:not([data-overlay-mode="none"]) .aiwb-workbench-body {
     position: relative;
   }

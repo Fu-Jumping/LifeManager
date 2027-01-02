@@ -1180,7 +1180,7 @@ describe('App shell bug fixes', () => {
     expect(timerCountAfterReject).toBe(timerCountBeforeUnmount);
   });
 
-  it('allows manually expanding the main app sidebar in narrow viewport (<920px) even when wide preference is collapsed', async () => {
+  it('allows manually expanding the main app sidebar in narrow viewport (<1024px) even when wide preference is collapsed', async () => {
     const originalWidth = window.innerWidth;
     localStorage.setItem('sidebarCollapsed', 'true');
     Object.defineProperty(window, 'innerWidth', { value: 800, configurable: true, writable: true });
@@ -1198,13 +1198,51 @@ describe('App shell bug fixes', () => {
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
 
-      // 拉回宽屏 (>= 920px)：重置窄屏临时展开，恢复原本宽屏收起偏好
+      // 拉回宽屏 (>= 1024px)：重置窄屏临时展开，恢复原本宽屏收起偏好
       Object.defineProperty(window, 'innerWidth', { value: 1200, configurable: true, writable: true });
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true, writable: true });
+    }
+  });
+
+  it('auto-collapses global sidebar at 960px without polluting wide pref, and collapses manual narrow expand on navigation or Escape', async () => {
+    const originalWidth = window.innerWidth;
+    localStorage.setItem('sidebarCollapsed', 'false');
+    Object.defineProperty(window, 'innerWidth', { value: 960, configurable: true, writable: true });
+
+    try {
+      render(<App />);
+      await screen.findByTestId('daily-summary-page');
+      await waitForSidebarMenuToSettle();
+      const toggle = screen.getByTestId('sidebar-collapse-toggle');
+
+      // 960px (< 1024px) 自动收起，不污染宽屏偏好
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(localStorage.getItem('sidebarCollapsed')).toBe('false');
+
+      // 手动展开后点击任务管理切页 -> 自动收起
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByTestId('sidebar-nav-2'));
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      // 手动展开后点击 AI 助手切页 -> 自动收起
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      // 手动展开后按 Escape -> 自动收起，不污染 wide pref
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(localStorage.getItem('sidebarCollapsed')).toBe('false');
     } finally {
       Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true, writable: true });
     }

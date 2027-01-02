@@ -546,12 +546,17 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const narrowOverlayRef = useRef(false);
   const sidebarOverlayRef = useRef(false);
-  const [isSidebarOverlay, setIsSidebarOverlay] = useState<boolean>(() => (
-    surfaceMode !== 'drawer'
-    && typeof window !== 'undefined'
-    && typeof window.matchMedia === 'function'
-    && window.matchMedia('(max-width: 760px)').matches
-  ));
+  const [isSidebarOverlay, setIsSidebarOverlay] = useState<boolean>(() => {
+    if (surfaceMode === 'drawer' || typeof window === 'undefined') {
+      return false;
+    }
+    const mediaMatches = typeof window.matchMedia === 'function'
+      && window.matchMedia('(max-width: 900px)').matches;
+    const estimatedBodyWidth = Number.isFinite(window.innerWidth) && window.innerWidth > 0
+      ? window.innerWidth - 84
+      : Number.POSITIVE_INFINITY;
+    return mediaMatches || estimatedBodyWidth <= 900;
+  });
   const [isInspectorOverlay, setIsInspectorOverlay] = useState<boolean>(() => (
     surfaceMode !== 'drawer'
     && typeof window !== 'undefined'

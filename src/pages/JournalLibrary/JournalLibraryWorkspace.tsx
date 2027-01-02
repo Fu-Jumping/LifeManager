@@ -307,9 +307,15 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       setIsNarrowStage(width < 1060);
     };
     syncNarrow(readShellWidth());
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      const onResize = () => syncNarrow(readShellWidth());
+      window.addEventListener('resize', onResize);
+      return () => window.removeEventListener('resize', onResize);
+    }
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width ?? readShellWidth();
+      const entry = entries[0];
+      const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+      const width = typeof entryWidth === 'number' && entryWidth > 0 ? entryWidth : readShellWidth();
       syncNarrow(width);
     });
     observer.observe(shell);
@@ -549,6 +555,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const handleOutlineSelect = (heading: NotesOutlineItem) => {
     const editorRoot = document.querySelector('.notes-editor-pane') ?? document.querySelector('.notes-mdxeditor');
     scrollToOutlineHeading(editorRoot, heading);
+    if (isNarrowStage) {
+      closeOutlineNarrow();
+    }
   };
 
   const resolveTemplateForDate = useCallback(

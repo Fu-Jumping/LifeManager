@@ -222,7 +222,7 @@ describe('AIAssistant narrow window auto-collapse and wide restore', () => {
     window.matchMedia = origMatchMedia;
   });
 
-  it('auto-collapses left sidebar at <=760px, closes on backdrop/session select/new chat without polluting wide pref, and restores on widen', async () => {
+  it('auto-collapses left sidebar at <=900px (876px and 788px), closes on backdrop/session select/new chat without polluting wide pref, and restores on widen', async () => {
     localStorage.setItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY, 'false');
 
     render(
@@ -234,8 +234,13 @@ describe('AIAssistant narrow window auto-collapse and wide restore', () => {
     const sidebarToggle = await screen.findByTestId('ai-chat-sidebar-toggle');
     expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
 
-    // 缩窄到 <= 760px：左栏自动折叠，不污染 localStorage
-    resizeBodyTo(720);
+    // 缩窄到 876px（960@100%）<= 900px：左栏自动折叠，不污染 localStorage
+    resizeBodyTo(876);
+    expect(sidebarToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(localStorage.getItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
+
+    // 继续缩窄到 788px（960@110%）：保持折叠
+    resizeBodyTo(788);
     expect(sidebarToggle).toHaveAttribute('aria-expanded', 'false');
     expect(localStorage.getItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
 
@@ -259,7 +264,7 @@ describe('AIAssistant narrow window auto-collapse and wide restore', () => {
     expect(sidebarToggle).toHaveAttribute('aria-expanded', 'false');
     expect(localStorage.getItem(AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('false');
 
-    // 拉回宽屏 (> 760px)：按宽屏原本展开习惯恢复
+    // 拉回宽屏 (> 900px)：按宽屏原本展开习惯恢复
     resizeBodyTo(1200);
     expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
   });

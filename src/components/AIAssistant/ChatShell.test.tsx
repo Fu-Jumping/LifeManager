@@ -405,7 +405,7 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
         />,
       );
 
-      expect(matchMediaSpy).toHaveBeenCalledWith('(max-width: 760px)');
+      expect(matchMediaSpy).toHaveBeenCalledWith('(max-width: 900px)');
       expect(screen.getByTestId('inline-sidebar')).toBeInTheDocument();
       expect(screen.getByTestId('ai-sidebar-resizer')).toHaveAttribute('data-visible', 'true');
       expect(aiAssistantCss).toMatch(/\.aiwb-pane-backdrop\s*\{[^}]*display:\s*none;/s);
@@ -1068,7 +1068,7 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       disconnect() {}
     } as unknown as typeof ResizeObserver;
 
-    let currentWidth = 789;
+    let currentWidth = 920;
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
@@ -1102,10 +1102,31 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
         />,
       );
 
+      expect(container.querySelector('.aiwb-workbench-body')).toHaveAttribute('data-layout-ready');
       expect(container.querySelector('.aiwb-workspace')).toHaveAttribute('data-overlay-mode', 'inspector');
       expect(onNarrowOverlayChange).toHaveBeenCalledWith(true);
       expect(onTransientCloseSidebar).toHaveBeenCalledTimes(1);
       expect(onCloseSidebar).not.toHaveBeenCalled();
+
+      currentWidth = 789;
+      rerender(
+        <ChatShell
+          header={<div>Header</div>}
+          sidebar={<div>Sidebar</div>}
+          sidebarOpen={false}
+          onCloseSidebar={onCloseSidebar}
+          onTransientCloseSidebar={onTransientCloseSidebar}
+          onNarrowOverlayChange={onNarrowOverlayChange}
+          inspector={<div>Inspector</div>}
+          inspectorOpen
+          stream={<div>Stream</div>}
+          composer={<div>Composer</div>}
+        />,
+      );
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(container.querySelector('.aiwb-workspace')).toHaveAttribute('data-overlay-mode', 'both');
 
       currentWidth = 684;
       rerender(
@@ -1129,6 +1150,8 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       expect(aiAssistantCss).toMatch(
         /\.aiwb-workspace\[data-overlay-mode="inspector"\]\[data-inspector-open="true"\]\s*\.aiwb-sidebar,\s*\n\s*\.aiwb-workspace\[data-overlay-mode="both"\]\[data-inspector-open="true"\]\s*\.aiwb-sidebar\s*\{[^}]*width:\s*0/,
       );
+      expect(aiAssistantCss).toContain('.aiwb-workbench-body[data-layout-ready="false"] .aiwb-sidebar');
+      expect(aiAssistantCss).toContain('@media (max-width: 900px)');
     } finally {
       globalThis.ResizeObserver = originalRO;
       rectSpy.mockRestore();

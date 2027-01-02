@@ -181,6 +181,16 @@ describe('Notes and JournalLibrary narrow (<1060px) auto-collapse and wide resto
     resizeStage(1280);
     expect(sidebarToggle).toHaveAttribute('aria-expanded', 'true');
     expect(workbench).toHaveAttribute('data-outline-open', 'true');
+
+    // 窄窗手动打开右侧大纲后点选大纲标题：浮层大纲自动收起且不改写 localStorage
+    resizeStage(960);
+    expect(workbench).toHaveAttribute('data-outline-open', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示目录大纲'));
+    expect(workbench).toHaveAttribute('data-outline-open', 'true');
+    fireEvent.click(await screen.findByRole('button', { name: /小节一/ }));
+    expect(workbench).toHaveAttribute('data-outline-open', 'false');
+    expect(localStorage.getItem(SHARED_WORKSPACE_KEYS.outlineOpen)).toBe('true');
   });
 
   it('JournalLibraryWorkspace auto-collapses both left rail and right outline rail below 1060px and restores on widen', async () => {

@@ -91,9 +91,9 @@ const FADE_BOTTOM_THRESHOLD = 8;
 const REARM_BOTTOM_THRESHOLD = 24;
 const KEYBOARD_RESIZE_STEP = 16;
 const KEYBOARD_RESIZE_STEP_FAST = 32;
-const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 760px)';
+const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 900px)';
 const INSPECTOR_OVERLAY_MEDIA_QUERY = '(max-width: 959px)';
-const BOTH_OVERLAY_MAX_WIDTH = 760;
+const BOTH_OVERLAY_MAX_WIDTH = 900;
 const INSPECTOR_OVERLAY_MAX_WIDTH = 960;
 
 const readNarrowOverlayMatches = (): boolean => (
@@ -153,6 +153,7 @@ export const ChatShell = ({
   const [inspectorWidth, setInspectorWidth] = useState<number>(() => readAIChatInspectorWidth());
   const [resizingSide, setResizingSide] = useState<ResizeSide | null>(null);
   const [bodyWidth, setBodyWidth] = useState<number>(0);
+  const [layoutReady, setLayoutReady] = useState<boolean>(false);
   const [isNarrowOverlay, setIsNarrowOverlay] = useState<boolean>(readNarrowOverlayMatches);
   const [isInspectorOverlayMedia, setIsInspectorOverlayMedia] = useState<boolean>(readInspectorOverlayMatches);
 
@@ -256,22 +257,50 @@ export const ChatShell = ({
     if (!bodyEl) {
       return;
     }
-    const updateBodyWidth = () => {
-      const nextWidth = Math.floor(bodyEl.getBoundingClientRect().width);
+    const readBodyWidth = () => Math.floor(bodyEl.getBoundingClientRect().width);
+    const updateBodyWidth = (rawWidth?: number) => {
+      const nextWidth = typeof rawWidth === 'number' && rawWidth > 0
+        ? Math.floor(rawWidth)
+        : readBodyWidth();
       setBodyWidth((current) => (current === nextWidth ? current : nextWidth));
     };
+    const handleWindowResize = () => updateBodyWidth();
     updateBodyWidth();
-    window.addEventListener('resize', updateBodyWidth);
+    window.addEventListener('resize', handleWindowResize);
     if (typeof ResizeObserver === 'undefined') {
-      return () => window.removeEventListener('resize', updateBodyWidth);
+      return () => window.removeEventListener('resize', handleWindowResize);
     }
-    const observer = new ResizeObserver(updateBodyWidth);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+      updateBodyWidth(entryWidth);
+    });
     observer.observe(bodyEl);
     return () => {
       observer.disconnect();
-      window.removeEventListener('resize', updateBodyWidth);
+      window.removeEventListener('resize', handleWindowResize);
     };
   }, []);
+
+  useEffect(() => {
+    if (layoutReady || bodyWidth <= 0) {
+      return undefined;
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      setLayoutReady(true);
+      return undefined;
+    }
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (!cancelled) {
+        setLayoutReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame?.(rafId);
+    };
+  }, [bodyWidth, layoutReady]);
 
   const getResizeSpec = useCallback((side: ResizeSide, containerWidth: number) => {
     if (side === 'left') {
@@ -823,6 +852,7 @@ export const ChatShell = ({
         ref={bodyRef}
         className="aiwb-workbench-body"
         data-overlay-mode={overlayMode}
+        data-layout-ready={layoutReady ? 'true' : 'false'}
         data-resizing={resizingSide ? 'true' : undefined}
         style={bodyStyle}
       >
