@@ -540,3 +540,43 @@ node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --p
 ~~~
 
 **验收与自检**　先核对了 7aa343264199 的现有依赖、目录、截图和预览，新增文件均在本目录。两版可各自查今天任务与饮食、切换一天、跨日找日记、看睡眠趋势、调整任务、使用专注和助手、配置个人偏好。没有审稿文案，没有外部请求。通过全部检查、人工复核截图及白名单后才执行上述同步命令去掉 --dry-run，以单个可验收切片同步。遇越界改动先停止。不同步本地预览产物，不推进后续里程碑。
+
+### 10.11 方案 1 的图标配对、设置与触控（2027-01-02）
+
+**目标与误改记录**　仅返修最新合并稿，重点验收方案 1「浏览」。早先把晴天、日记本、便签套到今日、浏览、我的上，选中时图形突然变成别的物件。用户明确要求每一对线条与立体图形相符。撤回临时映射。浏览包含六类内容，改用右上为圆的四格，避免与日记库混淆。底栏五个入口只抬起选中项。设置去掉小图标底色，任务及习惯操作内缩、放大。两版共用的部件保持一致，方案 2 的第四栏仍是任务。不改废弃的三稿、正式页面、共享逻辑、轨道文件或现有截图，不接入生成服务。
+
+**设计与取舍**　单换素材会丢失识别点，简单给线条填渐变也难与页面中的立体器物协调。核对本机 Blender 和 study/art/objects.py 后，决定复用布光与基础几何工具，每一对按同一份正视构图绘制轮廓并单独建模，用接近正面的正交镜头渲染。今日双环日历、专注双键秒表、助手双叶双眼气泡、浏览右上圆的四格、我的圆头弧肩。任务版第四栏单独做圆角勾选框。以当前标签 activeTab 为唯一选中依据，移动底栏外轮廓、保持文字基线和点按区稳定。配置与任务沿用现有状态，样式限定在 study。撤回本轮暂时对公共 records.css 的调整。
+
+**原子步骤与文件**
+
+1. 在 verify-study.mjs 增加实际素材与线稿的配对、唯一凸起、标签和触控尺寸、设置检索及唯一入口回归。先确认当前稿失败，再改实现。verify-options.mjs 验证并排与任务版。
+2. 在 study/art/objects.py 按名称单独渲染 study/images/nav-{home,focus,ai,browse,mine,tasks}.png 透明运行时素材，保留已有图片。study/Glyph.tsx 重绘成对线条和设置图标，study/Compare.tsx、study/study.ts 以同一图标名选择线条或模型。study/navigation.css 处理底栏轮廓与反馈，保留计时、软键盘、沉浸和减少动态效果。
+3. study/Preferences.tsx、study/preferences.css 去掉彩色圆底与重复入口，按用途分组，检索覆盖原有内容并恢复空结果。study/overview.css、study/study.css、study/sections.css 优化卡片内缩、按压色与可点范围，按需要在 Tasks.tsx 限定样稿图标。保持设置值和任务规则。
+4. 在 .checks 下新目录保存配对图与实际页面截图。放大检查对应关系，再复看 390×844、320×568、横屏、宽屏并排、浅深和输入法缩屏。更新 DESIGN_COMPARISON.md，记录实测。
+5. 在移动工作树根目录用 PowerShell 7 执行下列命令。verify.mjs 已调用 verify-options.mjs。保留 4387 原型专用配置，最终以此入口检查启动。全部通过后去掉 --dry-run 由脚本一次性提交与推送，仅脚本可另行更新 B 轨进度。复核推送后停下。
+
+~~~pwsh
+$p='mobile/src/tracks/trackB/prototypes'
+$env:PATH='E:/software/develop/envs/nodejs-24.22.1;'+$env:PATH
+$clock=[uri]::new((Resolve-Path -LiteralPath "$p/testClock.mjs").Path).AbsoluteUri
+$env:NODE_OPTIONS="--import=$clock"
+$env:PLAYWRIGHT_EXECUTABLE_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe'
+& 'C:/Program Files/Blender Foundation/Blender 5.3/blender.exe' -b --factory-startup -t 6 --python-exit-code 1 -P "$p/study/art/objects.py" -- nav-home nav-focus nav-ai nav-browse nav-mine nav-tasks
+npm --prefix mobile run typecheck && npm --prefix mobile run lint && npm --prefix mobile run test
+node "$p/verify.mjs"
+node "$p/verify-study.mjs"
+git diff --check
+git status --short --branch --untracked-files=all
+node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=fix --summary="重做青竹移动端成对导航图标与设置和任务触控" --details="为五个入口及任务版第四项分别绘制线条图标并建模渲染，只有当前入口隆起|重排个人设置，统一习惯和专注图标，扩大任务与打卡按钮并校正窄屏间距|固定演示时钟下通过类型检查、代码规范和 212 项测试，复核手机与宽屏浏览器截图|仅同步原型返修和 B 轨 10% 进度，等待用户体验" --dry-run
+~~~
+
+**自检与验收清单**　核对了 Blender 路径、专用预览、activeTab、两版目的地、桌面设置与原有任务数据。逐项检查双态形体、唯一凸起、五项文字对齐、设置行无图标底色、任务打卡操作至少 48px、今日复选框可见左距至少 26px、按压反馈不越过圆角、空结果和键盘恢复。截图只在本地检查，模型图是运行时资源。白名单只接受 prototypes 下的实现与说明，保持 M1-B-Proto 10%，不推进正式开发。
+
+**窄屏复核补充**　初次截图里，320px 宽的任务标题和阅读习惯都剩一个字换行，横屏设置首屏仅有资料和外观。核对后还发现预览服务中的部分样式滞后。先在 verify-study.mjs 补充点按、撤销和文字行数检查，再调整 study/Planner.tsx 与 study/sections.css 的新建按钮、study/overview.css 的习惯间距和 study/preferences.css 的横屏布局。保持常用字号，空间不足时仅收起新建按钮的字样，保留加号、读屏名称和触控区。Tasks.tsx 与 Focus.tsx 的样稿分支从 study/Glyph.tsx 取同一习惯线稿，按演示习惯身份对应水杯、跑鞋、书页，其他习惯显示通用打卡符号。将选择专注内容时的重复类别移到分组标题。验证已提供的打卡和专注路径，不修改数据。浏览器重读各样式并与本地核对，另查快速切换和减少动态时的底栏。已检查变更目录和调用点，命令与提交切片同上。
+
+**2027-01-02 验收记录**
+
+- 先前的今日贴图检查报错，发现错误使用了晨间晴天图。已为 6 个目的地分别渲染，检查每一对线稿与模型，并放大比对方案 1 的 5 组图形。逐个点按、快速连点、减少动态、两端凸起、明暗状态和按住时的圆角均已复核。
+- 320px 任务标题换行与并排页生活记录卡片受截断均由新增检查复现。窄屏收起加号旁的文字，浏览行高按剩余高度分配。给任务按压底色留出 10px 文字边距。任务按钮 52px，复选圆环距左侧约 29px 至 32px。习惯整行可打卡，右侧专注按钮 48px，实测打卡、完成、取消与撤销。专注抽屉初次截图撞上入场动画，已限定在手机内并等待展开后检查。
+- 预览样式曾滞后，热更新后将 5 份浏览器样式逐一与本地文件对照，仅资源引用路径按 Vite 规则展开。专用配置服务的根地址与方案 1 均返回 200。说明文件 DESIGN_COMPARISON.md、DESIGN_RESEARCH.md 已与浏览方案同步。
+- PowerShell 7 与 Node 24 下按上述命令通过 typecheck、lint、完整测试（29 个文件，212 项，沿用 2027-01-01 演示时钟）。Expo 依赖输出既有的源码映射提示。verify.mjs 含两版导航回归，通过。verify-study.mjs 通过，共 94 张截图。人工抽看 1440×1000 并排、390×844、320×568、568×320 横屏、浅深色、任务、习惯、专注内容、设置和模拟软键盘画面。没有接入真机输入法或外部生成服务。截图仅保存在忽略目录。

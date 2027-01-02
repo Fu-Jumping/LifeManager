@@ -5,14 +5,19 @@
 .explore header {margin:6px 0 13px;min-height:44px}
 .explore h1,.explore h2 {font-size:clamp(23px,6.5cqw,28px);letter-spacing:.015em}
 .explore .tool,.reader-meta .tool,.planner header button,.plan-options button,.later {border-radius:50px;background:var(--surface);font-size:15px;font-weight:560;padding:0 15px;min-height:46px;color:var(--accent)}
-.explore .destination {width:100%;min-height:clamp(87px,11.1cqh,104px);text-align:left;gap:clamp(8px,3.2cqw,18px);border-radius:19px;justify-content:start}
-.destination:active,.reader button:active,.pref-menu button:active {background:var(--tint)}
+/* Six rows share the space between the status bar and bottom navigation with two section headings. */
+.explore .destination {
+  width:100%;min-height:clamp(86px,calc((100cqh - var(--status) - var(--nav)) * .123),104px);
+  padding-inline:5px;text-align:left;gap:clamp(8px,3.2cqw,18px);border-radius:19px;justify-content:start;
+}
+.reader button:active {background:var(--tint)}
 .destination img {width:clamp(45px,15cqw,66px);height:clamp(45px,15cqw,66px)}
 .destination>span {flex:1;display:grid;gap:7px}
 .destination>span>b {font-weight:640;font-size:clamp(17px,4.9cqw,21px)}
 .destination>span>small {font-size:14px;line-height:1.5;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .destination>.icon {color:var(--muted);opacity:.8}
-.explore .life-section {border-radius:34px;background:var(--surface);margin:14px 8px 20px;padding:12px calc(var(--section-x) - 8px) 18px;box-shadow:var(--shadow)}
+.explore .life-section {border-radius:var(--radius-surface);background:var(--surface);margin:12px 12px 20px;padding:14px 10px 16px;box-shadow:var(--shadow)}
+.explore .life-section header {padding-left:7px}
 .life-section header {margin-bottom:0}
 .explore .more-links {margin:0 var(--edge)}
 .fraction {height:50px;width:50px;padding:5px;border-radius:50%;margin-right:5px}
@@ -28,9 +33,9 @@
 .water-reading b {display:block;border-radius:5px;height:100%;background:#54adc4}
 .planner {padding:16px var(--edge) 32px}
 .planner header {gap:7px;justify-content:start}
-.planner header button {background:var(--glass);min-width:46px;padding:0}
-.planner header .plan-scope {font-size:clamp(19px,5.7cqw,24px);font-weight:660;color:var(--ink);margin-right:auto;letter-spacing:.01em;text-align:left;gap:6px;background:none}
-.planner header .tool:last-child {background:var(--accent);color:var(--on);padding:0 16px;min-width:0}
+.planner header button,.planner header .tool {background:var(--glass);min-width:48px;min-height:48px;padding:0}
+.planner header .plan-scope {font-size:clamp(19px,5.7cqw,24px);font-weight:660;color:var(--ink);margin-right:auto;letter-spacing:.01em;text-align:left;gap:6px;background:none;white-space:nowrap}
+.planner header .plan-add {background:var(--accent);color:var(--on);padding-inline:16px}
 .plan-hero {display:flex;align-items:center;justify-content:space-between;padding:20px 6px 26px}
 .plan-hero strong {display:inline-block;font:600 clamp(68px,21cqw,96px)/1.08 var(--digits);letter-spacing:-.055em;margin-right:13px;color:var(--accent)}
 .plan-hero div {font-weight:580;font-size:19px}
@@ -42,7 +47,7 @@
 .plan-options button[aria-pressed=true],.later[aria-pressed=true] {color:var(--on);background:var(--accent)}
 .plan-options>button {background:transparent;padding-inline:6px}
 .plan-options>button[aria-pressed=true] {background:var(--tint);color:var(--accent)}
-.plan-row {display:flex;align-items:flex-start;padding:11px 0;gap:4px;--tone:#678b83}
+.plan-row {display:flex;align-items:flex-start;padding:5px 0;gap:2px;--tone:#678b83}
 [data-q=q1] {--tone:#d77b5e}
 [data-q=q2] {--tone:#218d79}
 [data-q=q3] {--tone:#de9b42}
@@ -52,11 +57,11 @@
 .plan-row[data-q=q2] {--mark:#218d79}
 .plan-row[data-q=q3] {--mark:#c38328}
 .plan-row[data-q=q4] {--mark:#7886c2}
-.plan-row .plan-toggle {width:48px;flex:none;height:48px;margin:-10px 0 0 -10px;border-radius:50%}
-.plan-toggle i {border:2px solid var(--mark);border-radius:50%;width:24px;height:24px;display:grid;place-items:center}
+.plan-row .plan-toggle {width:52px;flex:none;height:52px;border-radius:50%}
+.plan-toggle i {border:2px solid var(--mark,var(--edge-ink));border-radius:50%;width:28px;height:28px;display:grid;place-items:center}
 .plan-toggle[aria-pressed=true] i {border-color:var(--accent);background:var(--accent);color:var(--on)}
-.plan-detail {align-items:start;flex-direction:column;text-align:left;gap:6px;flex:1}
-.plan-detail b {font-size:17px;line-height:1.6;font-weight:590}
+.plan-detail {align-items:start;flex-direction:column;text-align:left;gap:5px;flex:1;min-height:52px;padding:11px 10px 9px;border-radius:var(--radius-row)}
+.plan-detail b {font-size:17px;line-height:1.6;font-weight:590;text-wrap:balance}
 .plan-row[data-complete=true] .plan-detail b {color:var(--muted);text-decoration:line-through}
 .plan-detail small {display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:14px;line-height:1.6}
 .plan-detail em {font-style:normal;margin-left:6px;color:var(--warn)}
@@ -75,8 +80,19 @@
 .find-records header {display:flex;align-items:center;position:sticky;top:0;background:var(--paper);gap:9px;z-index:1;padding-block:5px;margin-left:-10px}
 .find-records .lookup {flex:1;border-radius:44px}
 .find-records h2 {margin:15px 0}
-.find-records .found {display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;padding:14px 0;text-align:left}
+.find-records .found {display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;padding:14px 8px;border-radius:var(--radius-row);text-align:left}
 .find-records .found>span {display:grid;gap:5px;line-height:1.6}
 .find-records .found b {font-size:17px;overflow-wrap:anywhere}
 .find-records .found small {color:var(--accent);font-size:14px}
-@container(max-width:345px){.destination>span>small {font-size:13px}.planner header .tool:last-child {padding-inline:11px}.plan-options button {font-size:14px;gap:4px}.plan-options>button {padding-inline:3px}.plan-options button .icon{width:16px}.plan-options>button .icon{display:none}.plan-quads button {padding:12px;font-size:14px}}
+@container (max-width:375px) {
+  .planner header .plan-add {width:48px;padding-inline:0}
+  .planner header .plan-add span {display:none}
+  .planner header .plan-add .icon {width:26px;height:26px}
+}
+@container (max-width:345px) {
+  .destination>span>small {font-size:13px}
+  .plan-options button {font-size:14px;gap:4px;padding-inline:9px}
+  .plan-options>button {padding-inline:6px}
+  .plan-options button .icon {width:16px}
+  .plan-quads button {padding:12px;font-size:14px}
+}

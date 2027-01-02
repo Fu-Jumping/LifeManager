@@ -4,6 +4,7 @@ import { anchor, day, duration, formatDate } from './model'
 import { Icon, Tool, usePreview } from './ui'
 import { useStudy } from './study/study'
 import { ObjectIcon } from './study/Samples'
+import { Glyph, HabitGlyph } from './study/Glyph'
 import { modeNames, type FocusMode, type Subject } from './useClock'
 
 export function FocusHistory() {
@@ -93,6 +94,7 @@ export function FocusPage() {
 }
 export function SubjectList() {
   const { db, clock, open } = usePreview()
+  const study = useStudy()
   const d = day(db,anchor)
   const [title, setTitle] = useState('')
   const query = title.trim()
@@ -104,11 +106,16 @@ export function SubjectList() {
   const habits = matches.filter(item=>!!item.habitId)
   const selected = (item:Subject) => item.title === clock.subject.title && item.taskId === clock.subject.taskId && item.habitId === clock.subject.habitId
   const rows = (group:Subject[], kind:'任务'|'习惯') => <div className="subject-group">
-    <h3><Icon name={kind==='任务'?'checklist':'leaf'}/>{kind}<small>{group.length}</small></h3>
+    <h3>{!study&&<Icon name={kind==='任务'?'checklist':'leaf'}/>}{kind}<small>{group.length}</small></h3>
     <div className="subject-list">{group.map(item=><button key={item.habitId ?? item.taskId} className="subject-choice"
       aria-pressed={selected(item)} onClick={()=>choose(item)}>
-      <Icon name={kind==='任务'?'checklist':'leaf'}/><span>{item.title}</span><small>{kind}</small>
-      {selected(item)?<Icon name="check"/>:<Icon name="chevron-right"/>}
+      {study ? <>
+        {item.habitId ? <HabitGlyph id={item.habitId}/> : <Glyph name="taskNote" size={29}/>}
+        <span>{item.title}</span><Glyph name={selected(item)?'confirm':'next'} size={19}/>
+      </> : <>
+        <Icon name={kind==='任务'?'checklist':'leaf'}/><span>{item.title}</span><small>{kind}</small>
+        {selected(item)?<Icon name="check"/>:<Icon name="chevron-right"/>}
+      </>}
     </button>)}</div></div>
   return <div className="entry subjects"><form onSubmit={e => {
     e.preventDefault()

@@ -1,8 +1,9 @@
 /** @jsxImportSource react */
 import { useState, type ReactNode } from 'react'
 import type { DailySummarySections } from '@/shared/desktopCore'
-import { Icon, Tool, usePreview, type IconName } from '../ui'
+import { Icon, Tool, usePreview } from '../ui'
 import { pad } from '../model'
+import { Glyph, type GlyphName } from './Glyph'
 import { useStudy } from './study'
 
 export const accentColors=[
@@ -14,35 +15,68 @@ export const accentColors=[
   {id:'soil',name:'沃土',color:'#795536',night:'#eac3a2'}
 ] as const
 const sectionLabels:Record<keyof DailySummarySections,string>={sleep:'睡眠',focus:'专注',diet:'饮食与饮水',journal:'日记',tasks:'任务清单',projectProgress:'项目进度',habits:'习惯打卡',tomorrowTasks:'明日计划'}
-const menu:[string,IconName,string][]=[
-  ['个人资料','user','头像 昵称 签名 称呼'],['外观','palette','浅色 深色 主题 强调色 跟随系统 昼夜'],['每日总结','book',Object.values(sectionLabels).join(' ')],
-  ['时间与日程','calendar','日期 换日 起始日 周历 时间制'],['专注与提醒','timer','时长 番茄钟 休息 久坐 每周复盘 每日总结 提示音'],
-  ['AI 助手','assistant','模型 密钥 篇幅 逐字显示'],['数据与同步','sync','电脑 配对 备份 恢复 导出 本机'],
-  ['隐私与安全','lock','读取 写入 权限 健康 联网 外发'],['关于青竹','info','版本 诊断']
-]
+type Setting = {label:string; icon:GlyphName; keywords:string; value?:string}
+
 function Swatches(){
   const {prefs,save}=useStudy()!
   const {dark}=usePreview()
   return <div className="swatches">{accentColors.map(c=><button key={c.id} aria-label={c.name} aria-pressed={c.id===prefs.interface.themeAccent}
-    onClick={()=>save({...prefs,interface:{...prefs.interface,themeAccent:c.id}})}><i style={{background:dark?c.night:c.color}}>{prefs.interface.themeAccent===c.id&&<Icon name="check" size={19}/>}</i></button>)}</div>
+    onClick={()=>save({...prefs,interface:{...prefs.interface,themeAccent:c.id}})}>
+      <i style={{background:dark?c.night:c.color}}>{prefs.interface.themeAccent===c.id&&<Glyph name="confirm" size={21}/>}</i>
+    </button>)}</div>
 }
+
 export function Profile(){
   const {navigate,dark}=usePreview()
   const {prefs:p,setSection}=useStudy()!
   const [search,show]=useState(false)
   const [text,type]=useState('')
   const open=(key:string)=>{setSection(key);navigate('preferences')}
-  const descriptions=[p.general.username,dark?'深色':'浅色',Object.values(p.dailySummary.sections).filter(Boolean).length+' 个板块',p.schedule.timeFormat==='24h'?'24 小时制':'12 小时制',p.focus.defaultDuration+' 分钟','本地模拟','本机','','']
+  const appearance=(dark?'深色':'浅色')+' · '+accentColors.find(c=>c.id===p.interface.themeAccent)?.name
+  const groups:Setting[][]=[
+    [
+      {label:'每日总结',icon:'summary',keywords:Object.values(sectionLabels).join(' '),value:Object.values(p.dailySummary.sections).filter(Boolean).length+' 个板块'},
+      {label:'时间与日程',icon:'schedule',keywords:'日期 换日 起始日 周历 时间制',value:p.schedule.timeFormat==='24h'?'24 小时制':'12 小时制'},
+      {label:'专注与提醒',icon:'focus',keywords:'时长 番茄钟 休息 久坐 每周复盘 每日总结 提示音',value:p.focus.defaultDuration+' 分钟'},
+      {label:'AI 助手',icon:'ai',keywords:'模型 密钥 篇幅 逐字显示',value:'本地模拟'},
+    ],[
+      {label:'数据与同步',icon:'sync',keywords:'电脑 配对 备份 恢复 导出 本机',value:'本机'},
+      {label:'隐私与安全',icon:'shield',keywords:'读取 写入 权限 健康 联网 外发'},
+      {label:'关于青竹',icon:'about',keywords:'版本 诊断'},
+    ],
+  ]
+  if(search) groups.unshift([
+    {label:'个人资料',icon:'mine',keywords:'头像 昵称 签名 称呼',value:p.general.username},
+    {label:'外观',icon:'palette',keywords:'浅色 深色 主题 强调色 跟随系统 昼夜',value:appearance},
+  ])
+  const terms=text.trim().toLowerCase().split(/\s+/)
+  const results=groups.map(group=>group.filter(({label,keywords})=>
+    terms.every(term=>(label+keywords).toLowerCase().includes(term)))).filter(group=>group.length)
   return <div className="personal">
-    <header><button className="identity" onClick={()=>open('个人资料')} aria-label="个人资料"><strong>{p.general.username.slice(0,1)}</strong>
-      <span><b>{p.general.username}<Icon name="chevron-right" size={17}/></b><small>{p.general.signature}</small></span></button>
-      <Tool label={search?'关闭搜索':'搜索设置'} icon={search?'close':'search'} onClick={()=>{show(!search);type('')}}/></header>
-    {search?<div className="lookup"><Icon name="search"/><input autoFocus aria-label="搜索设置项" type="search" value={text} onChange={e=>type(e.target.value)}/></div>:
-      <section className="accent-panel"><button aria-label="外观" onClick={()=>open('外观')}><b>外观</b><span>{descriptions[1]} · {accentColors.find(c=>c.id===p.interface.themeAccent)?.name}<Icon name="chevron-right" size={18}/></span></button><Swatches/></section>}
-    <div className="pref-menu">{menu.map(([key,icon,keywords],i)=>{
-      if(search?!text.trim().split(/\s+/).every(term=>(key+keywords).toLowerCase().includes(term.toLowerCase())):i<2) return null
-      return <button key={key} data-item={i} aria-label={key} onClick={()=>open(key)}><i><Icon name={icon} size={23}/></i><b>{key}</b><small>{descriptions[i]}</small><Icon name="chevron-right" size={17}/></button>
-    })}</div>
+    {search ? <header className="pref-search">
+      <label className="lookup"><Glyph name="search" size={23}/><input autoFocus aria-label="搜索设置项" type="search" value={text} onChange={e=>type(e.target.value)}/></label>
+      <Tool label="关闭搜索" icon="close" onClick={()=>{show(false);type('')}}/>
+    </header> : <>
+      <header>
+        <button className="identity" onClick={()=>open('个人资料')} aria-label="个人资料">
+          <strong>{Array.from(p.general.username)[0]}</strong>
+          <span><b>{p.general.username}<Glyph name="next" size={19}/></b>{p.general.signature&&<small>{p.general.signature}</small>}</span>
+        </button>
+        <button className="tool" aria-label="搜索设置" onClick={()=>show(true)}><Glyph name="search" size={25}/></button>
+      </header>
+      <section className="accent-panel">
+        <button aria-label="外观" onClick={()=>open('外观')}><b>外观</b><span>{appearance}<Glyph name="next" size={18}/></span></button>
+        <Swatches/>
+      </section>
+    </>}
+    <div className="pref-groups">
+      {results.map(items=><section className="pref-group" key={items[0].label}>
+        {items.map(({label,icon,value})=><button key={label} aria-label={label} onClick={()=>open(label)}>
+          <Glyph name={icon} size={30}/><b>{label}</b>{value&&<small>{value}</small>}<Glyph name="next" size={18}/>
+        </button>)}
+      </section>)}
+      {!results.length&&<p className="empty" role="status">没有匹配的设置</p>}
+    </div>
   </div>
 }
 function Toggle({label,enabled,onChange}:{label:string;enabled?:boolean;onChange:(value:boolean)=>void}){

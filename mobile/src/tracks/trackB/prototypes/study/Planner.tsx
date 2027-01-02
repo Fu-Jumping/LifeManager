@@ -40,7 +40,7 @@ export function Planner(){
     <header>{page!=='hub'&&<Tool label="返回" icon="arrow-left" onClick={back}/>}
       <button className="plan-scope" aria-label={scope} onClick={()=>plan({...planner,all:!all})}>{scope}<Icon name="swap-right" size={18}/></button>
       <Tool label="选择日期" icon="calendar" onClick={()=>open('date')}/>
-      <Tool label="新建任务" icon="plus" onClick={()=>open('task',matrix?quadrant:undefined,all?anchor:d.date)}>新建</Tool>
+      <Tool className="plan-add" label="新建任务" icon="plus" onClick={()=>open('task',matrix?quadrant:undefined,all?anchor:d.date)}><span>新建</span></Tool>
     </header>
     <section className="plan-hero"><div><strong>{todo.length}</strong>项待完成<p>已完成 {tasks.length-todo.length} / {tasks.length}</p></div>
       <ObjectIcon kind="task"/>

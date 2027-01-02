@@ -45,3 +45,12 @@ const art = {
 }
 export type ObjectName = keyof typeof art
 export const objectImage = (name:ObjectName) => art[name]
+// A single key selects both the line drawing and its own sculpted counterpart.
+export const navArt = {
+  home: new URL('./images/nav-home.png', import.meta.url).href,
+  focus: new URL('./images/nav-focus.png', import.meta.url).href,
+  ai: new URL('./images/nav-ai.png', import.meta.url).href,
+  browse: new URL('./images/nav-browse.png', import.meta.url).href,
+  mine: new URL('./images/nav-mine.png', import.meta.url).href,
+  tasks: new URL('./images/nav-tasks.png', import.meta.url).href,
+} as const

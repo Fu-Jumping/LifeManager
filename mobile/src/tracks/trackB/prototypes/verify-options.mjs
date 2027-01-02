@@ -40,6 +40,11 @@ async function open(mode, width=390, height=844) {
   return page
 }
 
+async function reviewBrowseSpacing(phone) {
+  const gap=await phone.evaluate(el=>el.querySelector('.ribbon').getBoundingClientRect().top-
+    el.querySelector('.life-section').getBoundingClientRect().bottom)
+  assert(gap>=6,'生活记录底部圆角被导航栏截断，间距 '+gap)
+}
 async function capture(page, name) {
   await page.evaluate(()=>document.fonts.ready)
   assert.deepEqual(await page.locator('.phone:visible .scroller, .phone:visible .screen, .phone:visible .tabbar, .phone:visible .sheet').evaluateAll(nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>n.className)),[],name+' 横向越界')
@@ -51,6 +56,7 @@ try {
   assert.equal(await left.getAttribute('data-page'),'hub')
   assert.equal(await right.getAttribute('data-page'),'hub')
   await capture(pair,'pair')
+  await reviewBrowseSpacing(left)
   await tap(left,'日记库')
   assert.equal(await right.getAttribute('data-page'),'hub')
   await tap(right,'四象限')
@@ -64,8 +70,17 @@ try {
     const phone=page.locator('.phone'), nav=phone.locator('.tabbar')
     const fourth=mode==='browse'?'浏览':'任务'
     assert.deepEqual(await nav.locator('button').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label'))),['今日','专注','AI 助手',fourth,'我的'])
+    const fourthTab=nav.getByRole('button',{name:fourth,exact:true})
+    assert.equal(await fourthTab.getAttribute('aria-current'),'page')
+    assert.equal(await fourthTab.locator('img').evaluate(async img=>{
+      await img.decode()
+      return new URL(img.src).pathname.split('/').at(-1)
+    }),'nav-'+mode+'.png',fourth+' 选中时物件不符')
     await capture(page,mode)
-    if(mode==='browse') await tap(phone,'任务管理')
+    if(mode==='browse') {
+      await reviewBrowseSpacing(phone)
+      await tap(phone,'任务管理')
+    }
     await tap(phone,'四象限')
     await capture(page,mode+'-matrix')
     await tap(phone,'清单')
@@ -74,6 +89,8 @@ try {
     await tap(phone,'保存任务')
     await tap(phone,'完成 整理课堂笔记')
     await tap(nav,'今日')
+    assert.equal(await fourthTab.locator('svg').getAttribute('data-glyph'),mode, fourth+' 未选中时线稿不符')
+    assert.equal(await fourthTab.locator('img').count(),0)
     await capture(page,mode+'-today')
     await tap(phone,'饮食与饮水')
     await capture(page,mode+'-health')

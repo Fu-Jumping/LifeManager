@@ -4,6 +4,8 @@ import { getQuadrantLabel, getSceneLabel, getStatusLabel, TASK_SCENES, TASK_STAT
   type Task, type TaskQuadrant, type TaskScene, type TaskStatus } from '@/shared/desktopCore'
 import { anchor, newTask } from './model'
 import { Icon, SubHeader, Tool, usePreview } from './ui'
+import { Glyph, HabitGlyph } from './study/Glyph'
+import { useStudy } from './study/study'
 
 const quadrants: TaskQuadrant[] = ['q1', 'q2', 'q3', 'q4', 'someday']
 
@@ -27,13 +29,16 @@ export function TaskRows({ tasks, compact = false, empty = '暂无任务' }: { t
 }
 export function HabitRows() {
   const { d, edit, focus } = usePreview()
+  const study = useStudy()
   if (!d.habits.length) return <p className="empty">这一天没有到期的习惯</p>
   return <div className="habit-list">{d.habits.map(h => <div key={h.id} className="habit-row">
     <button className="habit-toggle" aria-label={(d.checked(h) ? '取消打卡 ' : '打卡 ') + h.title} aria-pressed={d.checked(h)}
       onClick={() => edit({ type: 'habit', habit: h })}>
-      <span className="habit-icon"><Icon name={h.type === 'boolean' ? 'drop' : h.title.includes('阅读') ? 'book' : 'bolt'} size={20}/></span>
+      <span className="habit-icon">{study ? <HabitGlyph id={h.id}/> :
+        <Icon name={h.type === 'boolean' ? 'drop' : h.title.includes('阅读') ? 'book' : 'bolt'} size={20}/>}</span>
       <span>{h.title}<small>{d.record(h)?.value ?? 0} / {h.goal} {h.unit}</small></span>
-      <span className="check"><Icon name={d.checked(h) ? 'check' : 'plus'} size={16}/></span>
+      <span className="check">{study ? <Glyph name={d.checked(h) ? 'confirm' : 'add'} size={21}/> :
+        <Icon name={d.checked(h) ? 'check' : 'plus'} size={16}/>}</span>
     </button>
     {d.date === anchor && <Tool icon="play" label={'开始专注 ' + h.title} onClick={() => focus({ title: h.title, habitId: h.id })}/>}
   </div>)}</div>

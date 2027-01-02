@@ -31,34 +31,57 @@
   .option,.option .stage {display:flex;flex:1;width:100%;height:100%}
   .option .studio {width:100%}
 }
-[data-study] .phone[data-option] { --rail-base:var(--surface); --tint:color-mix(in srgb,var(--accent) 12%,var(--surface));--nav:calc(94px + env(safe-area-inset-bottom)) }
-[data-study][data-dark=true] .phone[data-option] {--rail-base:#283c36;--tint:color-mix(in srgb,var(--accent) 15%,var(--surface))}
-[data-study] .phone .ribbon.tabbar { isolation:isolate;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
-  margin:0 15px; padding:16px 0 calc(18px + env(safe-area-inset-bottom));height:var(--nav);background:none;box-shadow:none }
-[data-study] .ribbon .rail { position:absolute;z-index:-2;top:0;left:0;width:100%;height:78px;fill:var(--rail-base);filter:drop-shadow(0 3px 6px #0d231b1c) }
-[data-study] .ribbon .rail-selection { position:absolute;z-index:-1;top:19px;width:17.6%;height:54px;transform:translateX(-50%);background:var(--tint);border-radius:40px;transition:left .26s cubic-bezier(.24,.72,.24,1),width .23s,top .22s,height .22s }
-[data-study] .ribbon[data-position="2"] .rail-selection {width:21%;top:7px;height:66px;border-radius:38px 38px 32px 32px}
-[data-study] .phone .ribbon.tabbar button { min-height:0;gap:2px;font-size:12px;line-height:1.3;overflow:visible;position:relative;z-index:1 }
-[data-study] .phone .ribbon.tabbar .tab-ai img { width:45px;height:45px;object-fit:contain;margin-top:-18px;transition:transform .25s cubic-bezier(.18,.85,.25,1.6) }
-[data-study] .phone .ribbon.tabbar .tab-ai[aria-current] img {transform:translateY(-2px) scale(1.1) rotate(-6deg)}
-[data-study] .phone .ribbon.tabbar button:active {transform:scale(.9)}
-[data-study] .phone .ribbon.tabbar::after {bottom:5px}
-[data-study] .ribbon b { font:650 12px var(--digits) }
-[data-study] .phone[data-page=focus] .ribbon.tabbar::after {background:var(--paper)}
-[data-study] .phone[data-page=focus] .screen::before {bottom:0}
-[data-study] .phone[data-page=focus] .ribbon.tabbar {color:var(--ink)}
-[data-study] .phone[data-page=focus] .ribbon.tabbar button:not([aria-current]){color:var(--muted)}
-@container(max-height:690px) and (orientation:portrait) {
-  [data-study] .phone .ribbon.tabbar {min-height:calc(78px + env(safe-area-inset-bottom));height:calc(78px + env(safe-area-inset-bottom));padding-block:13px calc(12px + env(safe-area-inset-bottom))}
-  [data-study] .ribbon .rail {height:68px}
-  [data-study] .ribbon .rail-selection {top:15px;height:48px}
-  [data-study] .ribbon[data-position="2"] .rail-selection {height:56px}
+[data-study] .phone[data-option] {
+  --rail-base:var(--surface);
+  --tint:color-mix(in srgb,var(--accent) 12%,var(--surface));
+  --nav:calc(94px + env(safe-area-inset-bottom));
 }
-@container(orientation:landscape) {
-  [data-study] .phone .ribbon.tabbar {min-height:56px;height:56px;align-self:center;width:min(95%,480px);padding:10px 0 4px}
-  [data-study] .phone .ribbon.tabbar button {flex-direction:row;gap:4px}
-  [data-study] .phone .ribbon.tabbar .tab-ai img {width:31px;height:31px;margin:0}
-  [data-study] .ribbon .rail {height:54px}
-  [data-study] .ribbon .rail-selection {height:38px;top:12px}
-  [data-study] .ribbon[data-position="2"] .rail-selection {height:44px;top:6px}
+[data-study][data-dark=true] .phone[data-option] {
+  --rail-base:#283c36;--tint:color-mix(in srgb,var(--accent) 15%,var(--surface));--icon-light:1.2;
+}
+[data-study] .phone .ribbon.tabbar {
+  --rail-height:82px; --sculpture:47px; --line-size:28px;
+  isolation:isolate;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+  margin-inline:clamp(10px,3.8cqw,17px);padding:0 0 calc(var(--nav) - var(--rail-height));
+  height:var(--nav);background:none;box-shadow:none;
+}
+.ribbon .rail {
+  position:absolute;z-index:-1;inset:0 0 auto;width:100%;height:var(--rail-height);fill:var(--rail-base);
+  filter:drop-shadow(0 4px 8px #0d231b1c);pointer-events:none;
+}
+.ribbon .rail path {transition:d .29s cubic-bezier(.22,.72,.23,1)}
+[data-study] .phone .ribbon.tabbar button {
+  min-height:48px;align-self:end;height:80%;justify-content:flex-end;
+  gap:3px;padding-bottom:9px;border-radius:var(--radius-button);font-size:12px;line-height:16px;
+  color:var(--muted);transition:transform .16s ease,color .18s;
+}
+[data-study] .phone .ribbon.tabbar button[aria-current] {height:100%;color:var(--accent);gap:1px}
+.ribbon button b {white-space:nowrap;font:inherit}
+[data-study] .phone .ribbon .timer-indicator {font:650 12px/16px var(--digits);margin:0}
+.ribbon button img,.ribbon .glyph {flex:none;pointer-events:none}
+.ribbon button img {
+  width:var(--sculpture);height:var(--sculpture);object-fit:contain;
+  filter:brightness(var(--icon-light,1)) drop-shadow(0 3px 2px #123f3029);
+  transform-origin:50% 85%;animation:lift-icon .29s cubic-bezier(.2,.7,.25,1.18);
+}
+.ribbon .glyph {width:var(--line-size);height:var(--line-size);stroke-width:1.85}
+@keyframes lift-icon { from {transform:translateY(4px) scale(.66)} }
+[data-study] .phone .ribbon.tabbar button:active {transform:scale(.92);color:var(--accent)}
+[data-study] .phone .ribbon.tabbar::after {bottom:4px}
+[data-study] .phone[data-page=focus] .ribbon.tabbar::after {background:white}
+[data-study] .phone[data-page=focus] .screen::before {bottom:0}
+@container(max-height:690px) and (orientation:portrait) {
+  [data-study] .phone .ribbon.tabbar {
+    --rail-height:72px;--nav:calc(83px + env(safe-area-inset-bottom));--sculpture:41px;--line-size:25px;
+  }
+  [data-study] .phone .ribbon.tabbar button {gap:2px;padding-bottom:6px}
+}
+@container (orientation:landscape) {
+  [data-study] .phone .ribbon.tabbar {
+    --rail-height:56px;--nav:calc(57px + env(safe-area-inset-bottom));--sculpture:34px;--line-size:23px;
+    align-self:center;width:min(95%,480px);margin:0;
+  }
+  [data-study] .phone .ribbon.tabbar button {flex-direction:row;justify-content:center;gap:5px;padding:3px 0 0}
+  [data-study] .phone .ribbon.tabbar button[aria-current] {gap:4px;padding-top:0}
+  [data-study] .phone .ribbon.tabbar::after {display:none}
 }

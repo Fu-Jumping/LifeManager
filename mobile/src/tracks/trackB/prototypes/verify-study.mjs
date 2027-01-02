@@ -198,7 +198,51 @@ async function revisedNavigationReview() {
   const center=await nav.getByRole('button',{name:'AI 助手'}).boundingBox()
   const frame=await phone.boundingBox()
   assert(Math.abs(center.x+center.width/2-(frame.x+frame.width/2))<2,'AI 助手没有落在底栏正中')
-  assert(await nav.getByRole('button',{name:'AI 助手'}).evaluate(node=>node.classList.contains('tab-ai')),'AI 助手缺少独立底栏形态')
+  const symbols=['home','focus','ai','browse','mine']
+  for(const [selected,label] of ['今日','专注','AI 助手','浏览','我的'].entries()) {
+    if(selected) await tap(nav,label)
+    const image=nav.locator('[aria-current=page] img')
+    assert.equal(await image.count(),1,label+' 应有一个立体图标')
+    assert.match(await image.getAttribute('src'),new RegExp('/nav-'+symbols[selected]+'[.]png(?:[?].*)?$'),label+' 错用了其他物件')
+    await image.evaluate(img=>img.decode())
+    const geometry=await nav.evaluate(el=>{
+      const path=el.querySelector('.rail path')
+      const curve=Array.from({length:361},(_,i)=>path.getPointAtLength(path.getTotalLength()*i/360))
+      const top=curve.reduce((a,b)=>a.y<b.y?a:b)
+      const crest=new DOMPoint(top.x,top.y).matrixTransform(path.getScreenCTM())
+      const items=[...el.querySelectorAll('button')].map(button=>{
+        const box=button.getBoundingClientRect()
+        const icon=button.querySelector('img,svg')
+        const line=button.querySelector('svg')
+        return {symbol:line?.dataset.glyph??null,center:box.x+box.width/2,top:icon.getBoundingClientRect().top,
+          label:button.lastElementChild.getBoundingClientRect().bottom,hit:Math.min(box.width,box.height),
+          solid:line && [...line.children].some(n=>getComputedStyle(n).fill!=='none')}
+      })
+      return {x:crest.x,items}
+    })
+    assert.deepEqual(geometry.items.map(b=>b.symbol),symbols.map((s,i)=>i===selected?null:s),label+' 未选中轮廓不对应')
+    const active=geometry.items[selected]
+    assert(Math.abs(geometry.x-active.center)<3,label+' 底栏顶部凸起没有跟随选中项')
+    for(const b of geometry.items) {
+      assert(b.hit>=48 && !b.solid && Math.abs(b.label-active.label)<1,label+' 标签或触控位置异常')
+      if(b.symbol) assert(b.top-active.top>=9,label+' 未凸起或其他项同时凸起')
+    }
+    await shot(page,'nav-'+symbols[selected])
+  }
+  for(const label of ['个人资料','外观']) assert.equal(await phone.getByRole('button',{name:label,exact:true}).count(),1,label+' 入口重复')
+  const rows=await phone.locator('.pref-group button').evaluateAll(nodes=>nodes.map(b=>{
+    const icon=b.querySelector('svg')
+    return [b.offsetHeight,icon.getBoundingClientRect().width,getComputedStyle(icon).backgroundColor]
+  }))
+  assert.equal(rows.length,7)
+  assert(rows.every(([row,icon,bg])=>row>=56 && icon>=26 && bg==='rgba(0, 0, 0, 0)'),'设置图标或行距过小，或图标仍有底色')
+  await tap(phone,'搜索设置')
+  const search=phone.getByLabel('搜索设置项')
+  await search.fill('无匹配测试')
+  await phone.getByText('没有匹配的设置',{exact:true}).waitFor()
+  await search.fill('专注 久坐')
+  assert.equal(await phone.locator('.pref-group button').count(),1)
+  await tap(phone,'关闭搜索')
   await tap(nav,'AI 助手')
   await page.emulateMedia({reducedMotion:'no-preference'})
   assert.match(await phone.locator('.study-friend .sample-object').evaluate(node=>getComputedStyle(node).animationName),/companion-float/,'立体气泡缺少轻柔浮动')
@@ -232,6 +276,106 @@ async function revisedNavigationReview() {
   await tap(phone,'选择专注内容')
   assert(await phone.locator('.subject-group h3').filter({hasText:'任务'}).count(), '专注内容没有按任务分组')
   assert(await phone.locator('.subject-group h3').filter({hasText:'习惯'}).count(), '专注内容没有按习惯分组')
+  assert.deepEqual(await phone.locator('.subject-group:last-child .subject-choice').evaluateAll(rows=>
+    rows.map(row=>row.firstElementChild.dataset.glyph)),['drink','run','read'],'专注内容与习惯图标不一致')
+  await drawer.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)))
+  await shot(page,'focus-subjects')
+  await page.close()
+}
+
+async function touchReview(width,height) {
+  const page=await open('browse',width,height)
+  const phone=page.locator('.phone')
+  const button=(name)=>phone.getByRole('button',{name,exact:true})
+  await tap(phone.locator('.ribbon'),'今日')
+  const today=phone.locator('.today-tasks')
+  assert(await today.locator('.task-detail').first().evaluate(el=>parseFloat(getComputedStyle(el).paddingLeft)>=9),
+    '按下任务时标题贴近圆角边缘')
+  const title=await today.locator('.task-title b').first().innerText()
+  const inset=await today.locator('.toggle-check .check').first().evaluate(el=>
+    el.getBoundingClientRect().left-el.closest('.phone').getBoundingClientRect().left)
+  assert(inset>=26 && inset<44,'今日复选框距屏幕边缘 '+inset)
+  const hit=async (name,marker)=>{
+    const target=button(name)
+    const box=await target.boundingBox()
+    assert(box&&Math.min(box.width,box.height)>=48,name+' 触控区不足')
+    await target.locator(marker).tap()
+  }
+  await hit('完成 '+title,'.check')
+  assert.match(await today.locator('.overview-title').innerText(),/2 *[/] *4/)
+  await tap(phone,'撤销')
+  assert.equal(await button('完成 '+title).getAttribute('aria-pressed'),'false')
+  await tap(phone,'查看当日任务')
+  await shot(page,'tasks-'+width)
+  assert(await phone.locator('.plan-scope').evaluate(el=>{
+    const text=document.createRange()
+    text.selectNodeContents(el.firstChild)
+    return text.getClientRects().length===1 && el.scrollWidth<=el.clientWidth+1
+  }),'任务标题换行或挤占旁边按钮')
+  await hit('完成 '+title,'i')
+  await hit('取消完成 '+title,'i')
+  assert.equal(await button('完成 '+title).getAttribute('aria-pressed'),'false')
+  await tap(phone,'返回')
+  const habits=phone.locator('.today-habits')
+  await habits.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await page.screenshot({path:resolve(out,'habits-'+width+'.png')})
+  assert.deepEqual(await habits.locator('.habit-icon svg').evaluateAll(nodes=>nodes.map(n=>n.dataset.glyph)),['drink','run','read'])
+  assert(await habits.locator('.habit-toggle>span:nth-child(2)').evaluateAll(items=>items.every(item=>{
+    const title=document.createRange()
+    title.selectNodeContents(item.firstChild)
+    return title.getClientRects().length===1
+  })),'习惯标题出现不必要的换行')
+  assert(await habits.locator('.habit-row>.tool').evaluateAll(items=>items.length===3&&items.every(item=>
+    item.offsetWidth>=48 && item.offsetHeight>=48)),'习惯专注操作太小')
+  const running='傍晚户外慢跑'
+  await hit('打卡 '+running,'.check')
+  assert.match(await button('取消打卡 '+running).innerText(),/30 *[/] *30/)
+  await tap(phone,'撤销')
+  assert.match(await button('打卡 '+running).innerText(),/0 *[/] *30/)
+  await hit('打卡 '+running,'.check')
+  await hit('取消打卡 '+running,'.check')
+  assert.equal(await button('打卡 '+running).getAttribute('aria-pressed'),'false')
+  await page.close()
+}
+
+async function navigationMotionReview() {
+  const page=await open('browse')
+  const nav=page.locator('.ribbon')
+  await tap(nav,'今日')
+  assert.equal(await nav.evaluate(el=>el.getAnimations({subtree:true}).length),0,'减少动态时底栏仍在播放动画')
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  const movement=await nav.evaluate(async el=>{
+    const buttons=el.querySelectorAll('button')
+    const rail=el.querySelector('.rail path')
+    const start=getComputedStyle(rail).d
+    buttons[4].click()
+    await Promise.resolve()
+    const moving=rail.getAnimations().find(a=>a.transitionProperty==='d')
+    if(!moving) return false
+    moving.pause()
+    moving.currentTime=moving.effect.getTiming().duration/3
+    const middle=getComputedStyle(rail).d
+    moving.play()
+    for(const i of [1,3,0,2]) {
+      buttons[i].click()
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+    }
+    await Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished))
+    const center=buttons[2].getBoundingClientRect()
+    const point=new DOMPoint(center.x+center.width/2,el.getBoundingClientRect().y+4)
+    return start!==middle && middle!==getComputedStyle(rail).d && rail.isPointInFill(point.matrixTransform(rail.getScreenCTM().inverse()))
+  })
+  assert(movement,'连续点按后底栏没有随最后选中的助手移动')
+  assert.equal(await nav.locator('[aria-current]').getAttribute('aria-label'),'AI 助手')
+  assert.equal(await nav.locator('img').count(),1)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await tap(nav,'我的')
+  await page.setViewportSize({width:568,height:320})
+  await shot(page,'mine-landscape')
+  const group=page.locator('.pref-groups')
+  assert(await group.locator('button').first().evaluate(el=>el.getBoundingClientRect().bottom<document.querySelector('.ribbon').getBoundingClientRect().top),'横屏首屏看不到设置项')
+  await tap(group,'关于青竹')
+  await page.locator('.pref-detail').waitFor()
   await page.close()
 }
 
@@ -412,6 +556,9 @@ async function motionReview() {
   await page.close()
 }
 try {
+  await touchReview(320,568)
+  await touchReview(390,844)
+  await navigationMotionReview()
   await revisedNavigationReview()
   await compactReview()
   await contrastReview()

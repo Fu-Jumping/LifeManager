@@ -458,7 +458,82 @@ def companion():
     return 2.73,8,0,.042
 
 
+# Bottom navigation. Front-facing geometry mirrors the 28-unit outlines in Glyph.tsx.
+# Use a small camera angle so depth is visible without changing the identifying marks.
+def nav_calendar():
+    p=group((0,0,-.065),(-3,0,-10))
+    tile((0,0,0),1.99,1.83,.46,.45,jade,p,.14)
+    tile((0,-.202,-.254),1.92,1.295,.22,.344,snow,p,.09)
+    for x in [-.506,.506]:
+        line((x,-.244,.745),(x,-.244,1.059),.104,brass,p)
+    cyl((0,-.33,-.255),.273,.101,jade,.048,(90,0,0),p)
+    return 2.42,10,0,.02
+
+
+def nav_stopwatch():
+    p=group((0,0,-.116),(-4,0,-10))
+    face=(90,0,0)
+    cyl((0,0,.932),.118,.24,honey,parent=p)
+    cyl((0,0,1.109),.28,.214,brass,.071,parent=p)
+    cyl((.714,0,.714),.145,.244,green,.067,(0,45,0),p)
+    cyl((0,0,0),.917,.512,jade,.147,face,p)
+    cyl((0,-.231,0),.734,.105,cream,.044,face,p)
+    line((0,-.307,0),(-.332,-.307,.201),.069,ink,p)
+    line((0,-.326,0),(.343,-.326,.397),.066,coral,p)
+    ball((0,-.355,0),.109,honey,parent=p)
+    return 2.47,10,0,.042
+
+
+def nav_assistant():
+    p=group((0,0,-.147),(-3,0,-7))
+    resin=material('Sprout enamel','04AC8A',.235,coat=.46,glass=.13)
+    body=ball((0,0,0),(1.045,.564,.744),resin,parent=p)
+    for v in body.data.vertices:
+        for i,n in enumerate(v.co):
+            v.co[i]=(1 if n>0 else -1)*abs(n)**.79
+    tail=group((-.512,.009,-.5),(0,34,0),p)
+    lathe([(.001,-.501),(.063,-.498),(.118,-.431),(.24,-.134),(.324,.186),(.001,.39)],resin,tail)
+    for x in [-.303,.303]:
+        ball((x,-.568,.028),(.089,.056,.178),cream,parent=p)
+    leaf((-.225,0,.866),(.189,.137,.357),leafgreen,(-14,-58,16),p)
+    leaf((.211,0,.944),(.216,.151,.408),mint,(16,46,-8),p)
+    return 2.48,7,0,.016
+
+
+def nav_grid():
+    p=group(rot=(-4,0,-8))
+    # Three rounded tiles and one circular lens in the upper right.
+    for x,z,m in [(-.546,.546,jade),(-.546,-.546,green),(.546,-.546,jade)]:
+        tile((x,0,z),.908,.908,.47,.274,m,p,.148)
+    ball((.546,-.023,.546),(.456,.31,.456),marigold,parent=p)
+    return 2.43,10,0,0
+
+
+def nav_profile():
+    p=group(rot=(-5,0,-7))
+    ball((0,0,.458),(.564,.476,.565),marigold,parent=p)
+    # A single convex shoulder arc over a gently rounded plinth.
+    path=[(.987*cos(pi*i/56),-.828+.568*sin(pi*i/56)) for i in range(57)]
+    for side in [-1,1]:
+        for j in range(1,17):
+            t=j*pi/32
+            a=pi+t if side<0 else 1.5*pi+t
+            path.append((side*.792+.195*cos(a),-.828+.195*sin(a)))
+    solid(path,.68,jade,p,.169)
+    return 2.46,10,0,0
+
+
+def nav_tasks():
+    p=group(rot=(-3,0,-9))
+    tile((0,0,0),1.94,1.94,.51,.53,jade,p,.148)
+    line((-.46,-.265,.024),(-.108,-.265,-.303),.105,snow,p)
+    line((-.108,-.265,-.303),(.47,-.265,.334),.105,snow,p)
+    return 2.44,10,0,0
+
+
 icons={'breakfast':toast,'dinner':dinner,'snack':donut, 'water':water, 'meal':meal, 'sleep':lambda: sky(True), 'journal':journal,
+       'nav-home':nav_calendar, 'nav-focus':nav_stopwatch, 'nav-ai':nav_assistant,
+       'nav-browse':nav_grid, 'nav-mine':nav_profile, 'nav-tasks':nav_tasks,
        'task':lambda: pad(True), 'focus':watch, 'note':lambda: pad(False),
        'recall':recall, 'week':week, 'morning':lambda: sky(False), 'companion':companion}
 selected=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else list(icons)
