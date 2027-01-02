@@ -933,4 +933,35 @@ describe('focus-guard-chromium background', () => {
     expect(leakedAuthUrls).toEqual([]);
     expect(mock.localData.guardStatus.connected).toBe(false);
   });
+
+  it('G13-03: 403 FORBIDDEN_ORIGIN 清空规则并给出重置配对码的准确提示而非误报无效配对码', async () => {
+    const mock = createMockChrome({
+      localStore: { pairingToken: 'lmfg_bound_to_other_ext' },
+    });
+    const fetchImpl = vi.fn(async (url) => {
+      if (String(url).includes(':47831/')) {
+        if (isPingUrl(url)) return makePingOkResponse();
+        return makeJsonResponse(
+          403,
+          { ok: false, errorCode: 'FORBIDDEN_ORIGIN', errorMessage: 'Origin does not match.' },
+          { 'X-LifeManager-Bridge': 'focus-lock' },
+        );
+      }
+      throw new Error('ECONNREFUSED');
+    });
+
+    const bg = createFocusGuardBackground({
+      chromeApi: mock.chromeApi,
+      fetchImpl,
+      now: () => 960_000,
+    });
+    cleanups.push(() => bg.stop());
+
+    await bg.pollOnce();
+    expect(mock.localData.guardStatus.connected).toBe(false);
+    expect(mock.localData.guardStatus.state).toBe('invalid_token');
+    expect(mock.localData.guardStatus.lastError).toContain('另一份浏览器扩展');
+    expect(mock.localData.guardStatus.lastError).toContain('重置配对码');
+    expect(mock.getCurrentRules()).toEqual([]);
+  });
 });

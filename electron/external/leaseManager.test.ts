@@ -2309,4 +2309,148 @@ describe('external leaseManager', () => {
       h.store.close();
     }
   });
+
+  it('R2-5-06: guards dryRun with backup-in-flight and rolling_back checks, tracks readCountActive, and avoids export write probe', async () => {
+    const h = await createLeaseHarness();
+    let backupInFlight = false;
+    let releaseDryRun!: () => void;
+    let dryRunStartedResolve!: () => void;
+    const dryRunStarted = new Promise<void>((resolve) => {
+      dryRunStartedResolve = resolve;
+    });
+    const dryRunGate = new Promise<void>((resolve) => {
+      releaseDryRun = resolve;
+    });
+    let shouldRejectDryRun = false;
+
+    const executeDryRun = vi.fn(async (req: { toolName: string }) => {
+      dryRunStartedResolve();
+      await dryRunGate;
+      if (shouldRejectDryRun) {
+        throw new Error('模拟预演失败');
+      }
+      return {
+        dryRun: true as const,
+        toolName: req.toolName,
+        riskLevel: 'R1' as const,
+        willRequireLease: true,
+        affectedCollections: ['tasks'],
+        affectedPaths: [],
+        summary: '【预演·未落盘】将创建任务',
+        diffs: [],
+      };
+    });
+
+    const lm = createExternalAgentLeaseManager({
+      auditStore: h.auditStore,
+      snapshotService: h.snapshotService,
+      batchUndoManager: h.batchUndoManager,
+      focusDeferralTray: h.focusTray,
+      executeToolCall: h.executeToolCall,
+      executeDryRun,
+      getToolMeta: (toolName) => ({ readOnly: toolName === 'tasks.list' }),
+      getDBData: () => h.store.data,
+      getUserDataDir: () => h.userDataDir,
+      assertNoBackupInFlight: () => {
+        if (backupInFlight) {
+          throw new Error('备份进行中');
+        }
+      },
+      broadcastAllRefresh: h.broadcastAllRefresh,
+    });
+
+    try {
+      // 1. Backup in flight blocks dryRun before executeDryRun runs
+      backupInFlight = true;
+      const backupBlockedRes = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'backup-blocked' },
+        context: { clientId: 'codex', scope: 'write_r1', dryRun: true },
+      });
+      expect(backupBlockedRes.ok).toBe(false);
+      expect(backupBlockedRes.errorCode).toBe('LEASE_BUSY');
+      expect(executeDryRun).not.toHaveBeenCalled();
+      backupInFlight = false;
+
+      // 2. Active dryRun increments readCountActive and blocks rolling_back until drained; rolling_back blocks new dryRun
+      const beginRes = await lm.beginBatch({
+        clientId: 'codex',
+        scope: 'write_r1',
+        summary: 'seed batch',
+      });
+      expect(beginRes.ok).toBe(true);
+      await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'seed' },
+        context: { clientId: 'codex', scope: 'write_r1', batchId: beginRes.batchId },
+      });
+      await lm.commitBatch(beginRes.batchId);
+
+      const inFlightDryRun = lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'dry-run-inflight' },
+        context: { clientId: 'codex', scope: 'write_r1', dryRun: true },
+      });
+      await dryRunStarted;
+      expect(lm.getLeaseState().readCountActive).toBe(1);
+
+      const undoPromise = lm.undoBatch(beginRes.batchId);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(lm.getLeaseState().mode).toBe('rolling_back');
+
+      const blockedDuringRollback = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'blocked-by-rollback' },
+        context: { clientId: 'codex', scope: 'write_r1', dryRun: true },
+      });
+      expect(blockedDuringRollback.ok).toBe(false);
+      expect(blockedDuringRollback.errorCode).toBe('LEASE_BUSY');
+      expect(executeDryRun).toHaveBeenCalledTimes(1);
+
+      releaseDryRun();
+      const firstDryRunRes = await inFlightDryRun;
+      await undoPromise;
+      expect(firstDryRunRes.ok).toBe(true);
+      expect(lm.getLeaseState().readCountActive).toBe(0);
+
+      // 3. Rejecting dryRun still restores readCountActive to 0
+      shouldRejectDryRun = true;
+      const failedDryRun = await lm.executeTool({
+        toolName: 'task.create',
+        args: { title: 'dry-run-fail' },
+        context: { clientId: 'codex', scope: 'write_r1', dryRun: true },
+      });
+      expect(failedDryRun.ok).toBe(false);
+      expect(failedDryRun.errorCode).toBe('DRY_RUN_FAILED');
+      expect(lm.getLeaseState().readCountActive).toBe(0);
+
+      // 4. Export dryRun passes checkWritable: false so no temp write probe file is opened in exportPath
+      const exportDir = path.join(h.root, 'exports');
+      await fs.mkdir(exportDir, { recursive: true });
+      h.store.data.settings = {
+        ...(h.store.data.settings ?? {}),
+        general: {
+          ...(h.store.data.settings?.general ?? {}),
+          exportPath: exportDir,
+        },
+      } as DBData['settings'];
+      const openSpy = vi.spyOn(fs, 'open');
+      try {
+        const exportDryRun = await lm.executeTool({
+          toolName: 'summary.export_image',
+          args: { template: 'daily', date: '2026-12-20' },
+          context: { clientId: 'codex', scope: 'read', allowExport: true, dryRun: true },
+        });
+        expect(exportDryRun.ok).toBe(true);
+        expect(exportDryRun.dryRunSummary?.affectedPaths[0]?.startsWith(exportDir)).toBe(true);
+        expect(openSpy.mock.calls.some(([target]) => String(target).startsWith(exportDir))).toBe(false);
+      } finally {
+        openSpy.mockRestore();
+      }
+    } finally {
+      lm.dispose();
+      h.leaseManager.dispose();
+      h.store.close();
+    }
+  });
 });

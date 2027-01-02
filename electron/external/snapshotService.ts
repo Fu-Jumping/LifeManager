@@ -1627,8 +1627,8 @@ export const createExternalSnapshotService = (
       }
     }
 
-    const rollbackDbOnNotesFailure = async (): Promise<void> => {
-      if (!restoredDb) return;
+    const rollbackDbOnNotesFailure = async (): Promise<string | null> => {
+      if (!restoredDb) return null;
       try {
         if (preRestoreSqlitePath && (await pathExists(preRestoreSqlitePath))) {
           if (deps.swapMainSqliteFile) {
@@ -1645,8 +1645,13 @@ export const createExternalSnapshotService = (
         } else if (preRestoreDbData && deps.setDBData) {
           await deps.setDBData(preRestoreDbData);
         }
-      } catch {
-        // Preserve original notes restore failure
+        return null;
+      } catch (rollbackErr) {
+        console.error(
+          '[snapshotService] Failed to rollback DB after notes restore failure:',
+          rollbackErr,
+        );
+        return rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
       }
     };
 
@@ -1916,7 +1921,25 @@ export const createExternalSnapshotService = (
               await pruneEmptyParentsSafe(path.dirname(metaDest));
             }
           }
-          await rollbackDbOnNotesFailure();
+          const rollbackFailureMessage = await rollbackDbOnNotesFailure();
+          if (rollbackFailureMessage !== null) {
+            const noteFailureMessage = noteErr instanceof Error ? noteErr.message : String(noteErr);
+            const rollbackWarning = `数据库回退失败（${rollbackFailureMessage}）；数据库可能已处于部分恢复状态，请及时核对或手动恢复备份`;
+            const combinedMessage = noteFailureMessage
+              ? `${noteFailureMessage}；${rollbackWarning}`
+              : rollbackWarning;
+            return {
+              ok: false,
+              errorCode: 'SNAPSHOT_RESTORE_FAILED',
+              batchId: safeBatchId,
+              restoredDb,
+              restoredNotes: false,
+              reconciledJournals: false,
+              syncedFts: false,
+              warnings: [rollbackWarning],
+              errorMessage: combinedMessage,
+            };
+          }
           throw noteErr;
         }
       }

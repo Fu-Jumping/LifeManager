@@ -9,6 +9,7 @@ import {
   authorizeMediaFilesForSession,
   clampThumbnailSize,
   clearSessionAuthorizedMediaFiles,
+  collectAuthorizedMediaGrants,
   collectAuthorizedMediaRoots,
   createMediaThumbnailCacheKey,
   getFixedMediaRoots,
@@ -563,5 +564,51 @@ describe('media access helpers', () => {
     expect(
       isPathAllowedByRoots('/Users/Alice/Pictures/photo.png', ['/Users/Alice/Pictures'], 'linux'),
     ).toBe(true);
+  });
+
+  it('defaults allowNotesExport to false when omitted and fails closed on realpath error', () => {
+    expect(
+      isTrustedMediaSender(2, 1, {
+        senderUrl: 'http://127.0.0.1:5173/?notes-export=1',
+        allowedOrigins: ['http://127.0.0.1:5173'],
+        isMainFrame: true,
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedMediaSender(2, 1, {
+        allowNotesExport: true,
+        senderUrl: 'http://127.0.0.1:5173/?notes-export=1',
+        allowedOrigins: ['http://127.0.0.1:5173'],
+        isMainFrame: true,
+      }),
+    ).toBe(true);
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lifemanager-media-failclosed-'));
+    tempDirs.push(tempDir);
+    const dir = path.join(tempDir, 'pics');
+    fs.mkdirSync(dir, { recursive: true });
+    const imgPath = path.join(dir, 'sample.png');
+    fs.writeFileSync(imgPath, 'png');
+    const origRealpathSync = fs.realpathSync;
+    const origNative = (origRealpathSync as typeof fs.realpathSync & { native?: typeof fs.realpathSync }).native;
+    const throwingRealpath = (() => {
+      throw new Error('EACCES');
+    }) as unknown as typeof fs.realpathSync & { native?: typeof fs.realpathSync };
+    throwingRealpath.native = (() => {
+      throw new Error('EACCES');
+    }) as unknown as typeof fs.realpathSync;
+    const spy = vi.spyOn(fs, 'realpathSync').mockImplementation(throwingRealpath);
+    const prevNative = origNative;
+    (fs.realpathSync as typeof fs.realpathSync & { native?: typeof fs.realpathSync }).native = throwingRealpath.native;
+    try {
+      expect(collectAuthorizedMediaGrants({ filePaths: [imgPath], baseDir: null }, {})).toEqual({
+        roots: [],
+        files: [],
+      });
+      expect(collectAuthorizedMediaRoots({ filePaths: [imgPath], baseDir: null }, {})).toEqual([]);
+    } finally {
+      (fs.realpathSync as typeof fs.realpathSync & { native?: typeof fs.realpathSync }).native = prevNative;
+      spy.mockRestore();
+    }
   });
 });

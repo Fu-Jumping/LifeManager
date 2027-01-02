@@ -536,6 +536,9 @@ const restoreScopedNotesBackup = async (
     if (trashStat.isDirectory() && !trashStat.isSymbolicLink()) {
       const currentBuckets = await fs.readdir(trashRootDir);
       for (const bucketName of currentBuckets) {
+        if (!SAFE_NOTES_INTERNAL_ID_RE.test(bucketName)) {
+          continue;
+        }
         if (!existingBucketSet.has(bucketName)) {
           const bucketPath = path.join(trashRootDir, bucketName);
           if (isPathWithinDir(bucketPath, trashRootDir)) {

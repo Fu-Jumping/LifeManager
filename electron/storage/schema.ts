@@ -527,14 +527,23 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
       continue;
     }
 
+    const resolveLegacySourceExcerpt = (ref: LegacyMemorySourceRef): string | null => {
+      if (typeof ref.excerpt === 'string' && ref.excerpt.trim().length > 0) {
+        return ref.excerpt;
+      }
+      if (typeof ref.label === 'string' && ref.label.trim().length > 0) {
+        return ref.label;
+      }
+      return null;
+    };
     const sourceRefs = Array.isArray(parsed.sourceRefs)
       ? (parsed.sourceRefs as LegacyMemorySourceRef[]).filter(
           (ref) => typeof ref === 'object' && ref !== null,
         )
       : [];
     const excerptTexts = sourceRefs
-      .map((ref) => (typeof ref.excerpt === 'string' ? ref.excerpt : typeof ref.label === 'string' ? ref.label : ''))
-      .filter(Boolean)
+      .map(resolveLegacySourceExcerpt)
+      .filter((text): text is string => Boolean(text))
       .join('\n');
     const hasSensitive =
       containsSensitiveCredential(`${title}\n${content}`).matched
@@ -616,12 +625,7 @@ const migrateV1AiMemoryCardsToV2 = (db: Database.Database): void => {
                 const d = new Date(ms);
                 return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
               })();
-        const excerpt =
-          typeof ref.excerpt === 'string' && ref.excerpt.trim().length > 0
-            ? ref.excerpt
-            : typeof ref.label === 'string' && ref.label.trim().length > 0
-              ? ref.label
-              : null;
+        const excerpt = resolveLegacySourceExcerpt(ref);
         insertProvenance.run(id, sourceType, sourceId, sourceDate, excerpt, createdAt);
       }
 

@@ -27,6 +27,7 @@ import {
   getExportPalette,
   VALID_EXPORT_THEMES,
 } from '../../src/components/summary-export/exportThemeTokens';
+import { resolveStartupAppearance } from '../../src/shared/startupTheme';
 import {
   assertSummaryExportWindowSender,
   isSummaryExportWindowSender,
@@ -166,6 +167,8 @@ export interface CreateSummaryExportServiceDeps {
     win: ElectronBrowserWindow,
     allowedDevOrigin: string | null,
   ) => () => void;
+  registerProtocolForSession?: (targetSession: electron.Session) => void;
+  onAllJobsDrained?: () => void;
   now?: () => Date;
 }
 
@@ -210,8 +213,125 @@ export const cleanupAllExportWindows = (): void => {
   activeSummaryExportWindows.clear();
 };
 
+const decodeHtmlEntitiesForUrlCheck = (raw: string): string => {
+  const named: Readonly<Record<string, string>> = {
+    colon: ':',
+    sol: '/',
+    bsol: '\\',
+    tab: '\t',
+    newline: '\n',
+    amp: '&',
+  };
+  let out = raw;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = out.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);?/gi, (match, body: string) => {
+      const lower = body.toLowerCase();
+      if (lower.startsWith('#x')) {
+        const codePoint = Number.parseInt(lower.slice(2), 16);
+        return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : match;
+      }
+      if (lower.startsWith('#')) {
+        const codePoint = Number.parseInt(lower.slice(1), 10);
+        return Number.isFinite(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+          ? String.fromCodePoint(codePoint)
+          : match;
+      }
+      return Object.prototype.hasOwnProperty.call(named, lower) ? named[lower]! : match;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+};
+
+const normalizeUrlForProtocolCheck = (value: string): string => {
+  const decoded = decodeHtmlEntitiesForUrlCheck(value);
+  let stripped = '';
+  for (let i = 0; i < decoded.length; i += 1) {
+    const code = decoded.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) continue;
+    stripped += decoded[i]!;
+  }
+  return stripped;
+};
+
 const isRemoteHttpUrl = (value: string): boolean =>
-  /^(?:https?:\/\/|\/\/)/i.test(value.trim());
+  /^(?:https?:[\\/]{2}|[\\/]{2})/i.test(normalizeUrlForProtocolCheck(value));
+
+const isRemoteFileHostUrl = (value: string): boolean => {
+  const normalized = normalizeUrlForProtocolCheck(value);
+  if (!/^file:[\\/]{2}/i.test(normalized)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol.toLowerCase() !== 'file:') {
+      return false;
+    }
+    return Boolean(parsed.hostname);
+  } catch {
+    return true;
+  }
+};
+
+const isBlockedRemoteImageUrl = (value: string): boolean =>
+  isRemoteHttpUrl(value) || isRemoteFileHostUrl(value);
+
+const MARKDOWN_REF_DEF_RE = /^(\s{0,3}\[([^\]]+)\]:[ \t]*)(?:<([^>\n]+)>|(\S+))(.*)$/;
+const MARKDOWN_REF_DEF_GLOBAL_RE = /^(\s{0,3}\[([^\]]+)\]:[ \t]*)(?:<([^>\n]+)>|(\S+))(.*)$/gm;
+const MARKDOWN_MULTILINE_REF_DEF_GLOBAL_RE = /^(\s{0,3}\[([^\]]+)\]:[ \t]*\n[ \t]*)(?:<([^>\n]+)>|(\S+))(.*)$/gm;
+
+const mapOutsideInlineCodeSpans = (
+  text: string,
+  transform: (segment: string) => string,
+): string => {
+  let out = '';
+  let i = 0;
+  let plainStart = 0;
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i += 1;
+      continue;
+    }
+    let tickEnd = i;
+    while (tickEnd < text.length && text[tickEnd] === '`') {
+      tickEnd += 1;
+    }
+    const tickLen = tickEnd - i;
+    let searchIdx = tickEnd;
+    let closingStart = -1;
+    while (searchIdx < text.length) {
+      const nextTick = text.indexOf('`', searchIdx);
+      if (nextTick === -1) break;
+      let nextTickEnd = nextTick;
+      while (nextTickEnd < text.length && text[nextTickEnd] === '`') {
+        nextTickEnd += 1;
+      }
+      if (nextTickEnd - nextTick === tickLen) {
+        closingStart = nextTick;
+        break;
+      }
+      searchIdx = nextTickEnd;
+    }
+    if (closingStart === -1) {
+      // 未闭合反引号按普通文本继续扫描（fail-closed）
+      i = tickEnd;
+      continue;
+    }
+    if (i > plainStart) {
+      out += transform(text.slice(plainStart, i));
+    }
+    out += text.slice(i, closingStart + tickLen);
+    i = closingStart + tickLen;
+    plainStart = i;
+  }
+  if (plainStart < text.length) {
+    out += transform(text.slice(plainStart));
+  }
+  return out;
+};
 
 /**
  * localOnly 模式下在主进程载荷层剥离 Markdown 远程图片，与渲染层 + webRequest 组成三道防线。
@@ -220,16 +340,70 @@ export const stripRemoteMarkdownImagesForLocalOnly = (markdown: string): string 
   if (typeof markdown !== 'string' || !markdown) {
     return '';
   }
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const normalizedLines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  const blocks: Array<{ isFenced: boolean; text: string }> = [];
   let fenceChar: '`' | '~' | null = null;
   let fenceLen = 0;
+  let buffer: string[] = [];
+  const flushBuffer = (isFenced: boolean) => {
+    if (buffer.length > 0) {
+      blocks.push({ isFenced, text: buffer.join('\n') });
+      buffer = [];
+    }
+  };
 
-  const replaceLine = (line: string): string => {
-    let out = line.replace(
+  for (const line of normalizedLines) {
+    const trimmed = line.trimStart();
+    if (fenceChar) {
+      buffer.push(line);
+      let run = 0;
+      while (run < trimmed.length && trimmed[run] === fenceChar) run += 1;
+      if (run >= fenceLen && trimmed.slice(run).trim().length === 0) {
+        flushBuffer(true);
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      const ch = trimmed[0] as '`' | '~';
+      let run = 0;
+      while (run < trimmed.length && trimmed[run] === ch) run += 1;
+      if (run >= 3) {
+        flushBuffer(false);
+        fenceChar = ch;
+        fenceLen = run;
+        buffer.push(line);
+        continue;
+      }
+    }
+    buffer.push(line);
+  }
+  flushBuffer(fenceChar !== null);
+
+  const remoteRefLabels = new Set<string>();
+  const refUrls = new Map<string, string>();
+  const recordRefDef = (_full: string, _prefix: string, rawLabel: string, angleUrl: string | undefined, plainUrl: string | undefined) => {
+    const refKey = rawLabel.trim().toLowerCase().replace(/\s+/g, ' ');
+    const rawUrl = (angleUrl ?? plainUrl ?? '').trim();
+    refUrls.set(refKey, rawUrl);
+    if (isBlockedRemoteImageUrl(rawUrl)) {
+      remoteRefLabels.add(refKey);
+    }
+    return _full;
+  };
+  for (const block of blocks) {
+    if (block.isFenced) continue;
+    block.text.replace(MARKDOWN_REF_DEF_GLOBAL_RE, recordRefDef);
+    block.text.replace(MARKDOWN_MULTILINE_REF_DEF_GLOBAL_RE, recordRefDef);
+  }
+
+  const replacePlainSegment = (segment: string): string => {
+    let out = segment.replace(
       /!\[([^\]]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+(?:\([^)\s]*\)[^)\s]*)*))([^)\n]*)\)/g,
       (full, alt: string, angleUrl: string | undefined, plainUrl: string | undefined) => {
         const rawUrl = (angleUrl ?? plainUrl ?? '').trim();
-        if (!isRemoteHttpUrl(rawUrl)) {
+        if (!isBlockedRemoteImageUrl(rawUrl)) {
           return full;
         }
         const label = alt.trim();
@@ -237,10 +411,34 @@ export const stripRemoteMarkdownImagesForLocalOnly = (markdown: string): string 
       },
     );
     out = out.replace(
-      /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/gi,
-      (full, dUrl: string | undefined, sUrl: string | undefined, uUrl: string | undefined) => {
-        const rawUrl = (dUrl ?? sUrl ?? uUrl ?? '').trim();
-        if (!isRemoteHttpUrl(rawUrl)) {
+      /!\[([^\]]*)\]\[([^\]]*)\]/g,
+      (full, alt: string, rawRef: string) => {
+        const refKey = (rawRef.trim() || alt.trim()).toLowerCase().replace(/\s+/g, ' ');
+        if (!remoteRefLabels.has(refKey)) {
+          return full;
+        }
+        const label = alt.trim();
+        return label ? `[已省略网络图片：${label}]` : '[已省略网络图片]';
+      },
+    );
+    out = out.replace(
+      /!\[([^\]]+)\](?!\s*[([])/g,
+      (full, alt: string) => {
+        const refKey = alt.trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!remoteRefLabels.has(refKey) || !refUrls.has(refKey)) {
+          return full;
+        }
+        const label = alt.trim();
+        return label ? `[已省略网络图片：${label}]` : '[已省略网络图片]';
+      },
+    );
+    out = out.replace(
+      /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi,
+      (full) => {
+        const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(full);
+        if (!srcMatch) return full;
+        const rawUrl = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
+        if (!isBlockedRemoteImageUrl(rawUrl)) {
           return full;
         }
         return '[已省略网络图片]';
@@ -249,34 +447,51 @@ export const stripRemoteMarkdownImagesForLocalOnly = (markdown: string): string 
     return out;
   };
 
-  return lines
-    .map((line) => {
-      const trimmed = line.trimStart();
-      if (fenceChar) {
-        let run = 0;
-        while (run < trimmed.length && trimmed[run] === fenceChar) {
-          run += 1;
-        }
-        if (run >= fenceLen && trimmed.slice(run).trim().length === 0) {
-          fenceChar = null;
-          fenceLen = 0;
-        }
-        return line;
-      }
-      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-        const ch = trimmed[0] as '`' | '~';
-        let run = 0;
-        while (run < trimmed.length && trimmed[run] === ch) {
-          run += 1;
-        }
-        if (run >= 3) {
-          fenceChar = ch;
-          fenceLen = run;
-          return line;
-        }
-      }
-      return replaceLine(line);
-    })
+  const replaceRefDefs = (text: string): string => {
+    const stripDef = (
+      full: string,
+      prefix: string,
+      _label: string,
+      angleUrl: string | undefined,
+      plainUrl: string | undefined,
+      rest: string,
+    ) => {
+      const rawUrl = (angleUrl ?? plainUrl ?? '').trim();
+      return isBlockedRemoteImageUrl(rawUrl) ? `${prefix}""${rest}` : full;
+    };
+    return text
+      .replace(MARKDOWN_REF_DEF_GLOBAL_RE, stripDef)
+      .replace(MARKDOWN_MULTILINE_REF_DEF_GLOBAL_RE, stripDef);
+  };
+
+  const sanitizeNonFencedBlock = (blockText: string): string => {
+    // 按空行分段处理，遵循 CommonMark 行内代码不跨空行规则，同时支持跨行 <img> 与跨行引用定义。
+    const parts = blockText.split(/(\n(?:[ \t]*\n)+)/);
+    return parts
+      .map((part, idx) => {
+        if (idx % 2 === 1) return part;
+        return mapOutsideInlineCodeSpans(part, (segment) =>
+          replaceRefDefs(segment)
+            .split('\n')
+            .map((line) => {
+              const defMatch = MARKDOWN_REF_DEF_RE.exec(line);
+              if (defMatch) {
+                const rawUrl = (defMatch[3] ?? defMatch[4] ?? '').trim();
+                if (isBlockedRemoteImageUrl(rawUrl)) {
+                  return `${defMatch[1]}""${defMatch[5]}`;
+                }
+              }
+              return line;
+            })
+            .join('\n')
+            .replace(/^[\s\S]*$/, (whole) => replacePlainSegment(whole)),
+        );
+      })
+      .join('');
+  };
+
+  return blocks
+    .map((block) => (block.isFenced ? block.text : sanitizeNonFencedBlock(block.text)))
     .join('\n');
 };
 
@@ -286,7 +501,7 @@ export const sanitizeExportPayloadForLocalOnly = (
   if (aggregated.template === 'daily') {
     const nextDietRecords = (aggregated.payload.dietRecords ?? []).map((record) => {
       const nextImage =
-        typeof record.image === 'string' && isRemoteHttpUrl(record.image)
+        typeof record.image === 'string' && isBlockedRemoteImageUrl(record.image)
           ? undefined
           : record.image;
       return {
@@ -305,12 +520,36 @@ export const sanitizeExportPayloadForLocalOnly = (
   }
 
   if (aggregated.template === 'weekly') {
+    const nextAiReflection = aggregated.payload.aiReflection
+      ? {
+          ...aggregated.payload.aiReflection,
+          ...(Array.isArray(aggregated.payload.aiReflection.observations)
+            ? {
+                observations: aggregated.payload.aiReflection.observations.map((obs) => ({
+                  ...obs,
+                  text: stripRemoteMarkdownImagesForLocalOnly(obs.text),
+                  ...(typeof obs.evidence === 'string'
+                    ? { evidence: stripRemoteMarkdownImagesForLocalOnly(obs.evidence) }
+                    : {}),
+                })),
+              }
+            : {}),
+          ...(typeof aggregated.payload.aiReflection.encouragement === 'string'
+            ? {
+                encouragement: stripRemoteMarkdownImagesForLocalOnly(
+                  aggregated.payload.aiReflection.encouragement,
+                ),
+              }
+            : {}),
+        }
+      : aggregated.payload.aiReflection;
     return {
       ...aggregated,
       payload: {
         ...aggregated.payload,
         reviewContent: stripRemoteMarkdownImagesForLocalOnly(aggregated.payload.reviewContent),
         nextWeekPlan: stripRemoteMarkdownImagesForLocalOnly(aggregated.payload.nextWeekPlan),
+        ...(aggregated.payload.aiReflection ? { aiReflection: nextAiReflection } : {}),
       },
     };
   }
@@ -333,6 +572,22 @@ const collectPayloadMediaPathsForPreauth = (aggregated: SummaryExportPayload): s
     candidates.push(...(aggregated.payload.mediaPaths ?? []));
     candidates.push(...extractLocalMediaPathsFromMarkdown(aggregated.payload.reviewContent));
     candidates.push(...extractLocalMediaPathsFromMarkdown(aggregated.payload.nextWeekPlan));
+    const aiReflection = aggregated.payload.aiReflection;
+    if (aiReflection) {
+      if (typeof aiReflection.encouragement === 'string') {
+        candidates.push(...extractLocalMediaPathsFromMarkdown(aiReflection.encouragement));
+      }
+      if (Array.isArray(aiReflection.observations)) {
+        for (const obs of aiReflection.observations) {
+          if (typeof obs.text === 'string') {
+            candidates.push(...extractLocalMediaPathsFromMarkdown(obs.text));
+          }
+          if (typeof obs.evidence === 'string') {
+            candidates.push(...extractLocalMediaPathsFromMarkdown(obs.evidence));
+          }
+        }
+      }
+    }
   }
 
   const seen = new Set<string>();
@@ -379,7 +634,25 @@ const resolveExplicitColorMode = (
     return fromHost;
   }
   const pref = dbData?.settings?.interface?.colorModePref;
-  if (pref === 'dark' || dbData?.settings?.general?.theme === 'dark') {
+  if (pref === 'light') {
+    return 'light';
+  }
+  if (pref === 'dark') {
+    return 'dark';
+  }
+  if (pref === 'system' || pref === 'schedule') {
+    try {
+      const resolved = resolveStartupAppearance(
+        dbData?.settings,
+        new Date(),
+        Boolean(electron.nativeTheme?.shouldUseDarkColors),
+      );
+      return resolved.colorMode === 'dark' ? 'dark' : 'light';
+    } catch {
+      return electron.nativeTheme?.shouldUseDarkColors ? 'dark' : 'light';
+    }
+  }
+  if (dbData?.settings?.general?.theme === 'dark') {
     return 'dark';
   }
   return 'light';
@@ -648,9 +921,12 @@ export const isUrlAllowedInLocalOnlyExport = (
   }
 
   const protocol = parsed.protocol.toLowerCase();
+  if (protocol === 'file:') {
+    // 阻断 file://host/share/... 形式的 SMB / 远程主机泄露，仅允许本地 file:/// 路径。
+    return !parsed.hostname;
+  }
   if (
-    protocol === 'file:'
-    || protocol === 'lifemanager-file:'
+    protocol === 'lifemanager-file:'
     || protocol === 'data:'
     || protocol === 'blob:'
     || protocol === 'about:'
@@ -691,13 +967,22 @@ const defaultInstallLocalOnlyRequestBlocker = (
   allowedDevOrigin: string | null,
 ): (() => void) => {
   const contents = win.webContents;
-  const webRequest = contents?.session?.webRequest;
+  const winSession = contents?.session;
+  const webRequest = winSession?.webRequest;
   const targetWebContentsId = contents?.id;
   if (!webRequest || typeof webRequest.onBeforeRequest !== 'function') {
     return () => undefined;
   }
 
+  const defaultSession = electron.session?.defaultSession;
+  const isSharedDefaultSession = Boolean(defaultSession && winSession === defaultSession);
+  let active = true;
+
   webRequest.onBeforeRequest((details, callback) => {
+    if (!active) {
+      callback({});
+      return;
+    }
     if (
       typeof targetWebContentsId === 'number'
       && typeof details.webContentsId === 'number'
@@ -714,6 +999,11 @@ const defaultInstallLocalOnlyRequestBlocker = (
   });
 
   return () => {
+    active = false;
+    // 共享 defaultSession 上绝不可传 null 清空全部拦截器，仅隔离会话允许卸载。
+    if (isSharedDefaultSession) {
+      return;
+    }
     try {
       webRequest.onBeforeRequest(null);
     } catch {
@@ -779,6 +1069,8 @@ export const createSummaryExportService = (
     { payload: SummaryExportRenderJobPayload; webContents: ElectronWebContents }
   >();
   const ownedWindows = new Set<ElectronBrowserWindow>();
+  const activeAbortTeardowns = new Set<() => void>();
+  let disposed = false;
   let serialQueue: Promise<unknown> = Promise.resolve();
   let activeJobCount = 0;
 
@@ -849,8 +1141,8 @@ export const createSummaryExportService = (
     thumbnailDataUrl?: string;
   }> => {
     const { jobId, renderPayload, useOffscreen, signal } = params;
-    if (signal?.aborted) {
-      throw new ExportRenderAttemptError('ABORTED', '导出已取消', false);
+    if (disposed || signal?.aborted) {
+      throw new ExportRenderAttemptError('ABORTED', disposed ? '导出服务已关闭' : '导出已取消', false);
     }
 
     const palette = getExportPalette(renderPayload.theme, renderPayload.colorMode);
@@ -865,6 +1157,7 @@ export const createSummaryExportService = (
       backgroundColor: palette.bg,
       webPreferences: {
         preload: resolvePreloadPath(),
+        partition: 'summary-export-sandbox',
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
@@ -891,6 +1184,18 @@ export const createSummaryExportService = (
     }
 
     const targetWebContents = exportWin.webContents;
+    const exportSession = targetWebContents?.session;
+    if (
+      deps.registerProtocolForSession
+      && exportSession
+      && (!electron.session?.defaultSession || exportSession !== electron.session.defaultSession)
+    ) {
+      try {
+        deps.registerProtocolForSession(exportSession);
+      } catch {
+        // Ignore protocol registration failures in mocked or teardown environments.
+      }
+    }
     ownedWindows.add(exportWin);
     activeSummaryExportWindows.add(exportWin);
     registerAuxiliaryWindowSender(targetWebContents, 'summary-export');
@@ -931,8 +1236,13 @@ export const createSummaryExportService = (
     let onRenderGone: ((_event: unknown, details?: { reason?: string }) => void) | null = null;
     let onClosed: (() => void) | null = null;
     let onAbort: (() => void) | null = null;
+    let teardownForDispose: (() => void) | null = null;
 
     const cleanupListeners = () => {
+      if (teardownForDispose) {
+        activeAbortTeardowns.delete(teardownForDispose);
+        teardownForDispose = null;
+      }
       if (loadTimer !== null) {
         clearTimeout(loadTimer);
         loadTimer = null;
@@ -1048,9 +1358,9 @@ export const createSummaryExportService = (
         onClosed = () => {
           fail(
             new ExportRenderAttemptError(
-              'RENDERER_CRASHED',
-              '导出隐藏窗口已意外关闭',
-              !useOffscreen,
+              disposed ? 'ABORTED' : 'RENDERER_CRASHED',
+              disposed ? '导出服务已关闭' : '导出隐藏窗口已意外关闭',
+              !disposed && !useOffscreen,
             ),
           );
         };
@@ -1058,6 +1368,11 @@ export const createSummaryExportService = (
         onAbort = () => {
           fail(new ExportRenderAttemptError('ABORTED', '导出已取消', false));
         };
+
+        teardownForDispose = () => {
+          fail(new ExportRenderAttemptError('ABORTED', '导出服务已关闭', false));
+        };
+        activeAbortTeardowns.add(teardownForDispose);
 
         loadTimer = setTimeout(() => {
           fail(
@@ -1148,15 +1463,38 @@ export const createSummaryExportService = (
       } catch {
         // Ignore teardown failures.
       }
+      if (
+        exportSession
+        && (!electron.session?.defaultSession || exportSession !== electron.session.defaultSession)
+      ) {
+        const sessionCleanups: Array<Promise<unknown>> = [];
+        if (typeof exportSession.clearStorageData === 'function') {
+          sessionCleanups.push(
+            Promise.resolve()
+              .then(() => exportSession.clearStorageData())
+              .catch(() => undefined),
+          );
+        }
+        if (typeof exportSession.clearCache === 'function') {
+          sessionCleanups.push(
+            Promise.resolve()
+              .then(() => exportSession.clearCache())
+              .catch(() => undefined),
+          );
+        }
+        if (sessionCleanups.length > 0) {
+          await Promise.all(sessionCleanups);
+        }
+      }
     }
   };
 
   const executeJob = async (request: SummaryExportRequest): Promise<SummaryExportResult> => {
-    if (request.signal?.aborted) {
+    if (disposed || request.signal?.aborted) {
       return {
         ok: false,
         errorCode: 'ABORTED',
-        errorMessage: '导出已取消',
+        errorMessage: disposed ? '导出服务已关闭' : '导出已取消',
       };
     }
 
@@ -1217,11 +1555,11 @@ export const createSummaryExportService = (
       }
     }
 
-    if (request.signal?.aborted) {
+    if (disposed || request.signal?.aborted) {
       return {
         ok: false,
         errorCode: 'ABORTED',
-        errorMessage: '导出已取消',
+        errorMessage: disposed ? '导出服务已关闭' : '导出已取消',
         window: aggregated.window,
       };
     }
@@ -1258,7 +1596,7 @@ export const createSummaryExportService = (
             true,
           );
 
-      if (lastError.retryableOffscreen && !request.signal?.aborted) {
+      if (lastError.retryableOffscreen && !disposed && !request.signal?.aborted) {
         try {
           rendered = await attemptRender(true);
           lastError = null;
@@ -1374,12 +1712,33 @@ export const createSummaryExportService = (
   };
 
   const exportSummaryImage = (request: SummaryExportRequest): Promise<SummaryExportResult> => {
+    if (disposed) {
+      return Promise.resolve({
+        ok: false,
+        errorCode: 'ABORTED',
+        errorMessage: '导出服务已关闭',
+      });
+    }
     const run = serialQueue.catch(() => undefined).then(async () => {
+      if (disposed) {
+        return {
+          ok: false as const,
+          errorCode: 'ABORTED' as const,
+          errorMessage: '导出服务已关闭',
+        };
+      }
       activeJobCount += 1;
       try {
         return await executeJob(request);
       } finally {
         activeJobCount = Math.max(0, activeJobCount - 1);
+        if (!disposed && activeJobCount === 0 && ownedWindows.size === 0) {
+          try {
+            deps.onAllJobsDrained?.();
+          } catch {
+            // Ignore drain callback failures.
+          }
+        }
       }
     });
 
@@ -1394,6 +1753,15 @@ export const createSummaryExportService = (
   const hasActiveJob = (): boolean => activeJobCount > 0 || ownedWindows.size > 0;
 
   const cleanupAll = (): void => {
+    disposed = true;
+    for (const abortAttempt of Array.from(activeAbortTeardowns)) {
+      try {
+        abortAttempt();
+      } catch {
+        // Ignore abort callback failures.
+      }
+    }
+    activeAbortTeardowns.clear();
     for (const win of Array.from(ownedWindows)) {
       try {
         const contents = win.webContents;

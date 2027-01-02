@@ -79,7 +79,11 @@ vi.mock('./db', () => ({
 }));
 
 describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () => {
+  let savedJournalRootEnv: string | undefined;
+
   beforeEach(() => {
+    savedJournalRootEnv = process.env.LM_JOURNAL_ROOT;
+    delete process.env.LM_JOURNAL_ROOT;
     handlers.clear();
     ipcMainMock.handle.mockClear();
     ipcMainMock.removeHandler.mockClear();
@@ -94,6 +98,11 @@ describe('journalLibrary dayStartHour 0..12 normalization and lease guard', () =
   });
 
   afterEach(async () => {
+    if (savedJournalRootEnv !== undefined) {
+      process.env.LM_JOURNAL_ROOT = savedJournalRootEnv;
+    } else {
+      delete process.env.LM_JOURNAL_ROOT;
+    }
     try {
       const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
       resetIpcSenderRegistryForTests();

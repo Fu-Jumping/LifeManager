@@ -207,6 +207,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - 文件树支持内联重命名、空白区域右键新建、右键“移动到”子菜单，并保留拖拽移动与只读日记库模式。
 - 状态栏固定显示“字符 / 阅读分钟 / 保存状态”，右侧菜单提供实时排版、Markdown 源码、实时预览与栏宽切换。
 - Notes 标签写入根目录 `.lifemanager/note-meta.json` 侧车；标签栏可增删，重命名 / 移动 / 删除时同步迁移或清理。
+  - **`note-meta.json` 键名分隔符契约（`R3-1-02`）**：本地 Windows 磁盘上的 `.lifemanager/note-meta.json` 键名维持按 `path.sep`（`\`）写入；备份 `.zip` 内统一转换为 POSIX `/`（还原时按本机 `path.sep` 恢复）；所有读取端统一归一化兼容 `/` 与 `\`。
 - JournalLibrary 使用 `DailyJournal.mood` 与 `DailyJournal.starred`：头部心情菜单、树内心情圆点、心情筛选条、收藏星标；模板菜单读写 `dailyJournalTemplate`。
 - 新建今日日记改为直接创建，创建失败时才回退到缺失提示弹窗。
 - 大纲支持 5–6 级标题收口到 4 级；点击标题通过 `scrollToOutlineHeading` 滚动真实 `.notes-editor-pane`。

@@ -393,4 +393,28 @@ describe('focus-guard-chromium ruleBuilder', () => {
     expect(truncatedWhitelist.length).toBeLessThanOrEqual(5);
     expect(truncatedWhitelist.some((r) => r.condition.urlFilter === '|http')).toBe(false);
   });
+
+  it('G3-06: 折叠连续斜杠并拦截编码路径穿越或编码斜杠绕过学习例外', () => {
+    const state = {
+      enforcing: true,
+      mode: 'work-focus',
+      siteListMode: 'blacklist',
+      siteRules: [
+        { pattern: 'bilibili.com/video/BV1xx', label: '娱乐视频', enabled: true },
+        { pattern: 'youtube.com/watch?v=BadVid', label: '娱乐YouTube', enabled: true },
+        { pattern: 'bilibili.com', label: 'B 站', enabled: true },
+      ],
+      siteAllowExceptions: [
+        { pattern: 'bilibili.com/video/BV1study', enabled: true },
+      ],
+    };
+
+    expect(evaluateUrlAgainstLockState('https://bilibili.com//video/BV1xx', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://youtube.com//watch?v=BadVid', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://bilibili.com/video/BV1study/%2e%2e/BV1game', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://bilibili.com/video/BV1study/..%2FBV1game', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://bilibili.com/video/BV1study%5C..%5CBV1game', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://bilibili.com/video/BV1study/%252e%252e/BV1game', state).blocked).toBe(true);
+    expect(evaluateUrlAgainstLockState('https://bilibili.com/video/BV1study/part1', state).blocked).toBe(false);
+  });
 });

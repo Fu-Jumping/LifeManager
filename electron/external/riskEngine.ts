@@ -4,7 +4,6 @@ import {
   classifyWriteRisk,
   findSensitiveSettingsField,
   hasAiPermissionToggleMutation,
-  hasExplicitTierCFlagDeep as hasExplicitTierCFlagDeepCore,
 } from '../ai/tools/riskPolicy';
 import { isAllowedByBridgeScope } from './bridgeContract';
 import { resolveInternalToolName } from './toolNaming';
@@ -106,12 +105,89 @@ export class ExternalRiskError extends Error {
   }
 }
 
+const scanExplicitTierCFlagDeep = (
+  value: unknown,
+  depth: number,
+  visited: WeakSet<object>,
+  maxDepth: number,
+): boolean => {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  if (depth > maxDepth) {
+    // 超过递归扫描深度上限时 fail-closed，避免深层嵌套绕过 R3 高危标记拦截。
+    return true;
+  }
+  if (visited.has(value)) {
+    return false;
+  }
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (scanExplicitTierCFlagDeep(item, depth + 1, visited, maxDepth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (value instanceof Map) {
+    for (const [key, entryValue] of value.entries()) {
+      if (
+        scanExplicitTierCFlagDeep(key, depth + 1, visited, maxDepth)
+        || scanExplicitTierCFlagDeep(entryValue, depth + 1, visited, maxDepth)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (value instanceof Set) {
+    for (const item of value.values()) {
+      if (scanExplicitTierCFlagDeep(item, depth + 1, visited, maxDepth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (value instanceof Date || value instanceof RegExp) {
+    return false;
+  }
+
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+
+  if (
+    value.hardDelete === true
+    || value.clearAll === true
+    || value.modifySecrets === true
+  ) {
+    return true;
+  }
+
+  for (const nested of Object.values(value)) {
+    if (
+      nested
+      && typeof nested === 'object'
+      && scanExplicitTierCFlagDeep(nested, depth + 1, visited, maxDepth)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const hasExplicitTierCFlagDeep = (
   value: unknown,
-  _depth = 0,
-  _visited = new WeakSet<object>(),
+  depth = 0,
+  visited = new WeakSet<object>(),
   maxDepth = 12,
-): boolean => hasExplicitTierCFlagDeepCore(value, Math.max(0, maxDepth - _depth));
+): boolean => scanExplicitTierCFlagDeep(value, depth, visited, maxDepth);
 
 export const inferExternalTargetCount = (
   args?: Record<string, unknown>,

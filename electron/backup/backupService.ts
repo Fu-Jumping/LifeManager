@@ -2019,6 +2019,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
   ): Promise<{
     inspection: BackupInspectionResult;
     zipIndex?: ZipArchiveIndex;
+    manifestEntries?: Record<string, BackupEntryDigest>;
   }> => {
     const resolvedPath = path.resolve(filePath);
     let fileSize = 0;
@@ -2800,6 +2801,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           warnings,
         },
         zipIndex,
+        manifestEntries: manifest.entries,
       };
     } finally {
       await removeDirSafely(tempDir);
@@ -2952,7 +2954,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       );
       await checkDiskSpaceForBackup(
         os.tmpdir(),
-        currentDbBytes + currentOverwrittenNotesBytes + currentOverwrittenMediaBytes + inspectedDbBytes + 8 * 1024 * 1024,
+        currentDbBytes + currentOverwrittenNotesBytes + currentOverwrittenMediaBytes + inspectedDbBytes + inspectedNotesBytes + inspectedMediaBytes + 8 * 1024 * 1024,
         '系统临时目录',
       );
       if (rawUserDataDir) {
@@ -3100,15 +3102,36 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         throw new Error(`准备本地恢复前安全回滚副本失败，已中止恢复：${message}`);
       }
 
-      // LIFE-03: 仅在预检、解压、磁盘空间验证与回滚快照均成功后，才进入破坏性应用阶段中止活跃专注与清理运行态。
-      if (options?.onBeforeDestructiveApply) {
-        await options.onBeforeDestructiveApply();
-      }
+      const verifyExtractedBufferDigest = (entryName: string, data: Buffer): void => {
+        const expected = inspected.manifestEntries?.[entryName];
+        if (!expected) {
+          throw new Error(`备份文件校验失败：缺少条目 ${entryName} 的校验信息`);
+        }
+        if (data.length !== expected.bytes || sha256Hex(data) !== expected.sha256) {
+          throw new Error(`备份文件在恢复期间发生变化或已损坏：${entryName}`);
+        }
+      };
+
+      const verifyExtractedFileDigest = async (entryName: string, extractedPath: string): Promise<void> => {
+        const expected = inspected.manifestEntries?.[entryName];
+        if (!expected) {
+          throw new Error(`备份文件校验失败：缺少条目 ${entryName} 的校验信息`);
+        }
+        const extractedStat = await fs.stat(extractedPath);
+        const extractedSha256 = await streamSha256File(extractedPath);
+        if (extractedStat.size !== expected.bytes || extractedSha256 !== expected.sha256) {
+          throw new Error(`备份文件在恢复期间发生变化或已损坏：${entryName}`);
+        }
+      };
 
       if (inspection.kind === 'json') {
         const rawJson = await fs.readFile(inspection.filePath, 'utf-8');
         const parsed = parseJsonStrippingBom(rawJson);
         const normalized = normalizeAndDeduplicateSnapshot(parsed);
+        // LIFE-03: 仅在预检、解析与回滚快照均成功后，才进入破坏性应用阶段中止活跃专注与清理运行态。
+        if (options?.onBeforeDestructiveApply) {
+          await options.onBeforeDestructiveApply();
+        }
         const legacyResult = await deps.replaceAllLegacySnapshot(normalized);
         dbSwapped = true;
         if (isPlainObject(legacyResult) && Array.isArray(legacyResult.warnings)) {
@@ -3153,11 +3176,71 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           }
         }
 
+        // 先将笔记与媒体条目全部解压到 tempDir 暂存并完成 SHA-256 校验，通过后再进入换库/删笔记/覆写媒体阶段。
+        const stagedNoteFiles: Array<{
+          stagedPath: string;
+          destPath: string;
+          relPosix: string;
+          mtimeMs?: number;
+        }> = [];
+        if (shouldRestoreNotes && notesRootForRollback && preparedNoteWrites.length > 0) {
+          const tempNotesStageDir = path.join(tempDir, 'staged-extract-notes');
+          await fs.mkdir(tempNotesStageDir, { recursive: true });
+          for (let i = 0; i < preparedNoteWrites.length; i += 1) {
+            const { entryName, meta, destPath, relPosix } = preparedNoteWrites[i]!;
+            const stagedPath = path.join(tempNotesStageDir, `${i}.bin`);
+            if (relPosix === NOTES_META_POSIX_PATH) {
+              if (meta.uncompressedSize > MAX_NOTE_META_JSON_BYTES) {
+                throw new ZipLimitError(
+                  'maxTotalBytes',
+                  `note-meta.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_NOTE_META_JSON_BYTES)}）`,
+                );
+              }
+              const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, {
+                ...zipLimits,
+                maxTotalBytes: Math.min(
+                  zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
+                  MAX_NOTE_META_JSON_BYTES,
+                ),
+              });
+              verifyExtractedBufferDigest(entryName, metaBuf);
+              const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
+              await atomicWriteFileSafe(stagedPath, transformedMeta);
+            } else {
+              await extractZipEntryToFile(inspection.filePath, meta, stagedPath, zipLimits);
+              await verifyExtractedFileDigest(entryName, stagedPath);
+            }
+            stagedNoteFiles.push({
+              stagedPath,
+              destPath,
+              relPosix,
+              mtimeMs: meta.mtimeMs,
+            });
+          }
+        }
+
+        const stagedMediaFiles: Array<{
+          stagedPath: string;
+          destPath: string;
+        }> = [];
+        if (mediaRootForRollback && preparedMediaWrites.length > 0) {
+          const tempMediaStageDir = path.join(tempDir, 'staged-extract-media');
+          await fs.mkdir(tempMediaStageDir, { recursive: true });
+          for (let i = 0; i < preparedMediaWrites.length; i += 1) {
+            const { entryName, meta, destPath } = preparedMediaWrites[i]!;
+            const stagedPath = path.join(tempMediaStageDir, `${i}.bin`);
+            await extractZipEntryToFile(inspection.filePath, meta, stagedPath, zipLimits);
+            await verifyExtractedFileDigest(entryName, stagedPath);
+            stagedMediaFiles.push({ stagedPath, destPath });
+          }
+        }
+
         const sqliteDbMeta = zipIndex.entries.get('lifemanager.db');
         const jsonSnapshotMeta = zipIndex.entries.get('db-snapshot.json');
         if (sqliteDbMeta) {
           const tempDbPath = path.join(tempDir, 'restore.db');
           await extractZipEntryToFile(inspection.filePath, sqliteDbMeta, tempDbPath, zipLimits);
+          await verifyExtractedFileDigest('lifemanager.db', tempDbPath);
 
           const restoreDb = new Database(tempDbPath);
           let extractedSnapshot: DBData | null = null;
@@ -3170,6 +3253,11 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
             }
           } finally {
             restoreDb.close();
+          }
+
+          // LIFE-03: 仅在回滚快照暂存与 restore.db 解压/校验均成功后，才进入破坏性应用阶段。
+          if (options?.onBeforeDestructiveApply) {
+            await options.onBeforeDestructiveApply();
           }
 
           if (deps.getSqliteDatabase() !== null) {
@@ -3201,8 +3289,14 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               MAX_SNAPSHOT_JSON_BYTES,
             ),
           });
+          verifyExtractedBufferDigest('db-snapshot.json', snapshotBuf);
           const parsedSnapshot = parseJsonStrippingBom(snapshotBuf.toString('utf-8'));
           const normalized = normalizeAndDeduplicateSnapshot(parsedSnapshot);
+
+          if (options?.onBeforeDestructiveApply) {
+            await options.onBeforeDestructiveApply();
+          }
+
           const legacyResult = await deps.replaceAllLegacySnapshot(normalized);
           dbSwapped = true;
           if (isPlainObject(legacyResult) && Array.isArray(legacyResult.warnings)) {
@@ -3212,6 +3306,8 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               }
             }
           }
+        } else if (options?.onBeforeDestructiveApply) {
+          await options.onBeforeDestructiveApply();
         }
 
         if (shouldRestoreNotes && notesRootForRollback) {
@@ -3220,41 +3316,28 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           notesMutated = true;
           await deleteExistingNotesFiles(activeNotesRoot);
 
-          for (const { meta, destPath, relPosix } of preparedNoteWrites) {
+          for (const { stagedPath, destPath, relPosix, mtimeMs } of stagedNoteFiles) {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
-            if (relPosix === NOTES_META_POSIX_PATH) {
-              if (meta.uncompressedSize > MAX_NOTE_META_JSON_BYTES) {
-                throw new ZipLimitError(
-                  'maxTotalBytes',
-                  `note-meta.json 体积超过安全上限（最大 ${formatLimitBytesForNotice(MAX_NOTE_META_JSON_BYTES)}）`,
-                );
-              }
-              const metaBuf = await extractZipEntryToBuffer(inspection.filePath, meta, {
-                ...zipLimits,
-                maxTotalBytes: Math.min(
-                  zipLimits.maxTotalBytes ?? DEFAULT_MAX_ZIP_TOTAL_BYTES,
-                  MAX_NOTE_META_JSON_BYTES,
-                ),
-              });
-              const transformedMeta = transformNoteMetaDocKeys(metaBuf.toString('utf-8'), false);
-              await atomicWriteFileSafe(destPath, transformedMeta);
-              if (typeof meta.mtimeMs === 'number' && Number.isFinite(meta.mtimeMs) && meta.mtimeMs >= 0) {
-                const mtimeDate = new Date(meta.mtimeMs);
-                await fs.utimes(destPath, mtimeDate, mtimeDate).catch(() => undefined);
-              }
-            } else {
-              await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
+            await atomicCopyFileSafe(stagedPath, destPath);
+            if (
+              relPosix === NOTES_META_POSIX_PATH
+              && typeof mtimeMs === 'number'
+              && Number.isFinite(mtimeMs)
+              && mtimeMs >= 0
+            ) {
+              const mtimeDate = new Date(mtimeMs);
+              await fs.utimes(destPath, mtimeDate, mtimeDate).catch(() => undefined);
             }
           }
         }
 
         // 媒体目录恢复保持增量覆盖/写入语义，避免误删本机其余未打包媒体文件。
-        if (mediaRootForRollback && preparedMediaWrites.length > 0) {
+        if (mediaRootForRollback && stagedMediaFiles.length > 0) {
           await fs.mkdir(mediaRootForRollback, { recursive: true });
           mediaMutated = true;
-          for (const { meta, destPath } of preparedMediaWrites) {
+          for (const { stagedPath, destPath } of stagedMediaFiles) {
             await fs.mkdir(path.dirname(destPath), { recursive: true });
-            await extractZipEntryToFile(inspection.filePath, meta, destPath, zipLimits);
+            await atomicCopyFileSafe(stagedPath, destPath);
           }
         }
 
@@ -3273,6 +3356,7 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
               MAX_BACKUP_PREFS_JSON_BYTES,
             ),
           });
+          verifyExtractedBufferDigest('backup-prefs.json', prefsBuf);
           const parsedPrefs = parseJsonStrippingBom(
             prefsBuf.toString('utf-8'),
           ) as Partial<BackupPreferencesPayload>;

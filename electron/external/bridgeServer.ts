@@ -312,6 +312,24 @@ function applyTrustedCorsHeaders(
   }
 }
 
+function resolveStrictExportScope(
+  granted: boolean,
+  requestedHeader: string | string[] | undefined,
+): boolean {
+  if (granted !== true) {
+    return false;
+  }
+  if (Array.isArray(requestedHeader)) {
+    for (const item of requestedHeader) {
+      if (!narrowExportScope(true, item)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return narrowExportScope(true, requestedHeader);
+}
+
 function resolveEffectiveScope(
   grantedScope: BridgeScope,
   headers: IncomingHttpHeaders,
@@ -444,6 +462,7 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'tool_not_allowed':
     case 'path_denied':
     case 'permission_denied':
+    case 'RESTORE_PATH_UNSAFE':
       return 403;
     case 'DIRTY_RENDERER_STATE':
     case 'LEASE_BUSY':
@@ -457,6 +476,8 @@ function mapExecutorErrorStatus(errorCode?: string): number {
     case 'DEFERRED_WRITE_EXPIRED':
     case 'NO_DEFERRED_WRITE_PENDING':
     case 'FOCUS_LOCK_ACTIVE':
+    case 'FOCUS_LOCKED':
+    case 'needs_approval':
     case 'POST_BATCH_CONFLICT':
     case 'version_conflict':
     case 'conflict':
@@ -823,6 +844,10 @@ function applyFocusLockCorsHeaders(
         auth.tokenType === 'scoped'
         || effectiveScope === 'read'
         || auth.allowedGroups !== undefined;
+      const effectiveAllowExport = resolveStrictExportScope(
+        auth.allowExport,
+        req.headers['x-lm-export-scope'],
+      );
       sendJson(
         res,
         200,
@@ -830,6 +855,7 @@ function applyFocusLockCorsHeaders(
           ? redactBridgeStatusSnapshot(fullStatus, {
               clientId: auth.clientId,
               effectiveScope,
+              allowExport: effectiveAllowExport,
               allowedGroups: auth.allowedGroups,
             })
           : fullStatus,
@@ -899,7 +925,7 @@ function applyFocusLockCorsHeaders(
         validatedContext.scope,
       );
       const effectiveAllowExport =
-        narrowExportScope(resolvedAuth.allowExport, req.headers['x-lm-export-scope'])
+        resolveStrictExportScope(resolvedAuth.allowExport, req.headers['x-lm-export-scope'])
         && validatedContext.allowExport !== false;
 
       if (isInternalOnlyToolName(toolName) || deps.isInternalOnlyTool?.(toolName) === true) {
@@ -1309,11 +1335,11 @@ function applyFocusLockCorsHeaders(
               });
               return;
             }
+            console.error('[externalBridgeServer] Unhandled request error:', err);
             sendJson(res, 500, {
               ok: false,
               errorCode: 'INTERNAL_ERROR',
-              errorMessage:
-                err instanceof Error ? err.message : 'Internal bridge server error.',
+              errorMessage: 'Internal bridge server error.',
             });
           });
         });
@@ -1493,8 +1519,14 @@ function applyFocusLockCorsHeaders(
     },
 
     setMode: (nextMode) => {
+      const prevMode = mode;
       mode = nextMode;
-      writeCurrentDiscovery();
+      try {
+        writeCurrentDiscovery();
+      } catch (error) {
+        mode = prevMode;
+        throw error;
+      }
     },
 
     getMode: () => mode,

@@ -501,4 +501,52 @@ describe('OverlayWindowManager concurrency, multi-display coverage, and shortcut
 
     manager.dispose();
   });
+
+  it('catches BrowserWindow constructor and setup errors cleanly and unregisters aux sender', async () => {
+    const primary = makeDisplay(1, 0);
+    const secondary = makeDisplay(2, 1920);
+    let mode: 'ctor-throw' | 'setup-throw' = 'ctor-throw';
+    const createdOnSetupThrow: FakeOverlayWindow[] = [];
+
+    const manager = createOverlayWindowManager({
+      BrowserWindowCtor: class extends FakeOverlayWindow {
+        constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+          if (mode === 'ctor-throw') {
+            throw new Error('BrowserWindow init failed');
+          }
+          super(opts);
+          this.webContents.getURL = vi.fn(() => '');
+          this.setAlwaysOnTop = vi.fn(() => {
+            throw new Error('setAlwaysOnTop failed');
+          });
+          createdOnSetupThrow.push(this);
+        }
+      } as never,
+      screen: {
+        getAllDisplays: () => [primary, secondary],
+        getPrimaryDisplay: () => primary,
+        getDisplayMatching: () => primary,
+      },
+      getMainWindow: () => ({ isDestroyed: () => false, getBounds: () => primary.bounds } as never),
+      loadWindowUrl: async () => {},
+      iconPath: 'icon.ico',
+      preloadPath: 'preload.mjs',
+    });
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+      expect(manager.getOverlayWindows()).toHaveLength(0);
+
+      mode = 'setup-throw';
+      await expect(manager.syncSecondaryOffscreenOverlays(true)).resolves.toBeUndefined();
+      expect(manager.getOverlayWindows()).toHaveLength(0);
+      expect(createdOnSetupThrow).toHaveLength(1);
+      expect(createdOnSetupThrow[0]!.destroyed).toBe(true);
+      expect(resolveWindowSenderRole(createdOnSetupThrow[0]!.webContents)).toBe('unknown');
+    } finally {
+      errSpy.mockRestore();
+      manager.dispose();
+    }
+  });
 });

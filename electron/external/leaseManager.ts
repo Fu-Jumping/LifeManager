@@ -1873,7 +1873,7 @@ export const createExternalAgentLeaseManager = (
       const dirValidation = rawExportPath
         ? await validateExportDirectory(rawExportPath, {
             userDataDir: deps.getUserDataDir?.(),
-            checkWritable: true,
+            checkWritable: false,
           })
         : { ok: false as const };
       const managedFallbackDir =
@@ -2152,6 +2152,55 @@ export const createExternalAgentLeaseManager = (
     }
 
     if (request.context.dryRun === true) {
+      const backupBlocked = checkBackupNotInFlight(request.context.batchId ?? '');
+      if (backupBlocked) {
+        const errorMessage = backupBlocked.errorMessage ?? '正在执行备份或恢复操作，请等待完成后再试';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: request.context.batchId ?? null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode: 'LEASE_BUSY',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'LEASE_BUSY',
+          errorMessage,
+        };
+      }
+      if (leaseState.mode === 'rolling_back') {
+        const errorMessage = '当前正在执行快照回退还原，请稍后重试 Dry-Run 预演';
+        await recordAuditSafe({
+          id: createId(),
+          timestamp: now(),
+          clientId: request.context.clientId,
+          toolName: request.toolName,
+          riskLevel,
+          scope: request.context.scope,
+          batchId: request.context.batchId ?? null,
+          outcome: 'blocked',
+          summary: errorMessage,
+          durationMs: Math.max(0, watchdogNowMs() - startMs),
+          errorCode: 'LEASE_BUSY',
+        });
+        return {
+          ok: false,
+          toolName: request.toolName,
+          riskLevel,
+          undoAvailable: false,
+          errorCode: 'LEASE_BUSY',
+          errorMessage,
+        };
+      }
       if (!deps.executeDryRun) {
         return {
           ok: false,
@@ -2162,6 +2211,10 @@ export const createExternalAgentLeaseManager = (
           errorMessage: '当前桥接实例未配置 Dry-Run 沙箱预演器',
         };
       }
+      leaseState = {
+        ...leaseState,
+        readCountActive: leaseState.readCountActive + 1,
+      };
       let dryRunSummary: DryRunDiffSummary;
       try {
         dryRunSummary = await deps.executeDryRun(request);
@@ -2191,6 +2244,12 @@ export const createExternalAgentLeaseManager = (
           errorCode,
           errorMessage,
         };
+      } finally {
+        leaseState = {
+          ...leaseState,
+          readCountActive: Math.max(0, leaseState.readCountActive - 1),
+        };
+        notifyReadCountUpdated();
       }
       await recordAuditSafe({
         id: createId(),

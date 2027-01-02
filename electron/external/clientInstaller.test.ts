@@ -474,7 +474,14 @@ describe('clientInstaller', () => {
     const server = http.createServer(async (req, res) => {
       if (req.url === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, status: 'ok' }));
+        res.end(
+          JSON.stringify({
+            ok: true,
+            status: 'ok',
+            protocolVersion: '2025-11-25',
+            pid: process.pid,
+          }),
+        );
         return;
       }
       await mcpHandler.handleHttpRequest(req, res, { tokenType: 'master' });
@@ -512,5 +519,74 @@ describe('clientInstaller', () => {
     expect(result.checks.find((c) => c.id === 'mcp_handshake')?.status).toBe('pass');
     expect(mcpHandler.getActiveSessionCount()).toBe(0);
     expect(JSON.stringify(result)).not.toContain(secretToken);
+  });
+
+  it('R2-5-10: aborts diagnostics /health when body stalls past timeoutMs after headers arrive and tolerates mock Responses without body.cancel', async () => {
+    const root = await makeTempDir('lm-diag-timeout-');
+    const homeDir = path.join(root, 'home');
+    const cliEntryPath = path.join(root, 'bin', 'lm.mjs');
+    const fakeExecPath = path.join(root, 'Qingzhu.exe');
+    await fs.mkdir(path.dirname(cliEntryPath), { recursive: true });
+    await fs.writeFile(cliEntryPath, '// cli', 'utf8');
+    await fs.writeFile(fakeExecPath, 'exe', 'utf8');
+
+    const server = http.createServer((req, res) => {
+      if (req.url === '/health') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.flushHeaders();
+        // Intentionally leave body hanging past timeoutMs
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    activeServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected numeric port');
+    }
+
+    const startedAt = Date.now();
+    const timeoutResult = await runExternalAgentDiagnostics({
+      homeDir,
+      isPackaged: true,
+      execPath: fakeExecPath,
+      cliEntryPath,
+      bridgeHost: '127.0.0.1',
+      bridgePort: address.port,
+      bridgeToken: 'tok-timeout-test',
+      bridgeRunning: true,
+      timeoutMs: 120,
+    });
+    const elapsedMs = Date.now() - startedAt;
+    expect(elapsedMs).toBeLessThan(3000);
+    const healthCheck = timeoutResult.checks.find((c) => c.id === 'bridge_health');
+    expect(healthCheck?.status).toBe('fail');
+    expect(healthCheck?.summary).toBe('无法连接本地桥接');
+
+    // Mock Response lacking body.cancel on non-ok response must not throw
+    const mockFetch = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      headers: new Headers(),
+      json: async () => ({}),
+    }) as unknown as Response);
+    const mockResult = await runExternalAgentDiagnostics({
+      homeDir,
+      isPackaged: true,
+      execPath: fakeExecPath,
+      cliEntryPath,
+      bridgeHost: '127.0.0.1',
+      bridgePort: 12345,
+      bridgeToken: 'tok-mock-no-cancel',
+      bridgeRunning: true,
+      fetchFn: mockFetch as unknown as typeof fetch,
+      timeoutMs: 200,
+    });
+    expect(mockResult.checks.find((c) => c.id === 'bridge_health')).toMatchObject({
+      status: 'fail',
+      summary: 'HTTP 503',
+    });
   });
 });

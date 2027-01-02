@@ -156,6 +156,9 @@ export const validateNoteSegmentName = (segment: string): string => {
   if (segment.length > 255) {
     throw createNotesError('INVALID_PATH', '名称长度不能超过 255 个字符');
   }
+  if (process.platform !== 'win32' && Buffer.byteLength(segment, 'utf8') > 255) {
+    throw createNotesError('INVALID_PATH', '名称 UTF-8 字节长度不能超过 255 字节');
+  }
   const trimmed = segment.trim();
   const deviceStem = trimmed.split('.')[0].trim();
   if (
@@ -363,10 +366,11 @@ export const decodeUtfTextBuffer = (raw: Buffer | string): string => {
   }
   if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
     const body = Buffer.from(raw.subarray(2));
-    if (body.length >= 2) {
-      body.swap16();
+    const evenLen = body.length - (body.length % 2);
+    if (evenLen >= 2) {
+      body.subarray(0, evenLen).swap16();
     }
-    return stripUtf8Bom(body.toString('utf16le'));
+    return stripUtf8Bom(body.subarray(0, evenLen).toString('utf16le'));
   }
   if (raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf) {
     return stripUtf8Bom(raw.subarray(3).toString('utf-8'));
@@ -389,13 +393,25 @@ const dedupeNormalizedTags = (rawTags: unknown): string[] => {
   return result;
 };
 
+const DANGEROUS_META_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 export const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
-  const meta = (value && typeof value === 'object' ? value : {}) as Partial<NotesLibraryMeta>;
+  const meta = (value && typeof value === 'object' && !Array.isArray(value)
+    ? value
+    : {}) as Partial<NotesLibraryMeta>;
   const docs: Record<string, NoteMetaEntry> = {};
   const dedupKeyToActual = new Map<string, string>();
   const caseInsensitive = isCaseInsensitivePlatform();
-  for (const [rawKey, entry] of Object.entries(meta.docs ?? {})) {
-    if (!entry || typeof entry !== 'object') continue;
+  const rawDocs = meta.docs && typeof meta.docs === 'object' && !Array.isArray(meta.docs)
+    ? meta.docs
+    : {};
+  for (const [rawKey, entry] of Object.entries(rawDocs)) {
+    if (DANGEROUS_META_KEYS.has(rawKey)) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const tags = dedupeNormalizedTags((entry as NoteMetaEntry).tags);
     const starred = (entry as NoteMetaEntry).starred === true;
     if (tags.length === 0 && !starred) continue;
@@ -447,7 +463,11 @@ export const mergeNotesMeta = (
     keyLookup.set(toNormalizedMetaKey(existingKey), existingKey);
   }
 
-  for (const [rawKey, entry] of Object.entries(incoming?.docs ?? {})) {
+  const incomingDocs = incoming?.docs && typeof incoming.docs === 'object' && !Array.isArray(incoming.docs)
+    ? incoming.docs
+    : {};
+  for (const [rawKey, entry] of Object.entries(incomingDocs)) {
+    if (DANGEROUS_META_KEYS.has(rawKey)) continue;
     const lookupKey = toNormalizedMetaKey(rawKey);
     const prevKey = keyLookup.get(lookupKey);
     if (prevKey && prevKey !== rawKey) {
@@ -523,7 +543,15 @@ const buildUniqueCorruptMetaBackupPath = async (root: string): Promise<string> =
   return candidate;
 };
 
-export const readNotesMetaDetailedFromRoot = async (root: string): Promise<ReadNotesMetaDetailedResult> => {
+export interface ReadNotesMetaOptions {
+  quarantineCorrupt?: boolean;
+}
+
+export const readNotesMetaDetailedFromRoot = async (
+  root: string,
+  options?: ReadNotesMetaOptions,
+): Promise<ReadNotesMetaDetailedResult> => {
+  const quarantineCorrupt = options?.quarantineCorrupt !== false;
   const metaPath = getNotesMetaPath(root);
   let raw: Buffer | string;
   try {
@@ -554,6 +582,14 @@ export const readNotesMetaDetailedFromRoot = async (root: string): Promise<ReadN
   }
 
   if (parseError !== null) {
+    if (!quarantineCorrupt) {
+      console.warn('[notesFsCore] Corrupted note-meta.json detected (quarantine deferred):', metaPath, parseError);
+      return {
+        status: 'corrupt',
+        meta: { version: 1, docs: {} },
+        error: parseError,
+      };
+    }
     const backupPath = await buildUniqueCorruptMetaBackupPath(root);
     try {
       await renameMetaWithRetry(metaPath, backupPath);
@@ -581,8 +617,11 @@ export const readNotesMetaDetailedFromRoot = async (root: string): Promise<ReadN
   return { status: 'ok', meta: normalizeNotesMeta(parsed) };
 };
 
-const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
-  const detail = await readNotesMetaDetailedFromRoot(root);
+const readExistingNotesMeta = async (
+  root: string,
+  options?: ReadNotesMetaOptions,
+): Promise<NotesLibraryMeta | null> => {
+  const detail = await readNotesMetaDetailedFromRoot(root, options);
   return detail.status === 'ok' ? detail.meta : null;
 };
 
@@ -703,7 +742,7 @@ export const pruneStaleNotesMetaAfterScan = async (
   scannedRelKeys: ReadonlySet<string>,
 ): Promise<{ prunedKeys: string[] }> =>
   withNotesMetaWriteLock(root, async () => {
-    const meta = await readExistingNotesMeta(root);
+    const meta = await readExistingNotesMeta(root, { quarantineCorrupt: false });
     if (!meta) return { prunedKeys: [] };
 
     const entries = Object.entries(meta.docs);
@@ -743,25 +782,45 @@ export const migrateNotesMetaOnPathChange = async (
     if (!meta) return;
 
     let changed = false;
-    const nextDocs: Record<string, NoteMetaEntry> = {};
+    const migratedDocs: Array<{ relKey: string; normalizedKey: string; entry: NoteMetaEntry }> = [];
+    const migratedKeySet = new Set<string>();
+    const retainedEntries: Array<{ key: string; entry: NoteMetaEntry }> = [];
+
     for (const [key, entry] of Object.entries(meta.docs)) {
+      if (DANGEROUS_META_KEYS.has(key)) continue;
       const resolvedKey = path.resolve(root, key);
       if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
-        nextDocs[path.relative(root, newAbsPath)] = entry;
+        const relKey = path.relative(root, newAbsPath);
+        const normalizedKey = toNormalizedMetaKey(relKey);
+        migratedDocs.push({ relKey, normalizedKey, entry });
+        migratedKeySet.add(normalizedKey);
         changed = true;
       } else {
         const nestedRel = getRelativeIfNested(resolvedKey, oldAbsPath);
         if (nestedRel !== null) {
           const relocatedAbs = path.join(newAbsPath, nestedRel);
-          nextDocs[path.relative(root, relocatedAbs)] = entry;
+          const relKey = path.relative(root, relocatedAbs);
+          const normalizedKey = toNormalizedMetaKey(relKey);
+          migratedDocs.push({ relKey, normalizedKey, entry });
+          migratedKeySet.add(normalizedKey);
           changed = true;
         } else {
-          nextDocs[key] = entry;
+          retainedEntries.push({ key, entry });
         }
       }
     }
 
     if (changed) {
+      const nextDocs: Record<string, NoteMetaEntry> = {};
+      for (const { key, entry } of retainedEntries) {
+        if (migratedKeySet.has(toNormalizedMetaKey(key))) {
+          continue;
+        }
+        nextDocs[key] = entry;
+      }
+      for (const { relKey, entry } of migratedDocs) {
+        nextDocs[relKey] = entry;
+      }
       await writeNotesMetaToRootUnlocked(root, { version: 1, docs: nextDocs });
     }
   });
@@ -1006,12 +1065,18 @@ export const searchNotes = async (
   query: string,
   options?: { limit?: number },
 ): Promise<NoteSearchResult[]> => {
+  if (typeof query !== 'string') {
+    return [];
+  }
   const trimmedQuery = query.trim().toLowerCase();
   if (!trimmedQuery) {
     return [];
   }
 
-  const limit = Math.max(1, Math.floor(options?.limit ?? 50));
+  const rawLimit = typeof options?.limit === 'number' && Number.isFinite(options.limit)
+    ? options.limit
+    : 50;
+  const limit = Math.min(500, Math.max(1, Math.floor(rawLimit)));
   const tokens = tokenizeSearchQuery(trimmedQuery);
   const results = await collectSearchResults(rootPath, rootPath, trimmedQuery, tokens);
 
@@ -1108,8 +1173,8 @@ export const buildFileTree = async (
       const scannedRelKeys = new Set<string>();
       collectFileRelKeysFromTree(dirPath, nodes, scannedRelKeys);
       await pruneStaleNotesMetaAfterScan(dirPath, scannedRelKeys);
-    } catch {
-      // Gentle metadata pruning must never fail directory tree scanning.
+    } catch (pruneError) {
+      console.warn('[notesFsCore] Failed to prune stale notes metadata after scan:', pruneError);
     }
   }
 

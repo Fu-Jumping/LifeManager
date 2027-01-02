@@ -193,6 +193,7 @@ const readNoteRawFallbackSync = (
   try {
     const normalizedRel = relPosix.replace(/\\/g, '/');
     const absPath = resolvePathInRoot(path.join(root, ...normalizedRel.split('/')), root);
+    assertNotRootOrInternalNotePath(absPath, root);
     if (!existsSync(absPath)) {
       return null;
     }
@@ -368,20 +369,27 @@ const copyPathNoSymlinks = async (
     const entries = await fs.readdir(sourcePath, { withFileTypes: true });
     for (const entry of entries) {
       if (typeof entry.isSymbolicLink === 'function' && entry.isSymbolicLink()) continue;
-      await copyPathNoSymlinks(
+      const copiedChild = await copyPathNoSymlinks(
         path.join(sourcePath, entry.name),
         path.join(destPath, entry.name),
         realBoundaryRoot,
         depth + 1,
       );
+      if (!copiedChild) {
+        return false;
+      }
     }
     return true;
   }
 
   if (lstat.isFile()) {
     await fs.mkdir(path.dirname(destPath), { recursive: true });
-    const content = await fs.readFile(sourcePath);
-    await atomicWriteFileSafe(destPath, content);
+    if (typeof fs.copyFile === 'function') {
+      await fs.copyFile(sourcePath, destPath);
+    } else {
+      const content = await fs.readFile(sourcePath);
+      await atomicWriteFileSafe(destPath, content);
+    }
     return true;
   }
   return false;
@@ -525,6 +533,7 @@ const stageDeleteUndoBackup = async (
   safePath: string,
   isDir: boolean,
 ): Promise<string | undefined> => {
+  let entryDir: string | null = null;
   try {
     const symlinkCheck = await assertNoSymlinkSegments(path.resolve(root), safePath);
     if (!symlinkCheck.ok) return undefined;
@@ -537,13 +546,14 @@ const stageDeleteUndoBackup = async (
     if (!assertRealRelativePathSafe(realRoot, realTarget).ok) return undefined;
 
     const token = crypto.randomUUID();
-    const entryDir = getUndoEntryDir(root, token);
+    entryDir = getUndoEntryDir(root, token);
     const payloadPath = path.join(entryDir, NOTES_UNDO_PAYLOAD_NAME);
     const metaDocs = await snapshotMetaDocsForTarget(root, safePath);
     await fs.mkdir(entryDir, { recursive: true });
     const copied = await copyPathNoSymlinks(safePath, payloadPath, realRoot);
     if (!copied) {
       await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+      entryDir = null;
       return undefined;
     }
 
@@ -560,9 +570,13 @@ const stageDeleteUndoBackup = async (
       path.join(entryDir, NOTES_UNDO_MANIFEST_FILE),
       JSON.stringify(manifest, null, 2),
     );
+    entryDir = null;
     await pruneUndoTrashBestEffort(root);
     return token;
   } catch (error) {
+    if (entryDir) {
+      await fs.rm(entryDir, { recursive: true, force: true }).catch(() => undefined);
+    }
     console.warn('[notes] Undo trash backup before delete failed:', error);
     return undefined;
   }
@@ -847,6 +861,16 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
     },
   });
   const exportWebContents = exportWin.webContents;
+  const enforceZoomOne = () => {
+    try {
+      exportWebContents.setZoomFactor?.(1);
+      exportWebContents.setVisualZoomLevelLimits?.(1, 1);
+    } catch {
+      // Ignore zoom reset errors during window teardown.
+    }
+  };
+  enforceZoomOne();
+  exportWebContents.on?.('did-finish-load', enforceZoomOne);
   activeExportWindows.add(exportWin);
   registerAuxiliaryWindowSender(exportWebContents, 'notes-export');
   exportWin.on?.('closed', () => {
@@ -1532,7 +1556,17 @@ const buildUniqueConflictBackupPath = async (root: string, safeNotePath: string)
   const conflictsDir = path.join(root, NOTES_CONFLICTS_DIR);
   const relPosix = toPosixRelativeNotePath(root, safeNotePath);
   const relWithoutExt = relPosix.replace(/\.md$/i, '');
-  const flattenedStem = relWithoutExt.replace(/[\\/]+/g, '__').replace(/^\.+/, '') || 'note';
+  const rawStem = relWithoutExt.replace(/[\\/]+/g, '__').replace(/^\.+/, '') || 'note';
+  let flattenedStem = rawStem;
+  if (Buffer.byteLength(flattenedStem, 'utf8') > 120) {
+    const shortHash = crypto.createHash('sha256').update(relWithoutExt, 'utf8').digest('hex').slice(0, 8);
+    let truncated = '';
+    for (const ch of rawStem) {
+      if (Buffer.byteLength(truncated + ch, 'utf8') > 100) break;
+      truncated += ch;
+    }
+    flattenedStem = `${truncated || 'note'}-${shortHash}`;
+  }
   const stamp = formatConflictTimestamp();
   let candidate = path.join(conflictsDir, `${flattenedStem}.conflict-${stamp}.md`);
   let index = 1;
@@ -1568,6 +1602,12 @@ export function resolveAuthorizedExportNoteMediaPaths(
 
   let markdown: string;
   try {
+    if (typeof fsSync.statSync === 'function') {
+      const noteStat = fsSync.statSync(safeNotePath);
+      if (typeof noteStat.size === 'number' && noteStat.size > MAX_NOTE_OPEN_BYTES) {
+        return [];
+      }
+    }
     markdown = decodeMarkdownBuffer(readFileSync(safeNotePath));
   } catch {
     return [];
@@ -1680,7 +1720,16 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
     try {
       assertNotesReadSender(event, 'notes:read-meta');
       const root = await ensureRootExists();
-      const detail = await runInNotesRootQueue(root, () => readNotesMetaDetailedFromRoot(root));
+      let canQuarantine = true;
+      try {
+        assertNoExternalWriteLease('notes:read-meta');
+        assertNoBackupInFlight();
+      } catch {
+        canQuarantine = false;
+      }
+      const detail = await runInNotesRootQueue(root, () =>
+        readNotesMetaDetailedFromRoot(root, { quarantineCorrupt: canQuarantine }),
+      );
       if (detail.status === 'unreadable') {
         return {
           success: false as const,
@@ -1692,8 +1741,10 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         return {
           success: true as const,
           meta: detail.meta,
-          corruptBackupPath: detail.corruptBackupPath,
-          warning: '笔记标签配置文件格式损坏，已自动备份原文件并重置为空配置',
+          ...(detail.corruptBackupPath ? { corruptBackupPath: detail.corruptBackupPath } : {}),
+          warning: canQuarantine
+            ? '笔记标签配置文件格式损坏，已自动备份原文件并重置为空配置'
+            : '笔记标签配置文件格式损坏，当前处于备份或外部写入保护期间，暂缓自动隔离',
         };
       }
       return { success: true as const, meta: detail.meta };
@@ -1713,6 +1764,12 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         assertMainWindowSender(event, 'notes:write-meta');
         assertNoExternalWriteLease('notes:write-meta');
         assertNoBackupInFlight();
+        if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+          throw createNotesError('INVALID_PATH', '笔记标签元数据格式无效');
+        }
+        if (meta.docs !== undefined && (!meta.docs || typeof meta.docs !== 'object' || Array.isArray(meta.docs))) {
+          throw createNotesError('INVALID_PATH', '笔记标签元数据 docs 字段格式无效');
+        }
         const rawExpectedRoot =
           typeof expectedRootPathArg === 'string' && expectedRootPathArg.trim()
             ? expectedRootPathArg.trim()
@@ -2051,6 +2108,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           if (await pathExists(safeTargetPath)) {
             throw createNotesError('TARGET_ALREADY_EXISTS', 'Note already exists');
           }
+          markSelfNoteWrite(safeTargetPath);
           await atomicWriteFileSafe(safeTargetPath, '');
           await syncSingleNoteFtsBestEffort(root, safeTargetPath, '');
         }
@@ -2914,8 +2972,9 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(targetPath, root);
       assertNotRootOrInternalNotePath(safePath, root, { allowRoot: true, allowConflictBackup: true });
-      const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
-      const realTarget = await fs.realpath(safePath).catch(() => safePath);
+      await assertSafeNotePathTarget(root, safePath, { allowRoot: true, allowConflictBackup: true });
+      const realRoot = await fs.realpath(root);
+      const realTarget = await fs.realpath(safePath);
       assertNotRootOrInternalNotePath(realTarget, realRoot, { allowRoot: true, allowConflictBackup: true });
       const targetStat = await fs.stat(realTarget);
       if (!targetStat.isDirectory() && !(targetStat.isFile() && isMarkdownFileName(realTarget))) {
@@ -2990,6 +3049,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         const safeDestPath = resolvePathInRoot(nextDestPath, root);
         assertNotRootOrInternalNotePath(safeDestPath, root);
         await assertSafeNotePathTarget(root, safeDestPath);
+        markSelfNoteWrite(safeDestPath);
         await atomicWriteFileSafe(safeDestPath, content);
         await syncSingleNoteFtsBestEffort(root, safeDestPath, content);
         return safeDestPath;
@@ -3047,6 +3107,10 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       }
 
       try {
+        const noteStat = await fs.stat(safeFilePath);
+        if (typeof noteStat.size === 'number' && noteStat.size > MAX_NOTE_OPEN_BYTES) {
+          throw createNotesError('INVALID_EXPORT_TARGET', '笔记文件过大（超过 20 MB），暂不支持导出 PDF');
+        }
         const markdown = decodeMarkdownBuffer(await fs.readFile(safeFilePath));
         const localFilePaths = Array.from(
           new Set(
@@ -3087,12 +3151,18 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       assertMainWindowSender(event, 'notes:set-root');
       assertNoExternalWriteLease('notes:set-root');
       assertNoBackupInFlight();
+      if (process.env.LM_NOTES_ROOT?.trim()) {
+        throw createNotesError('INVALID_PATH', '当前运行环境已通过 LM_NOTES_ROOT 固定笔记目录，暂不允许切换');
+      }
       if (typeof nextRootPath !== 'string') {
         throw createNotesError('INVALID_PATH', '笔记根目录路径无效');
       }
       const trimmedRoot = nextRootPath.trim();
       if (!trimmedRoot || trimmedRoot.includes('\0')) {
         throw createNotesError('INVALID_PATH', '笔记根目录不能为空且不能包含空字符');
+      }
+      if (!path.isAbsolute(trimmedRoot)) {
+        throw createNotesError('INVALID_PATH', '笔记根目录必须是绝对路径');
       }
       const resolvedRoot = path.resolve(trimmedRoot);
       const parsedFsRoot = path.parse(resolvedRoot).root;
@@ -3122,6 +3192,9 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');
       }
 
+      const realJournal = typeof fs.realpath === 'function'
+        ? await fs.realpath(journalRoot).catch(() => journalRoot)
+        : journalRoot;
       const existingLstat = await fs.lstat(resolvedRoot).catch(() => null);
       if (existingLstat) {
         if (existingLstat.isSymbolicLink()) {
@@ -3131,13 +3204,54 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
           throw createNotesError('INVALID_PATH', '目标路径已存在且不是文件夹');
         }
         const realNotes = typeof fs.realpath === 'function'
-          ? await fs.realpath(resolvedRoot).catch(() => resolvedRoot)
+          ? await fs.realpath(resolvedRoot)
           : resolvedRoot;
-        const realJournal = typeof fs.realpath === 'function'
-          ? await fs.realpath(journalRoot).catch(() => journalRoot)
-          : journalRoot;
+        if (
+          typeof mediaAccessModule.isSensitiveMediaPath === 'function'
+          && mediaAccessModule.isSensitiveMediaPath(realNotes, {
+            userDataDir: app.getPath('userData'),
+            allowUserDataMediaSubdir: false,
+          })
+        ) {
+          throw createNotesError('INVALID_PATH', '不能选择系统目录、网络路径或应用数据目录作为笔记目录');
+        }
         if (isEqualOrInside(realNotes, realJournal) || isEqualOrInside(realJournal, realNotes)) {
           throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');
+        }
+      } else {
+        let ancestorCursor = path.dirname(resolvedRoot);
+        while (true) {
+          const ancestorLstat = await fs.lstat(ancestorCursor).catch(() => null);
+          if (ancestorLstat) {
+            if (ancestorLstat.isSymbolicLink()) {
+              throw createNotesError('INVALID_PATH', '目标笔记目录的上级路径包含符号链接，已拒绝设置');
+            }
+            if (typeof fs.realpath === 'function') {
+              const realAncestor = await fs.realpath(ancestorCursor);
+              if (
+                typeof mediaAccessModule.isSensitiveMediaPath === 'function'
+                && mediaAccessModule.isSensitiveMediaPath(
+                  path.join(realAncestor, path.relative(ancestorCursor, resolvedRoot)),
+                  {
+                    userDataDir: app.getPath('userData'),
+                    allowUserDataMediaSubdir: false,
+                  },
+                )
+              ) {
+                throw createNotesError('INVALID_PATH', '不能选择系统目录、网络路径或应用数据目录作为笔记目录');
+              }
+              const reconstructed = path.join(realAncestor, path.relative(ancestorCursor, resolvedRoot));
+              if (isEqualOrInside(reconstructed, realJournal) || isEqualOrInside(realJournal, reconstructed)) {
+                throw createNotesError('INVALID_PATH', '笔记目录不能与日记库目录相同或互相包含');
+              }
+            }
+            break;
+          }
+          const parent = path.dirname(ancestorCursor);
+          if (parent === ancestorCursor) {
+            break;
+          }
+          ancestorCursor = parent;
         }
       }
 
@@ -3148,6 +3262,9 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
       await runInNotesRootQueue(resolvedRoot, async () => {
         assertNoExternalWriteLease('notes:set-root');
         assertNoBackupInFlight();
+        if (!isSameNotesRoot(getNotesRoot(), previousRoot)) {
+          throw createNotesError('INVALID_PATH', '笔记工作区已在并发操作中切换，请重试');
+        }
         await fs.mkdir(resolvedRoot, { recursive: true });
         getNotesConfigStore().set('notesRootPath', resolvedRoot);
         notesFtsInitialized = false;
@@ -3209,6 +3326,7 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
         const saved = await runInNotesRootQueue(root, async () => {
           assertNoExternalWriteLease('notes:save-image-asset');
           assertNoBackupInFlight();
+          await assertSafeNotePathTarget(root, safeNotePath);
           await assertWritableNoteTarget(safeNotePath);
           const noteDir = path.dirname(safeNotePath);
           const assetsDir = resolvePathInRoot(path.join(noteDir, 'assets'), root);
@@ -3218,8 +3336,22 @@ export const setupNotesHandlers = (options?: SetupNotesHandlersOptions) => {
             throw createNotesError('INVALID_PATH', '图片目录包含符号链接，已阻止写入');
           }
           await fs.mkdir(assetsDir, { recursive: true });
+          const realRoot = typeof fs.realpath === 'function'
+            ? await fs.realpath(root)
+            : path.resolve(root);
+          const realAssetsDir = typeof fs.realpath === 'function'
+            ? await fs.realpath(assetsDir)
+            : path.resolve(assetsDir);
+          if (!assertRealRelativePathSafe(realRoot, realAssetsDir).ok) {
+            throw createNotesError('INVALID_PATH', '图片目录超出笔记根目录，已阻止写入');
+          }
           const uniqueName = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${detectedExt}`;
           const destPath = resolvePathInRoot(path.join(assetsDir, uniqueName), root);
+          const destSymlinkCheck = await assertNoSymlinkSegments(path.resolve(root), destPath);
+          if (!destSymlinkCheck.ok) {
+            throw createNotesError('INVALID_PATH', '图片目标路径包含符号链接，已阻止写入');
+          }
+          markSelfNoteWrite(destPath);
           await atomicWriteFileSafe(destPath, buffer);
           authorizeMediaFilesForSession([destPath], {
             userDataDir: app.getPath('userData'),

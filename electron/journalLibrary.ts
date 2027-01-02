@@ -379,7 +379,7 @@ export const getJournalRoot = (): string => {
   // 未设置时默认使用 Documents/青竹/Journals；若新目录尚未创建且磁盘上已存在历史 Documents/LifeManager/Journals 则自动沿用。
   const override = process.env.LM_JOURNAL_ROOT?.trim();
   if (override) {
-    return override;
+    return path.resolve(override);
   }
   const documentsDir = app.getPath('documents');
   const nextDefault = path.join(documentsDir, APP_DEFAULT_DOCUMENTS_DIR_NAME, 'Journals');
@@ -506,6 +506,12 @@ const writeMirrorMetaIfDirty = async (
 
 const readDiskTextIfExists = async (filePath: string): Promise<string | null> => {
   try {
+    if (typeof fs.stat === 'function') {
+      const stat = await fs.stat(filePath);
+      if (stat && typeof stat.size === 'number' && stat.size > MAX_CONFLICT_BACKUP_BYTES) {
+        throw createJournalLibraryError('FILE_TOO_LARGE', '日记镜像文件超过 20 MB 上限，无法读取');
+      }
+    }
     const raw: unknown = await fs.readFile(filePath, 'utf-8');
     if (typeof raw === 'string') {
       return raw;
@@ -545,6 +551,26 @@ const sanitizeConflictBackupLabel = (rawLabel: unknown): string => {
   return cleaned;
 };
 
+const writeExclusiveConflictFile = async (filePath: string, content: string): Promise<boolean> => {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+  try {
+    handle = await fs.open(filePath, 'wx');
+    await handle.writeFile(content, 'utf-8');
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === 'EEXIST') {
+      return false;
+    }
+    throw error;
+  } finally {
+    if (handle) {
+      await handle.close().catch(() => undefined);
+    }
+  }
+};
+
 const createConflictBackup = async (
   rootPath: string,
   sourceFilePath: string,
@@ -561,6 +587,13 @@ const createConflictBackup = async (
   for (let attempt = 0; attempt < 20; attempt += 1) {
     const suffix = attempt === 0 ? '' : `-${attempt}`;
     const candidate = path.join(conflictsDir, `${labelledStem}.conflict-${timestamp}${suffix}.md`);
+    if (typeof fs.open === 'function') {
+      const created = await writeExclusiveConflictFile(candidate, content);
+      if (created) {
+        return candidate;
+      }
+      continue;
+    }
     const existing = await readDiskTextIfExists(candidate);
     if (existing === null) {
       await atomicWriteFileSafe(candidate, content);
@@ -572,6 +605,13 @@ const createConflictBackup = async (
     conflictsDir,
     `${labelledStem}.conflict-${timestamp}-${crypto.randomBytes(3).toString('hex')}.md`,
   );
+  if (typeof fs.open === 'function') {
+    const created = await writeExclusiveConflictFile(fallback, content);
+    if (!created) {
+      throw createJournalLibraryError('JOURNAL_CONFLICT', '无法生成唯一的冲突备份文件名');
+    }
+    return fallback;
+  }
   await atomicWriteFileSafe(fallback, content);
   return fallback;
 };
@@ -1221,6 +1261,39 @@ const findDeepestExistingRealPath = async (
   }
 };
 
+const assertNoSymlinkSegmentsInJournalRoot = async (
+  candidatePath: string,
+  resolvedRoot: string,
+): Promise<void> => {
+  if (typeof fs.lstat !== 'function') {
+    return;
+  }
+  const relativePath = getRelativeWithinJournalRoot(candidatePath, resolvedRoot);
+  if (relativePath === null) {
+    throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+  }
+  if (!relativePath) {
+    return;
+  }
+  let cursor = resolvedRoot;
+  for (const segment of relativePath.split(path.sep).filter(Boolean)) {
+    cursor = path.join(cursor, segment);
+    let stat;
+    try {
+      stat = await fs.lstat(cursor);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        break;
+      }
+      throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+    }
+    if (stat && typeof stat.isSymbolicLink === 'function' && stat.isSymbolicLink()) {
+      throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+    }
+  }
+};
+
 export const resolvePathInRoot = async (inputPath: string, rootPath: string): Promise<string> => {
   const resolvedRoot = path.resolve(rootPath);
   const candidate = path.isAbsolute(inputPath)
@@ -1230,6 +1303,8 @@ export const resolvePathInRoot = async (inputPath: string, rootPath: string): Pr
   if (!isPathWithinRoot(candidate, resolvedRoot)) {
     throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
   }
+
+  await assertNoSymlinkSegmentsInJournalRoot(candidate, resolvedRoot);
 
   if (typeof fs.realpath === 'function') {
     let realRoot: string | null = null;
@@ -1247,8 +1322,19 @@ export const resolvePathInRoot = async (inputPath: string, rootPath: string): Pr
 
     if (realRoot) {
       const realTargetAncestor = await findDeepestExistingRealPath(candidate, resolvedRoot);
-      if (realTargetAncestor && !isPathWithinRoot(realTargetAncestor, realRoot)) {
-        throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+      if (realTargetAncestor) {
+        if (!isPathWithinRoot(realTargetAncestor, realRoot)) {
+          throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+        }
+        const lexicalRel = getRelativeWithinJournalRoot(candidate, resolvedRoot) ?? '';
+        const lexicalHasHiddenSegment =
+          lexicalRel !== '' && lexicalRel.split(path.sep).some((seg) => seg.startsWith('.'));
+        if (!lexicalHasHiddenSegment) {
+          const realRel = getRelativeWithinJournalRoot(realTargetAncestor, realRoot) ?? '';
+          if (realRel !== '' && realRel.split(path.sep).some((seg) => seg.startsWith('.'))) {
+            throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
+          }
+        }
       }
     }
   }
@@ -1293,7 +1379,7 @@ const ensureMirrorForEntry = async (rootPath: string, date: string, entry: Daily
   if (!isJournalVisibleInLibrary(entry)) {
     throw createJournalLibraryError('ENTRY_NOT_FOUND', 'Journal entry not found');
   }
-  return syncLatestJournalMirrorDetailed(rootPath, date);
+  return syncLatestJournalMirrorDetailed(rootPath, date, { skipIfBackupInFlight: true });
 };
 
 export interface SetupJournalLibraryHandlersOptions {
@@ -1674,6 +1760,12 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
         assertMainWindowSender(event, 'journal-library:update-meta');
         assertNoExternalWriteLease('journal-library:update-meta');
         assertNoBackupInFlight();
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          throw createJournalLibraryError('INVALID_PATH', '日记元数据参数无效');
+        }
+        if (payload.starred !== undefined && typeof payload.starred !== 'boolean') {
+          throw createJournalLibraryError('INVALID_PATH', '收藏标记必须是布尔值');
+        }
         const date = resolveTargetJournalDate(payload?.date);
         const outcome = await runSerializedDBWrite(async () => {
           assertNoExternalWriteLease('journal-library:update-meta');
@@ -1767,8 +1859,8 @@ export const setupJournalLibraryHandlers = (options?: SetupJournalLibraryHandler
       assertJournalExternalOpenAllowed();
       const root = await ensureJournalRootExists();
       const safePath = await resolvePathInRoot(targetPath, root);
-      const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
-      const realTarget = await fs.realpath(safePath).catch(() => safePath);
+      const realRoot = await fs.realpath(root);
+      const realTarget = await fs.realpath(safePath);
       if (!isPathWithinRoot(realTarget, realRoot)) {
         throw createJournalLibraryError('INVALID_PATH', 'Path is outside journal root');
       }

@@ -169,6 +169,21 @@ const isSensitiveExportArtifactPath = (
     return true;
   }
 
+  if (
+    typeof userDataDir === 'string'
+    && userDataDir.trim().length > 0
+  ) {
+    const isWithinDir = (target: string, dir: string): boolean => {
+      const normTarget = normalizePathForCompare(target, platform);
+      const normDir = normalizePathForCompare(dir, platform).replace(/[\\/]+$/, '');
+      if (!normDir) return false;
+      return normTarget === normDir || normTarget.startsWith(`${normDir}${pathImpl.sep}`);
+    };
+    if (isWithinDir(resolved, userDataDir) || isWithinDir(parentDir, userDataDir)) {
+      return true;
+    }
+  }
+
   if (platform !== 'win32') {
     const tmpRoot = pathImpl.resolve(os.tmpdir());
     const relToTmp = pathImpl.relative(tmpRoot, resolved);
@@ -496,10 +511,11 @@ export const createExportArtifactRegistry = (
 
   const register = async (input: RegisterExportArtifactInput): Promise<string> => {
     ensureLoaded();
+    const pathImpl = platform === 'win32' ? path.win32 : path.posix;
     const artifactId = (input.artifactId ?? input.artifact?.artifactId ?? '').trim() || `exp_${randomUUID()}`;
     const record: ExportArtifactRecord = {
       artifactId,
-      filePath: path.resolve(input.filePath),
+      filePath: pathImpl.resolve(input.filePath),
       sha256: input.sha256.trim().toLowerCase(),
       byteSize: Math.max(0, Math.trunc(input.byteSize)),
       createdAt: input.createdAt ?? now().toISOString(),
@@ -654,15 +670,19 @@ export const createExportArtifactRegistry = (
     const force = options?.force === true;
 
     const registeredEntry = getById(token.artifactId);
-    if (registeredEntry) {
-      const tokenCompare = normalizePathForCompare(token.filePath, platform);
-      const entryCompare = normalizePathForCompare(registeredEntry.filePath, platform);
-      if (tokenCompare !== entryCompare) {
-        return {
-          ok: false,
-          message: '撤销目标路径与导出登记记录不匹配，已拒绝删除',
-        };
-      }
+    if (!registeredEntry) {
+      return {
+        ok: false,
+        message: '导出记录已过期或无法核验，已拒绝删除',
+      };
+    }
+    const tokenCompare = normalizePathForCompare(token.filePath, platform);
+    const entryCompare = normalizePathForCompare(registeredEntry.filePath, platform);
+    if (tokenCompare !== entryCompare) {
+      return {
+        ok: false,
+        message: '撤销目标路径与导出登记记录不匹配，已拒绝删除',
+      };
     }
 
     // 第一阶段：严格执行不可绕过的路径、扩展名、非符号链接与敏感目录检查（force 亦不得跳过）

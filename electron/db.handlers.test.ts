@@ -98,13 +98,19 @@ afterAll(() => {
 
 let prevDevServerUrl: string | undefined;
 
-const registerAndCreateMainEvent = async (win?: BrowserWindowMock) => {
+const registerAndCreateMainEvent = async (
+  win?: BrowserWindowMock,
+  ...otherMainWindows: BrowserWindowMock[]
+) => {
   const senderGuard = await import('./ipcSenderGuard');
   const sender = win?.webContents ?? {
     getURL: () => 'http://localhost:5173/',
     isDestroyed: () => false,
   };
   senderGuard.registerMainWindowSender(sender);
+  for (const other of otherMainWindows) {
+    senderGuard.registerAuxiliaryWindowSender(other.webContents, 'main' as never);
+  }
   return { sender, senderFrame: { parent: null } };
 };
 
@@ -182,7 +188,7 @@ describe('electron db IPC handlers', () => {
     const updateHandler = handlers.get('db:update');
     expect(updateHandler).toBeTruthy();
 
-    const mainEvent = await registerAndCreateMainEvent(mainWindow);
+    const mainEvent = await registerAndCreateMainEvent(mainWindow, floatingWindow);
     await updateHandler!(
       mainEvent,
       'settings',
@@ -312,7 +318,7 @@ describe('electron db IPC handlers', () => {
     const now = '2026-06-01T09:00:00.000Z';
     fakeStore.write.mockClear();
 
-    const mainEvent = await registerAndCreateMainEvent(mainWindow);
+    const mainEvent = await registerAndCreateMainEvent(mainWindow, floatingWindow);
     const saveSessionRes = await chatMutateHandler!(
       mainEvent,
       {
@@ -487,7 +493,7 @@ describe('electron db IPC handlers', () => {
     await mod.setupDB();
 
     const clearAllHandler = handlers.get('db:clear-all')!;
-    const mainEvent = await registerAndCreateMainEvent(mainWindow);
+    const mainEvent = await registerAndCreateMainEvent(mainWindow, floatingWindow);
     mainWindow.webContents.send.mockClear();
     floatingWindow.webContents.send.mockClear();
 
@@ -947,6 +953,7 @@ describe('electron db IPC handlers', () => {
       };
 
       senderGuard.registerMainWindowSender(mainSender);
+      senderGuard.registerAuxiliaryWindowSender(secondMainWindow.webContents, 'main' as never);
       senderGuard.registerAuxiliaryWindowSender(auxSender);
 
       const mod = await import('./db');

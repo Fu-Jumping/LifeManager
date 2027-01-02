@@ -153,6 +153,10 @@ export const resolveWindowSenderRole = (
     }
     return hasAuxiliaryQueryParam(rawUrl) ? 'unknown' : 'main';
   }
+  // 生产态一律严格 fail-closed，未登记窗口返回 'unknown'；仅 Vitest 未登记夹具在无任何窗口注册时保留 URL 识别以兼容既有 db 单测。
+  if (!process.env.VITEST || mainWebContents !== null || auxiliaryWebContents.size > 0) {
+    return 'unknown';
+  }
   if (typeof sender.getURL !== 'function') {
     return 'unknown';
   }
@@ -160,15 +164,28 @@ export const resolveWindowSenderRole = (
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
     return 'unknown';
   }
+  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
   const auxKind = resolveAuxiliaryWindowKindFromUrl(rawUrl);
   if (auxKind) {
-    return auxKind;
+    const expectedQuery: Partial<Record<AuxiliaryWindowQueryKey, string>> =
+      auxKind === 'notes-export'
+        ? { 'notes-export': '1' }
+        : auxKind === 'summary-export'
+          ? { 'summary-export': '1' }
+          : auxKind === 'focus-floating'
+            ? { focusFloating: '1' }
+            : { focusLockOverlay: '1' };
+    return isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths, expectedQuery)
+      ? auxKind
+      : 'unknown';
   }
-  if (hasAuxiliaryQueryParam(rawUrl)) {
-    return 'unknown';
+  if (
+    !hasAuxiliaryQueryParam(rawUrl)
+    && isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths)
+  ) {
+    return 'main';
   }
-  const { allowedOrigins, allowedFilePaths } = resolveDefaultAllowedNavigationTargets();
-  return isAllowedAppNavigation(rawUrl, allowedOrigins, allowedFilePaths) ? 'main' : 'unknown';
+  return 'unknown';
 };
 
 const assertTopLevelSenderFrame = (

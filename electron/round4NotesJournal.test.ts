@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import path from 'node:path';
 
 const { handlers, fsMock, shellMock, mockDbData } = vi.hoisted(() => ({
@@ -85,9 +85,21 @@ vi.mock('./ipcSenderGuard', () => ({
 import { normalizeNotesMeta } from './shared/notesFsCore';
 
 describe('Round 4 Slice E — Notes & Journal Library Main Process Hardening', () => {
+  let savedJournalRootEnv: string | undefined;
+
   beforeEach(() => {
+    savedJournalRootEnv = process.env.LM_JOURNAL_ROOT;
+    delete process.env.LM_JOURNAL_ROOT;
     handlers.clear();
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    if (savedJournalRootEnv !== undefined) {
+      process.env.LM_JOURNAL_ROOT = savedJournalRootEnv;
+    } else {
+      delete process.env.LM_JOURNAL_ROOT;
+    }
   });
 
   it('N-10: normalizeNotesMeta deduplicates POSIX/backslash keys cleanly', () => {

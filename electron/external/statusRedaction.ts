@@ -1,3 +1,4 @@
+import os from 'node:os';
 import type {
   BatchMutationEntry,
   BatchUndoRecord,
@@ -13,8 +14,54 @@ import { isToolAllowedByGroups } from './bridgeContract';
 export interface RedactBridgeStatusOptions {
   clientId?: string | null;
   effectiveScope: BridgeScope;
+  allowExport?: boolean;
   allowedGroups?: readonly McpToolDomainGroup[];
 }
+
+const redactHomeDirPrefix = (filePath: string): string => {
+  const home = os.homedir();
+  if (!home) {
+    return filePath;
+  }
+  const normalizedHome = home.replace(/[\\/]+$/, '');
+  if (!normalizedHome) {
+    return filePath;
+  }
+  const lowerHome = normalizedHome.toLowerCase();
+  const lowerTarget = filePath.toLowerCase();
+  if (lowerTarget === lowerHome) {
+    return '~';
+  }
+  if (
+    lowerTarget.startsWith(`${lowerHome}/`)
+    || lowerTarget.startsWith(`${lowerHome}\\`)
+  ) {
+    return `~${filePath.slice(normalizedHome.length)}`;
+  }
+  return filePath;
+};
+
+const redactAuditEntry = (
+  entry: ExternalAuditEntry,
+  activeScope: BridgeScope,
+  allowExport: boolean,
+): ExternalAuditEntry => {
+  if (!entry.meta || typeof entry.meta !== 'object') {
+    return { ...entry };
+  }
+  const nextMeta = { ...entry.meta };
+  if ('resolvedOutputPath' in nextMeta && nextMeta.resolvedOutputPath !== undefined) {
+    if (activeScope === 'read' || !allowExport) {
+      delete nextMeta.resolvedOutputPath;
+    } else if (typeof nextMeta.resolvedOutputPath === 'string') {
+      nextMeta.resolvedOutputPath = redactHomeDirPrefix(nextMeta.resolvedOutputPath);
+    }
+  }
+  return {
+    ...entry,
+    meta: nextMeta,
+  };
+};
 
 export type RedactedBridgeClientPolicy = Omit<BridgeClientPolicy, 'tokenId'>;
 
@@ -122,9 +169,8 @@ export function redactBridgeStatusSnapshot(
   )
     .filter((batch) => sameClient(batch.clientId))
     .map((batch) => {
-      const safeEntries: RedactedBatchMutationEntry[] = (
-        Array.isArray(batch.entries) ? batch.entries : []
-      )
+      const rawEntries = Array.isArray(batch.entries) ? batch.entries : [];
+      const safeEntries: RedactedBatchMutationEntry[] = rawEntries
         .filter((entry) => groupAllowed(entry.toolName))
         .map((entry) => ({
           seq: entry.seq,
@@ -136,6 +182,21 @@ export function redactBridgeStatusSnapshot(
             ? { mutatedCollections: entry.mutatedCollections }
             : {}),
         }));
+      const wasGroupFiltered = safeEntries.length < rawEntries.length;
+      const derivedCollections = wasGroupFiltered
+        ? Array.from(
+            new Set(
+              safeEntries.flatMap((entry) =>
+                Array.isArray(entry.mutatedCollections) ? entry.mutatedCollections : [],
+              ),
+            ),
+          )
+        : batch.affectedCollections;
+      const derivedSummary = wasGroupFiltered
+        ? (safeEntries.length === 0
+            ? '当前权限组无可见操作记录'
+            : `已过滤为 ${safeEntries.length} 项当前权限组可见操作`)
+        : batch.summary;
       return {
         batchId: batch.batchId,
         clientId: batch.clientId,
@@ -144,18 +205,21 @@ export function redactBridgeStatusSnapshot(
         startedAt: batch.startedAt,
         ...(batch.committedAt !== undefined ? { committedAt: batch.committedAt } : {}),
         ...(batch.undoneAt !== undefined ? { undoneAt: batch.undoneAt } : {}),
-        summary: batch.summary,
+        summary: derivedSummary,
         hasFullSnapshot: batch.hasFullSnapshot,
         entries: safeEntries,
-        affectedCollections: activeScope === 'read' ? [] : batch.affectedCollections,
-        affectedPaths: activeScope === 'read' ? [] : batch.affectedPaths,
+        affectedCollections: activeScope === 'read' ? [] : derivedCollections,
+        affectedPaths: activeScope === 'read' || wasGroupFiltered ? [] : batch.affectedPaths,
         undoAvailable: batch.undoAvailable,
       };
     });
 
+  const canViewExportPaths = options.allowExport === true;
   const redactedAuditEntries = (
     Array.isArray(status.recentAuditEntries) ? status.recentAuditEntries : []
-  ).filter((entry) => sameClient(entry.clientId) && groupAllowed(entry.toolName));
+  )
+    .filter((entry) => sameClient(entry.clientId) && groupAllowed(entry.toolName))
+    .map((entry) => redactAuditEntry(entry, activeScope, canViewExportPaths));
 
   return {
     running: status.running,

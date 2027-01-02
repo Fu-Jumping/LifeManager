@@ -718,6 +718,8 @@ describe('SQLite error classification, busy retry, and external write lease guar
       return originalWrite();
     };
 
+    const { registerAuxiliaryWindowSender } = await import('./ipcSenderGuard');
+    registerAuxiliaryWindowSender(otherWin.webContents, 'main' as never);
     const events: string[] = [];
     otherWin.webContents.send.mockImplementation((channel: string, payload: { key?: string }) => {
       if (channel === 'db:updated' && payload?.key) {
@@ -808,6 +810,8 @@ describe('SQLite error classification, busy retry, and external write lease guar
       return { changedKeys: ['tasks', 'progressRecords', 'taskOccurrences'], result: undefined };
     });
 
+    const { registerAuxiliaryWindowSender } = await import('./ipcSenderGuard');
+    registerAuxiliaryWindowSender(otherWin.webContents, 'main' as never);
     const gensBefore = mod.getDBGenerationSnapshot().collectionGenerations;
     senderWin.webContents.send.mockClear();
     otherWin.webContents.send.mockClear();

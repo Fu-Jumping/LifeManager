@@ -95,6 +95,41 @@ const MAX_SINGLE_SLICE_MINUTES = 1439;
 const MAX_FOCUS_SEGMENTS = 500;
 const MAX_SUBDIVIDE_DEPTH = 16;
 
+const MAX_SAFE_DATE_EPOCH_MS = 8_640_000_000_000_000;
+
+const isValidEpochMs = (value: unknown): value is number => {
+  if (
+    typeof value !== 'number'
+    || !Number.isFinite(value)
+    || Math.abs(value) > MAX_SAFE_DATE_EPOCH_MS
+  ) {
+    return false;
+  }
+  const date = new Date(value);
+  const year = date.getUTCFullYear();
+  return Number.isFinite(date.getTime()) && year >= 1 && year <= 9999 && dayjs(value).isValid();
+};
+
+const pickAllowedFocusLogFields = (raw: FocusLog, restoredAt: string): FocusLog => {
+  const clean: FocusLog = {
+    id: raw.id,
+    date: raw.date,
+    startTime: raw.startTime,
+    endTime: raw.endTime,
+    duration: raw.duration,
+    tag: raw.tag,
+    updatedAt: restoredAt,
+    deletedAt: null,
+  };
+  if (typeof raw.taskId === 'string') clean.taskId = raw.taskId;
+  if (typeof raw.habitId === 'string') clean.habitId = raw.habitId;
+  if (typeof raw.sessionId === 'string') clean.sessionId = raw.sessionId;
+  if (typeof raw.content === 'string') clean.content = raw.content;
+  if (typeof raw.isConcurrent === 'boolean') clean.isConcurrent = raw.isConcurrent;
+  if (typeof raw.createdAt === 'string') clean.createdAt = raw.createdAt;
+  return clean;
+};
+
 interface RawActiveSlice {
   startMs: number;
   endMs: number;
@@ -721,10 +756,8 @@ export const createMainProcessFocusSessionCommands = (
         if (!shouldSplitSegments) {
           const singleSeg = sortedSegments.length === 1 ? sortedSegments[0] : undefined;
           const hasValidPayloadMsPair = (
-            typeof payloadStartAtMs === 'number'
-            && Number.isFinite(payloadStartAtMs)
-            && typeof payloadEndAtMs === 'number'
-            && Number.isFinite(payloadEndAtMs)
+            isValidEpochMs(payloadStartAtMs)
+            && isValidEpochMs(payloadEndAtMs)
             && payloadEndAtMs >= payloadStartAtMs
           );
           // TM-07: 单段连续专注优先复用 segments 或 payload 透传的毫秒边界，向后兼容旧调用方 writeOptions
@@ -815,10 +848,19 @@ export const createMainProcessFocusSessionCommands = (
         const dayStartHour = normalizeDayStartHour(
           getDayStartHour() ?? draft.settings?.schedule?.dayStartHour,
         );
-        const resolvedSessionId = log.sessionId || existingRecord.sessionId;
+        const {
+          segments: _ignoredSegments,
+          startAtMs: _ignoredStartAtMs,
+          endAtMs: _ignoredEndAtMs,
+          ...baseLog
+        } = log as MainProcessFocusPersistInput;
+        void _ignoredSegments;
+        void _ignoredStartAtMs;
+        void _ignoredEndAtMs;
+        const resolvedSessionId = baseLog.sessionId || existingRecord.sessionId;
         const logsToInsert = materializeFocusLogs(
           {
-            ...log,
+            ...baseLog,
             sessionId: resolvedSessionId,
           },
           nowIso,
@@ -877,11 +919,7 @@ export const createMainProcessFocusSessionCommands = (
             return item;
           }
           changed = true;
-          return {
-            ...snapshotLog,
-            updatedAt: restoredAt,
-            deletedAt: null,
-          };
+          return pickAllowedFocusLogFields(snapshotLog, restoredAt);
         });
         if (!changed) {
           return { changedKeys: [], result: undefined };
@@ -904,10 +942,10 @@ const assertValidWriteOptions = (raw: unknown): FocusSessionWriteOptions | undef
   if (raw.dateKind !== undefined && raw.dateKind !== 'physical' && raw.dateKind !== 'logical') {
     throw new Error('专注写入日期类型无效');
   }
-  if (raw.startAtMs !== undefined && (typeof raw.startAtMs !== 'number' || !Number.isFinite(raw.startAtMs))) {
+  if (raw.startAtMs !== undefined && !isValidEpochMs(raw.startAtMs)) {
     throw new Error('专注开始时间戳无效');
   }
-  if (raw.endAtMs !== undefined && (typeof raw.endAtMs !== 'number' || !Number.isFinite(raw.endAtMs))) {
+  if (raw.endAtMs !== undefined && !isValidEpochMs(raw.endAtMs)) {
     throw new Error('专注结束时间戳无效');
   }
   if (typeof raw.startAtMs === 'number' && typeof raw.endAtMs === 'number') {
@@ -967,10 +1005,10 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
   if (raw.isConcurrent !== undefined && typeof raw.isConcurrent !== 'boolean') {
     throw new Error('专注并发标记格式无效');
   }
-  if (raw.startAtMs !== undefined && (typeof raw.startAtMs !== 'number' || !Number.isFinite(raw.startAtMs))) {
+  if (raw.startAtMs !== undefined && !isValidEpochMs(raw.startAtMs)) {
     throw new Error('专注开始时间戳无效');
   }
-  if (raw.endAtMs !== undefined && (typeof raw.endAtMs !== 'number' || !Number.isFinite(raw.endAtMs))) {
+  if (raw.endAtMs !== undefined && !isValidEpochMs(raw.endAtMs)) {
     throw new Error('专注结束时间戳无效');
   }
   if (typeof raw.startAtMs === 'number' && typeof raw.endAtMs === 'number') {
@@ -989,13 +1027,13 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
       throw new Error('专注分段数量超出上限');
     }
     let totalSegmentMs = 0;
+    let minStartMs = Number.POSITIVE_INFINITY;
+    let maxEndMs = Number.NEGATIVE_INFINITY;
     for (const seg of raw.segments) {
       if (
         !isPlainObject(seg)
-        || typeof seg.startMs !== 'number'
-        || typeof seg.endMs !== 'number'
-        || !Number.isFinite(seg.startMs)
-        || !Number.isFinite(seg.endMs)
+        || !isValidEpochMs(seg.startMs)
+        || !isValidEpochMs(seg.endMs)
         || seg.endMs <= seg.startMs
       ) {
         throw new Error('专注分段时间戳无效');
@@ -1004,8 +1042,10 @@ const assertValidFocusLogPayload = (raw: unknown): MainProcessFocusPersistInput 
       if (segSpanMs > MAX_FOCUS_SPAN_MS) {
         throw new Error('单个专注分段跨度不能超过 7 天');
       }
+      if (seg.startMs < minStartMs) minStartMs = seg.startMs;
+      if (seg.endMs > maxEndMs) maxEndMs = seg.endMs;
       totalSegmentMs += segSpanMs;
-      if (totalSegmentMs > MAX_FOCUS_SPAN_MS) {
+      if (totalSegmentMs > MAX_FOCUS_SPAN_MS || maxEndMs - minStartMs > MAX_FOCUS_SPAN_MS) {
         throw new Error('专注分段总跨度不能超过 7 天');
       }
     }

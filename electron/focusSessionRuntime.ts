@@ -389,6 +389,7 @@ export const createFocusSessionRuntime = ({
   let lastPhaseMutationReceipt: FocusStopMutationReceipt | null = null;
   let pendingPersistFailures: FocusSessionPersistInput[] = [];
   let inFlightFlushPromise: Promise<number> | null = null;
+  let flushGeneration = 0;
   let inFlightStartupRecoveryPromise: Promise<FocusRecoveryOutcome> | null = null;
   let startupRecoveryGeneration = 0;
   let lastRecoveryWriteMonoMs: number | null = null;
@@ -1072,21 +1073,27 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     if (inFlightFlushPromise) {
       return inFlightFlushPromise;
     }
+    const runFlushGeneration = flushGeneration;
     const task = (async () => {
       if (inFlightStartupRecoveryPromise) {
         await inFlightStartupRecoveryPromise.catch(() => undefined);
       }
       let flushed = 0;
       try {
-        while (pendingPersistFailures.length > 0) {
+        while (pendingPersistFailures.length > 0 && runFlushGeneration === flushGeneration) {
           const head = pendingPersistFailures[0]!;
           await addFocusSession(head);
-          pendingPersistFailures.shift();
+          if (runFlushGeneration !== flushGeneration) {
+            break;
+          }
+          if (pendingPersistFailures[0] === head) {
+            pendingPersistFailures.shift();
+          }
           flushed += 1;
         }
         return flushed;
       } finally {
-        if (flushed > 0) {
+        if (flushed > 0 && runFlushGeneration === flushGeneration) {
           if (buildLiveRecoveryDraft()) {
             writeRecoveryDraftNow();
           } else {
@@ -1774,7 +1781,12 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
   const startDetailed = async (
     input: FocusSessionStartInput,
   ): Promise<FocusSessionStartDetailedResult> => {
-    while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
+    while (
+      inFlightStopPromise
+      || inFlightCompletionPromise
+      || inFlightStartupRecoveryPromise
+      || inFlightFlushPromise
+    ) {
       if (inFlightStopPromise) {
         await inFlightStopPromise.catch(() => undefined);
       }
@@ -1784,9 +1796,29 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
       if (inFlightStartupRecoveryPromise) {
         await inFlightStartupRecoveryPromise.catch(() => undefined);
       }
+      if (inFlightFlushPromise) {
+        await inFlightFlushPromise.catch(() => undefined);
+      }
     }
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
       return { snapshot, didStartNewSession: false };
+    }
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Error('专注启动参数无效');
+    }
+    if (input.mode !== 'pomodoro' && input.mode !== 'custom' && input.mode !== 'stopwatch') {
+      throw new Error('专注模式参数无效');
+    }
+    if (
+      !input.selection
+      || typeof input.selection !== 'object'
+      || Array.isArray(input.selection)
+      || typeof input.selection.label !== 'string'
+      || (input.selection.type !== 'task' && input.selection.type !== 'habit' && input.selection.type !== 'custom')
+      || (input.selection.type === 'task' && typeof input.selection.taskId !== 'string')
+      || (input.selection.type === 'habit' && typeof input.selection.habitId !== 'string')
+    ) {
+      throw new Error('专注目标参数无效');
     }
 
     let normalizedInitialSeconds = 0;
@@ -2064,13 +2096,19 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     abortForDatabaseChange: async () => {
       sessionGeneration += 1;
       startupRecoveryGeneration += 1;
+      flushGeneration += 1;
       currentPhaseToken = {};
       isPersistingPhase = false;
       lastPhaseMutationReceipt = null;
       userActionDuringCompletion = 'abort';
       pendingPersistFailures = [];
       clearTimer();
-      while (inFlightStopPromise || inFlightCompletionPromise || inFlightStartupRecoveryPromise) {
+      while (
+        inFlightStopPromise
+        || inFlightCompletionPromise
+        || inFlightStartupRecoveryPromise
+        || inFlightFlushPromise
+      ) {
         if (inFlightStopPromise) {
           await inFlightStopPromise.catch(() => undefined);
         }
@@ -2079,6 +2117,9 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
         }
         if (inFlightStartupRecoveryPromise) {
           await inFlightStartupRecoveryPromise.catch(() => undefined);
+        }
+        if (inFlightFlushPromise) {
+          await inFlightFlushPromise.catch(() => undefined);
         }
       }
       pendingPersistFailures = [];
@@ -2380,6 +2421,7 @@ const compactSegmentsForPersist = (segments: FocusActiveSegment[]): FocusActiveS
     dispose: () => {
       sessionGeneration += 1;
       startupRecoveryGeneration += 1;
+      flushGeneration += 1;
       currentPhaseToken = {};
       currentPhasePersisted = false;
       isPersistingPhase = false;

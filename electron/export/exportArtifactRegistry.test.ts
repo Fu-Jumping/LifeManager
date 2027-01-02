@@ -262,5 +262,43 @@ describe('exportArtifactRegistry', () => {
     expect(registry.getById(artifactId)).toBeNull();
     // Sibling file untouched
     expect(fs.existsSync(otherFile)).toBe(true);
+
+    // 5. Unregistered artifactId must be rejected (fail-closed) even with force=true
+    const unregisteredFile = path.join(exportDir, 'unregistered.png');
+    fs.writeFileSync(unregisteredFile, SAMPLE_PNG_A);
+    const unregisteredRes = await registry.safeDeleteByUndoToken(
+      {
+        artifactId: 'exp_never_registered',
+        filePath: unregisteredFile,
+        expectedSha256: hashA,
+        expectedByteSize: SAMPLE_PNG_A.byteLength,
+      },
+      { force: true },
+    );
+    expect(unregisteredRes.ok).toBe(false);
+    expect(fs.existsSync(unregisteredFile)).toBe(true);
+  });
+
+  it('rejects POSIX userDataDir nested under os.tmpdir() before tmp exemption', async () => {
+    const posixTmpBase = os.tmpdir().startsWith('/') ? os.tmpdir() : '/tmp';
+    const posixTmpUserData = path.posix.join(posixTmpBase, 'lm-tmp-userdata');
+    const nestedPng = path.posix.join(posixTmpUserData, 'internal.png');
+    const registry = createExportArtifactRegistry({
+      getUserDataDir: () => posixTmpUserData,
+      platform: 'linux',
+    });
+    const artifactId = await registry.register({
+      artifactId: 'exp_tmp_ud',
+      filePath: nestedPng,
+      sha256: sha256Hex(SAMPLE_PNG_A),
+      byteSize: SAMPLE_PNG_A.byteLength,
+    });
+    const res = await registry.verifyFileMatchesArtifact(artifactId, {
+      userDataDir: posixTmpUserData,
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.errorCode).toBe('SENSITIVE_PATH');
+    }
   });
 });

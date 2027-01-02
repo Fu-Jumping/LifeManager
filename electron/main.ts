@@ -92,7 +92,10 @@ import {
 } from './export/summaryExportService';
 import { getSharedFtsIndexRepository } from './storage/ftsIndexRepository';
 import { createAgentMemoryRepository } from './storage/agentMemoryRepository';
-import { consolidateOfflineMemories } from './ai/memory/sleepTimeConsolidator';
+import {
+  consolidateOfflineMemories,
+  runWithMemoryConsolidationLock,
+} from './ai/memory/sleepTimeConsolidator';
 import { mergeSettings, mergeSettingsPatch } from '../src/shared/settings';
 import { createExternalAuditStore } from './external/auditStore';
 import { atomicWriteFileSafe } from './external/atomicFile';
@@ -737,7 +740,34 @@ let lastFocusPhaseChangedNotificationKey: string | null = null;
 let powerResumeListenerRegistered = false;
 let memoryConsolidationTimer: ReturnType<typeof setTimeout> | null = null;
 let scheduleMemoryConsolidationRef: ((delayMs: number) => void) | null = null;
-let lastRecycleBinPurgeAtMs = Date.now();
+let lastRecycleBinPurgeAtMs: number | null = null;
+const LAST_RECYCLE_BIN_PURGE_AT_MS_KEY = 'maintenance.lastRecycleBinPurgeAtMs';
+const getLastRecycleBinPurgeAtMs = (): number => {
+  if (lastRecycleBinPurgeAtMs !== null) {
+    return lastRecycleBinPurgeAtMs;
+  }
+  try {
+    const stored = store?.get?.(LAST_RECYCLE_BIN_PURGE_AT_MS_KEY);
+    if (typeof stored === 'number' && Number.isFinite(stored) && stored >= 0) {
+      lastRecycleBinPurgeAtMs = stored;
+      return stored;
+    }
+  } catch {
+    // Ignore store read failure and treat purge as due.
+  }
+  lastRecycleBinPurgeAtMs = 0;
+  return 0;
+};
+const setLastRecycleBinPurgeAtMs = (ms: number): void => {
+  lastRecycleBinPurgeAtMs = ms;
+  try {
+    store?.set?.(LAST_RECYCLE_BIN_PURGE_AT_MS_KEY, ms);
+  } catch {
+    // Ignore store write failure.
+  }
+};
+let registerSummaryExportProtocolForSession: ((targetSession: electron.Session) => void) | null = null;
+const registeredLifemanagerFileProtocols = new WeakSet<object>();
 let startupFocusTrayRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let dietMediaCleanupTimer: ReturnType<typeof setTimeout> | null = null;
 let dietMediaCleanupInFlight: Promise<void> | null = null;
@@ -815,13 +845,13 @@ const handlePowerResume = () => {
     });
   }
   notificationManager?.tickDailySummaryReminder();
-  if (!process.env.VITEST && !isHeadlessBridgeMode && scheduleMemoryConsolidationRef) {
+  if (!process.env.VITEST && !isEffectivelyHeadlessMode() && scheduleMemoryConsolidationRef) {
     try {
       const snapshot = getMainDB().data;
       const dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
       const logicalToday = formatLogicalDate(new Date(), dayStartHour);
       const lastDate = store?.get?.(LAST_MEMORY_CONSOLIDATED_DATE_KEY);
-      const purgeDue = Date.now() - lastRecycleBinPurgeAtMs >= RECYCLE_BIN_PURGE_INTERVAL_MS;
+      const purgeDue = Date.now() - getLastRecycleBinPurgeAtMs() >= RECYCLE_BIN_PURGE_INTERVAL_MS;
       if ((typeof lastDate !== 'string' || lastDate !== logicalToday) || purgeDue) {
         scheduleMemoryConsolidationRef(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
       }
@@ -1546,13 +1576,18 @@ const flushStartupDeferredFocusTray = async (
 const clearFocusDeferralTrayCompletely = async (): Promise<void> => {
   clearStartupFocusTrayRetryTimer();
   focusDeferralTray?.clear();
+  await focusDeferralTray?.waitForPersistence?.().catch(() => undefined);
   const trayFilePath = path.join(app.getPath('userData'), 'focus-deferral-tray.json');
   await fs.promises.rm(trayFilePath, { force: true }).catch(() => undefined);
+  await fs.promises.rm(`${trayFilePath}.quarantine.json`, { force: true }).catch(() => undefined);
 };
 
 const purgeExternalUndoHistoryCompletely = async (): Promise<void> => {
-  const undoRoot = path.join(app.getPath('userData'), 'bridge-undo');
+  const userDataDir = app.getPath('userData');
+  const undoRoot = path.join(userDataDir, 'bridge-undo');
+  const undoCasRoot = path.join(userDataDir, 'bridge-undo-cas');
   await fs.promises.rm(undoRoot, { recursive: true, force: true }).catch(() => undefined);
+  await fs.promises.rm(undoCasRoot, { recursive: true, force: true }).catch(() => undefined);
   await externalAuditStore?.clearAll();
   emitExternalAgentHubUpdated();
 };
@@ -1732,12 +1767,10 @@ const getOrCreateFocusLockExtensionToken = (): string => {
 
 const rotateFocusLockExtensionToken = (): FocusLockExtensionPairingInfo => {
   const generated = `lmfg_${randomBytes(24).toString('hex')}`;
-  cachedFocusLockExtensionToken = generated;
-  try {
-    store?.set?.(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, encodeFocusLockTokenForStore(generated));
-  } catch (err) {
-    console.warn('[focusLock] Failed to rotate extension token:', err);
+  if (store && typeof store.set === 'function') {
+    store.set(FOCUS_LOCK_EXTENSION_TOKEN_STORE_KEY, encodeFocusLockTokenForStore(generated));
   }
+  cachedFocusLockExtensionToken = generated;
   focusLockCoordinator?.resetExtensionHeartbeat();
   return getFocusLockPairingInfo();
 };
@@ -2128,7 +2161,21 @@ function registerFocusIpc () {
     // LIFE-01: 备份恢复（破坏性换库）或外部写租约期间禁止启动新专注或重新布防锁定；只读导出期间允许专注完成延后暂存（STOR-4）。
     assertNoBackupRestoreInFlight();
     leaseManager?.assertCanHumanEdit('focus-session:start');
-    const rawLockMode = input?.lockMode;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new Error('专注启动参数无效');
+    }
+    if (input.mode !== 'pomodoro' && input.mode !== 'custom' && input.mode !== 'stopwatch') {
+      throw new Error('专注模式参数无效');
+    }
+    if (
+      !input.selection
+      || typeof input.selection !== 'object'
+      || Array.isArray(input.selection)
+      || typeof input.selection.label !== 'string'
+    ) {
+      throw new Error('专注目标参数无效');
+    }
+    const rawLockMode = input.lockMode;
     if (
       rawLockMode !== undefined
       && (typeof rawLockMode !== 'string' || !VALID_FOCUS_LOCK_MODES.has(rawLockMode as FocusLockMode))
@@ -2237,6 +2284,9 @@ function registerFocusIpc () {
   }
   ipcMain.handle('focus-floating:update-display-settings', (event, patch: Partial<FocusFloatingDisplaySettings>) => {
     assertTrustedMainOrFloatingSender(event, 'focus-floating:update-display-settings');
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error('悬浮窗显示设置参数无效');
+    }
     const settings = focusFloatingWindowManager?.updateDisplaySettings(patch) ?? DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS;
     return settings;
   });
@@ -2463,7 +2513,7 @@ const applyMainWindowZoomFactor = (
   options?: { notify?: boolean; silent?: boolean },
 ): number => {
   const normalized = normalizeZoomFactor(factor);
-  if (targetWindow && !targetWindow.isDestroyed()) {
+  if (targetWindow && !targetWindow.isDestroyed() && !targetWindow.webContents?.isDestroyed?.()) {
     targetWindow.webContents.setZoomFactor(normalized);
     if (options?.notify) {
       const bounds = typeof targetWindow.getBounds === 'function' ? targetWindow.getBounds() : null;
@@ -2474,7 +2524,7 @@ const applyMainWindowZoomFactor = (
       const effectiveCssWidth = windowWidth !== null ? windowWidth / normalized : null;
       const viewportCompressed =
         effectiveCssWidth !== null && effectiveCssWidth < 780 && normalized > DEFAULT_ZOOM_FACTOR;
-      targetWindow.webContents.send('lifemanager:zoom-changed', {
+      safeWebContentsSend(targetWindow, 'lifemanager:zoom-changed', {
         factor: normalized,
         percent: Math.round(normalized * 100),
         ...(options.silent ? { silent: true } : {}),
@@ -2974,6 +3024,21 @@ const ensureSummaryExportServices = (): {
         'dist',
         'index.html',
       ),
+      registerProtocolForSession: (targetSession) => {
+        registerSummaryExportProtocolForSession?.(targetSession);
+      },
+      onAllJobsDrained: () => {
+        const hasActiveTray = Boolean(trayManager?.hasActiveTray());
+        if (
+          !isAppQuitting
+          && !isEffectivelyHeadlessMode()
+          && process.platform !== 'darwin'
+          && !hasActiveTray
+          && BrowserWindow.getAllWindows().every((win) => !win || win.isDestroyed?.())
+        ) {
+          app.quit();
+        }
+      },
     });
   }
   return {
@@ -4230,6 +4295,7 @@ const setupExternalAgentRuntime = () => {
           throw new Error('无法创建或恢复主窗口');
         }
         hasPromotedHeadlessToGui = true;
+        scheduleMemoryConsolidationRef?.(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
       } catch (error) {
         if (previousMode === 'headless') {
           externalBridgeServer?.setMode('headless');
@@ -4415,7 +4481,9 @@ if (acquiredSingleInstanceLock) {
     const reasonText =
       recoveryNotice.reason === 'zero-byte-sqlite'
         ? '检测到本地数据库文件（lifemanager.db）为空文件（0 字节）'
-        : '检测到本地数据库文件（lifemanager.db）已损坏，无法打开';
+        : recoveryNotice.reason === 'corrupt-json'
+          ? '检测到旧版数据库文件（db.json）格式已损坏，无法读取'
+          : '检测到本地数据库文件（lifemanager.db）已损坏，无法打开';
     const backupHint = recoveryNotice.latestPreSqliteBackupPath
       ? `已在该目录找到迁移前备份：${recoveryNotice.latestPreSqliteBackupPath}\n`
         + '如需恢复历史数据，请先关闭应用，将该备份文件重命名为 db.json，并删除当前新建的 lifemanager.db 后重新启动。'
@@ -4494,17 +4562,26 @@ if (acquiredSingleInstanceLock) {
     const isNotesExport =
       parsed.searchParams.getAll('notes-export').length === 1
       && parsed.searchParams.get('notes-export') === '1'
+      && !parsed.searchParams.has('summary-export')
+      && !parsed.searchParams.has('focusFloating')
+      && !parsed.searchParams.has('focusLockOverlay');
+    const isSummaryExport =
+      parsed.searchParams.getAll('summary-export').length === 1
+      && parsed.searchParams.get('summary-export') === '1'
+      && !parsed.searchParams.has('notes-export')
       && !parsed.searchParams.has('focusFloating')
       && !parsed.searchParams.has('focusLockOverlay');
     const isFocusFloating =
       parsed.searchParams.getAll('focusFloating').length === 1
       && parsed.searchParams.get('focusFloating') === '1'
       && !parsed.searchParams.has('notes-export')
+      && !parsed.searchParams.has('summary-export')
       && !parsed.searchParams.has('focusLockOverlay');
     const isFocusLockOverlay =
       parsed.searchParams.getAll('focusLockOverlay').length === 1
       && parsed.searchParams.get('focusLockOverlay') === '1'
       && !parsed.searchParams.has('notes-export')
+      && !parsed.searchParams.has('summary-export')
       && !parsed.searchParams.has('focusFloating');
 
     const scriptSrc = isDevServerDocument ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'";
@@ -4515,6 +4592,15 @@ if (acquiredSingleInstanceLock) {
         `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
         + `style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; `
         + `connect-src 'self'${wsConnect}`
+      );
+    }
+
+    if (isSummaryExport) {
+      const exportConnectSrc = isDevServerDocument ? `connect-src 'self'${wsConnect}` : "connect-src 'none'";
+      return (
+        `default-src 'self'; ${scriptSrc}; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'; `
+        + `style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: lifemanager-file: https: http:; font-src 'self' data:; `
+        + exportConnectSrc
       );
     }
 
@@ -4545,39 +4631,48 @@ if (acquiredSingleInstanceLock) {
     );
   };
 
+  const securedSessions = new WeakSet<object>();
+  const applyDocumentSecurityHandlers = (targetSession: electron.Session | null | undefined): void => {
+    if (!targetSession || typeof targetSession !== 'object' || securedSessions.has(targetSession)) {
+      return;
+    }
+    securedSessions.add(targetSession);
+    if (typeof targetSession.webRequest?.onHeadersReceived === 'function') {
+      targetSession.webRequest.onHeadersReceived((details, callback) => {
+        if (details.resourceType !== 'mainFrame') {
+          callback({ responseHeaders: details.responseHeaders });
+          return;
+        }
+        const csp = buildDocumentCspPolicy(details.url);
+        if (!csp) {
+          callback({ responseHeaders: details.responseHeaders });
+          return;
+        }
+        const responseHeaders: Record<string, string | string[]> = { ...(details.responseHeaders ?? {}) };
+        for (const existingKey of Object.keys(responseHeaders)) {
+          if (existingKey.toLowerCase() === 'content-security-policy') {
+            delete responseHeaders[existingKey];
+          }
+        }
+        responseHeaders['Content-Security-Policy'] = [csp];
+        callback({ responseHeaders });
+      });
+    }
+    if (typeof targetSession.setPermissionRequestHandler === 'function') {
+      targetSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+        callback(false);
+      });
+    }
+    if (typeof targetSession.setPermissionCheckHandler === 'function') {
+      targetSession.setPermissionCheckHandler((_webContents, permission) => (
+        permission === 'clipboard-sanitized-write'
+      ));
+    }
+  };
+
   registerStartupSnapshotIpc();
   setupLifemanagerFileProtocol(readGrants);
-  if (typeof session?.defaultSession?.webRequest?.onHeadersReceived === 'function') {
-    session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
-      if (details.resourceType !== 'mainFrame') {
-        callback({ responseHeaders: details.responseHeaders });
-        return;
-      }
-      const csp = buildDocumentCspPolicy(details.url);
-      if (!csp) {
-        callback({ responseHeaders: details.responseHeaders });
-        return;
-      }
-      const responseHeaders: Record<string, string | string[]> = { ...(details.responseHeaders ?? {}) };
-      for (const existingKey of Object.keys(responseHeaders)) {
-        if (existingKey.toLowerCase() === 'content-security-policy') {
-          delete responseHeaders[existingKey];
-        }
-      }
-      responseHeaders['Content-Security-Policy'] = [csp];
-      callback({ responseHeaders });
-    });
-  }
-  if (typeof session?.defaultSession?.setPermissionRequestHandler === 'function') {
-    session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-      callback(false);
-    });
-  }
-  if (typeof session?.defaultSession?.setPermissionCheckHandler === 'function') {
-    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => (
-      permission === 'clipboard-sanitized-write'
-    ));
-  }
+  applyDocumentSecurityHandlers(session?.defaultSession);
   registerWindowIpc();
   registerFocusIpc();
   registerFocusLockdownIpcHandlers();
@@ -4724,6 +4819,7 @@ if (acquiredSingleInstanceLock) {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     const senderUrl = typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '';
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
+      allowNotesExport: false,
       senderUrl,
       isMainFrame,
       appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
@@ -4758,6 +4854,7 @@ if (acquiredSingleInstanceLock) {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     const senderUrl = typeof event.sender?.getURL === 'function' ? event.sender.getURL() : '';
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id, {
+      allowNotesExport: false,
       senderUrl,
       isMainFrame,
       appPath: typeof app.getAppPath === 'function' ? app.getAppPath() : undefined,
@@ -4842,6 +4939,7 @@ if (acquiredSingleInstanceLock) {
       throw new Error('无效的媒体授权路径');
     }
     revokeSessionAuthorizedMediaPath(targetPath);
+    clearSessionAuthorizedMediaFilesWithinDir(targetPath);
     return revokeAuthorizedMediaGrant(mediaRootsPath, targetPath);
   });
 
@@ -5512,6 +5610,8 @@ if (acquiredSingleInstanceLock) {
       }
 
       if (!finalTeardownDrained) {
+        const serverToStop = externalBridgeServer;
+        externalBridgeServer = null;
         const drainTasks: Array<Promise<unknown>> = [];
         const invokeDrainTask = (fn: () => unknown) => {
           try {
@@ -5525,6 +5625,9 @@ if (acquiredSingleInstanceLock) {
         }
         if (typeof drainJournalMirrorQueue === 'function') {
           invokeDrainTask(() => drainJournalMirrorQueue());
+        }
+        if (serverToStop && typeof serverToStop.stop === 'function') {
+          invokeDrainTask(() => serverToStop.stop());
         }
         if (drainTasks.length > 0) {
           let teardownTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -6085,8 +6188,15 @@ if (acquiredSingleInstanceLock) {
     );
   }
 
-  function setupLifemanagerFileProtocol (readGrantsForProtocol: () => PersistedMediaGrantsV2) {
-  protocol.handle('lifemanager-file', async (request) => {
+  function registerLifemanagerFileProtocolOnTarget (
+    targetProtocol: Pick<typeof protocol, 'handle'>,
+    readGrantsForProtocol: () => PersistedMediaGrantsV2,
+  ) {
+    if (registeredLifemanagerFileProtocols.has(targetProtocol)) {
+      return;
+    }
+    registeredLifemanagerFileProtocols.add(targetProtocol);
+    targetProtocol.handle('lifemanager-file', async (request) => {
     const getProtocolErrorCode = (error: unknown): string => {
       if (error && typeof error === 'object' && 'code' in error) {
         const code = (error as { code?: unknown }).code;
@@ -6407,6 +6517,17 @@ if (acquiredSingleInstanceLock) {
   });
   }
 
+  function setupLifemanagerFileProtocol (readGrantsForProtocol: () => PersistedMediaGrantsV2) {
+    registerLifemanagerFileProtocolOnTarget(protocol, readGrantsForProtocol);
+    registerSummaryExportProtocolForSession = (targetSession: electron.Session) => {
+      const targetProtocol = targetSession?.protocol;
+      if (targetProtocol && typeof targetProtocol.handle === 'function') {
+        registerLifemanagerFileProtocolOnTarget(targetProtocol, readGrantsForProtocol);
+      }
+      applyDocumentSecurityHandlers(targetSession);
+    };
+  }
+
   app.on('activate', () => {
     if (isAppQuitting || isQuitPipelineInFlight) {
       return;
@@ -6417,11 +6538,7 @@ if (acquiredSingleInstanceLock) {
       });
       return;
     }
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      createWindow();
-    } else {
-      revealMainWindow();
-    }
+    revealMainWindow();
   });
 
   appReadyCompleted = true;
@@ -6429,18 +6546,17 @@ if (acquiredSingleInstanceLock) {
     pendingRevealGuiFromSecondInstance
     && !isAppQuitting
     && !isQuitPipelineInFlight
-    && !headlessLifecycle?.isHeadless()
-    && !isHeadlessBridgeMode
+    && !isEffectivelyHeadlessMode()
   ) {
     pendingRevealGuiFromSecondInstance = false;
     pendingPromoteToGuiFromSecondInstance = false;
     revealMainWindow();
   }
 
-  // 每日空闲记忆沉淀调度器（按逻辑日节流，忙碌时退避重试，完成后按跨日周期重新调度）
-  if (!process.env.VITEST && !isHeadlessBridgeMode) {
+  // 每日空闲记忆沉淀调度器（按逻辑日节流，忙碌时退避重试，完成后按跨日周期重新调度；无头态仅注册引用待晋升 GUI 后启动）
+  if (!process.env.VITEST) {
     const scheduleMemoryConsolidation = (delayMs: number) => {
-      if (isAppQuitting) {
+      if (isAppQuitting || isEffectivelyHeadlessMode()) {
         return;
       }
       if (memoryConsolidationTimer) {
@@ -6448,7 +6564,7 @@ if (acquiredSingleInstanceLock) {
       }
       memoryConsolidationTimer = setTimeout(() => {
         memoryConsolidationTimer = null;
-        if (isAppQuitting) {
+        if (isAppQuitting || isEffectivelyHeadlessMode()) {
           return;
         }
         if (
@@ -6461,7 +6577,7 @@ if (acquiredSingleInstanceLock) {
         }
         let busyOrAborted = false;
         const maybePurgeExpiredTasks = async () => {
-          if (Date.now() - lastRecycleBinPurgeAtMs < RECYCLE_BIN_PURGE_INTERVAL_MS) {
+          if (Date.now() - getLastRecycleBinPurgeAtMs() < RECYCLE_BIN_PURGE_INTERVAL_MS) {
             return;
           }
           if (typeof purgeExpiredDeletedTasksInMainDB !== 'function') {
@@ -6469,7 +6585,7 @@ if (acquiredSingleInstanceLock) {
           }
           try {
             const purgedCount = await purgeExpiredDeletedTasksInMainDB();
-            lastRecycleBinPurgeAtMs = Date.now();
+            setLastRecycleBinPurgeAtMs(Date.now());
             if (purgedCount > 0) {
               console.log(`[RecycleBin] Purged ${purgedCount} expired deleted task(s).`);
             }
@@ -6515,12 +6631,18 @@ if (acquiredSingleInstanceLock) {
             return;
           }
           const memoryRepo = createAgentMemoryRepository(sqliteDb);
-          consolidateOfflineMemories({
-            dbData: snapshot,
-            memoryRepo,
-            nowIso,
-            shouldAbort,
+          const lockedRun = runWithMemoryConsolidationLock(() => {
+            consolidateOfflineMemories({
+              dbData: snapshot,
+              memoryRepo,
+              nowIso,
+              shouldAbort,
+            });
           });
+          if (!lockedRun.acquired) {
+            busyOrAborted = true;
+            return;
+          }
           if (!shouldAbort()) {
             store.set(LAST_MEMORY_CONSOLIDATED_DATE_KEY, logicalToday);
           } else {
@@ -6544,11 +6666,13 @@ if (acquiredSingleInstanceLock) {
       memoryConsolidationTimer.unref?.();
     };
     scheduleMemoryConsolidationRef = scheduleMemoryConsolidation;
-    scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
+    if (!isEffectivelyHeadlessMode()) {
+      scheduleMemoryConsolidation(MEMORY_CONSOLIDATION_IDLE_DELAY_MS);
+    }
   }
 
-  // Check for updates on startup (skip unsigned/ad-hoc macOS builds to avoid Squirrel/ShipIt signature crash).
-  if (app.isPackaged && UPDATES_ENABLED && process.platform !== 'darwin') {
+  // Check for updates on startup (skip unsigned/ad-hoc macOS builds and headless mode).
+  if (app.isPackaged && UPDATES_ENABLED && process.platform !== 'darwin' && !isEffectivelyHeadlessMode()) {
     autoUpdater.checkForUpdatesAndNotify({
       title: '青竹有新版本可用',
       body: '版本 {version} 已下载完成，重启青竹即可应用更新。',

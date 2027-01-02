@@ -268,5 +268,49 @@ describe('external riskEngine', () => {
         }),
       ).toBe('R1');
     });
+
+    it('R2-1-08: scans nested Map keys/values and Set elements for Tier C flags without misclassifying Date or RegExp', () => {
+      expect(
+        classifyExternalRisk({
+          toolName: 'tasks.list',
+          readOnly: true,
+          args: { filter: new Map([['nested', { hardDelete: true }]]) },
+        }),
+      ).toBe('R3');
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'tasks.list',
+          readOnly: true,
+          args: { filter: new Map([[{ modifySecrets: true }, 'ok']]) },
+        }),
+      ).toBe('R3');
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'tasks.list',
+          readOnly: true,
+          args: { flags: new Set([{ clearAll: true }]) },
+        }),
+      ).toBe('R3');
+
+      const cyclicMap = new Map<unknown, unknown>();
+      cyclicMap.set('self', cyclicMap);
+      const cyclicSet = new Set<unknown>();
+      cyclicSet.add(cyclicSet);
+
+      expect(
+        classifyExternalRisk({
+          toolName: 'tasks.list',
+          readOnly: true,
+          args: {
+            since: new Date('2026-12-20T00:00:00.000Z'),
+            pattern: /plan/i,
+            safeMap: cyclicMap,
+            safeSet: cyclicSet,
+          },
+        }),
+      ).toBe('R0');
+    });
   });
 });

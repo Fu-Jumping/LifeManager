@@ -63,7 +63,9 @@ const closeNetServer = (srv: net.Server): Promise<void> =>
 const writeCompleteExtensionFixture = (dir: string, marker: string): void => {
   fs.mkdirSync(dir, { recursive: true });
   for (const fileName of EXTENSION_REQUIRED_FILES) {
-    fs.writeFileSync(path.join(dir, fileName), `// fixture:${marker}:${fileName}\n`, 'utf8');
+    const destPath = path.join(dir, fileName);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.writeFileSync(destPath, `// fixture:${marker}:${fileName}\n`, 'utf8');
   }
 };
 

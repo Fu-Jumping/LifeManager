@@ -533,9 +533,7 @@ export const isTrustedMediaSender = (
     return true;
   }
 
-  const allowNotesExport =
-    options?.allowNotesExport === true
-    || (options?.allowNotesExport !== false && typeof options?.senderUrl === 'string' && options.senderUrl.trim().length > 0);
+  const allowNotesExport = options?.allowNotesExport === true;
 
   if (!allowNotesExport) {
     return false;
@@ -1109,7 +1107,7 @@ export const collectAuthorizedMediaGrants = (
       const real = normalizeFsPath(resolveRealpathSync(targetPath), platform);
       return isSensitiveMediaPath(real, sensitiveCheckOptions);
     } catch {
-      return false;
+      return true;
     }
   };
 
@@ -1181,7 +1179,7 @@ export const collectAuthorizedMediaRoots = (
       const real = normalizeFsPath(resolveRealpathSync(targetPath), platform);
       return isSensitiveMediaPath(real, sensitiveCheckOptions);
     } catch {
-      return false;
+      return true;
     }
   };
 

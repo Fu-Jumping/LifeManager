@@ -665,4 +665,146 @@ describe('summaryExportService (AI-06 / AI-07 / AI-08)', () => {
 
     expect(createWinSpy).not.toHaveBeenCalled();
   });
+
+  it('prevents window respawn after cleanupAll(), uses isolated memory partition, strips obfuscated/ref remote images, and blocks SMB file://host', async () => {
+    const {
+      isUrlAllowedInLocalOnlyExport,
+      sanitizeExportPayloadForLocalOnly,
+      stripRemoteMarkdownImagesForLocalOnly,
+    } = await import('./summaryExportService');
+
+    expect(isUrlAllowedInLocalOnlyExport('file://evil.example/share/a.png', null)).toBe(false);
+    expect(isUrlAllowedInLocalOnlyExport('file:///C:/Users/demo/meal.png', null)).toBe(true);
+
+    const obfuscated = [
+      '![obf](https&#x3a;//evil.example/a.png)',
+      '![ctrl](ht&#x09;tps://evil.example/b.png)',
+      '![ctrl2](<ht\ttps://evil.example/b2.png>)',
+      '![bs1](\\\\evil.example/bs1.png)',
+      '![bs2](\\/evil.example/bs2.png)',
+      '![bs3](/\\evil.example/bs3.png)',
+      '<img\n  src="https://evil.example/multi.png"\n  alt="multi"\n>',
+      '`![keep-code](https://evil.example/code.png)`',
+      '![ref][r1]',
+      '![ref2][r2]',
+      '[r1]: https://evil.example/c.png',
+      '[r2]:\n  https://evil.example/c2.png',
+    ].join('\n');
+    const stripped = stripRemoteMarkdownImagesForLocalOnly(obfuscated);
+    expect(stripped).toContain('`![keep-code](https://evil.example/code.png)`');
+    expect(stripped.replace('`![keep-code](https://evil.example/code.png)`', '')).not.toContain('evil.example');
+    expect(stripped).toContain('[已省略网络图片：obf]');
+    expect(stripped).toContain('[已省略网络图片：ctrl]');
+    expect(stripped).toContain('[已省略网络图片：ctrl2]');
+    expect(stripped).toContain('[已省略网络图片：bs1]');
+    expect(stripped).toContain('[已省略网络图片：bs2]');
+    expect(stripped).toContain('[已省略网络图片：bs3]');
+    expect(stripped).toContain('[已省略网络图片：ref]');
+    expect(stripped).toContain('[已省略网络图片：ref2]');
+
+    const sanitizedWeekly = sanitizeExportPayloadForLocalOnly({
+      template: 'weekly',
+      window: {
+        allowed: true,
+        template: 'weekly',
+        startDate: '2026-12-21',
+        endDate: '2026-12-27',
+        fileNameToken: '2026-W52',
+      },
+      payload: {
+        reviewContent: '![a](https://evil.example/1.png)',
+        nextWeekPlan: '',
+        stats: { totalFocus: 0, avgFocus: 0, completionRate: '0%' },
+        habits: [],
+        activeProjectCount: 0,
+        usedSnapshotFallback: false,
+        mediaPaths: [],
+        aiReflection: {
+          observations: [
+            {
+              dimension: '专注',
+              status: '偏低',
+              text: '![obs](https://evil.example/obs.png)',
+              evidence: '<img\n  src="https://evil.example/ev.png">',
+            },
+          ],
+          encouragement: '![enc](https://evil.example/enc.png)',
+        },
+      },
+    } as unknown as Parameters<typeof sanitizeExportPayloadForLocalOnly>[0]);
+    if (sanitizedWeekly.template === 'weekly') {
+      expect(sanitizedWeekly.payload.aiReflection?.encouragement).not.toContain('evil.example');
+      expect(sanitizedWeekly.payload.aiReflection?.observations[0]?.text).not.toContain('evil.example');
+      expect(sanitizedWeekly.payload.aiReflection?.observations[0]?.evidence).not.toContain('evil.example');
+    }
+
+    const ipc = new FakeIpcMain();
+    const registry = createExportArtifactRegistry({ getUserDataDir: () => userDataDir });
+    const partitions: string[] = [];
+    const seenColorModes: string[] = [];
+    const protoRegistered = vi.fn();
+    let triggerClose: (() => void) | null = null;
+    const baseDb = createBaseDBData();
+    baseDb.settings = {
+      ...(baseDb.settings ?? {}),
+      general: { ...(baseDb.settings?.general ?? {}), theme: 'dark' },
+      interface: { ...(baseDb.settings?.interface ?? {}), colorModePref: 'light' },
+    } as DBData['settings'];
+
+    const service = createSummaryExportService({
+      getDBData: () => baseDb,
+      getUserDataDir: () => userDataDir,
+      artifactRegistry: registry,
+      ipcMain: ipc as unknown as Parameters<typeof createSummaryExportService>[0]['ipcMain'],
+      registerProtocolForSession: protoRegistered,
+      createBrowserWindow: (opts) => {
+        partitions.push(String(opts.webPreferences?.partition ?? ''));
+        const w = new FakeBrowserWindow(nextWinId++, opts);
+        triggerClose = () => w.emit('closed');
+        return w as unknown as ElectronBrowserWindow;
+      },
+      loadExportWindow: async (win, query) => {
+        const fakeWin = win as unknown as FakeBrowserWindow;
+        fakeWin.webContents.url = `http://127.0.0.1:5173/?summary-export=1&jobId=${query.jobId}`;
+        const observed = (await ipc.invoke(
+          SUMMARY_EXPORT_GET_JOB_CHANNEL,
+          { sender: fakeWin.webContents, senderFrame: { parent: null } },
+          query.jobId,
+        )) as SummaryExportRenderJobPayload;
+        seenColorModes.push(observed.colorMode);
+        // Never emit result so cleanupAll() interrupts the in-flight attempt
+      },
+    });
+
+    const pending = service.exportSummaryImage({
+      template: 'daily',
+      date: '2026-12-25',
+      outputDir: exportDir,
+      caller: 'internal-ai',
+    });
+
+    await vi.waitFor(() => {
+      expect(triggerClose).not.toBeNull();
+    });
+    expect(partitions[0]).toMatch(/^summary-export-/);
+    expect(partitions[0]).not.toMatch(/^persist:/);
+    expect(protoRegistered).toHaveBeenCalledTimes(1);
+    expect(seenColorModes[0]).toBe('light');
+
+    service.cleanupAll();
+    const res = await pending;
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.errorCode).toBe('ABORTED');
+    expect(partitions).toHaveLength(1);
+
+    const afterDispose = await service.exportSummaryImage({
+      template: 'daily',
+      date: '2026-12-25',
+      outputDir: exportDir,
+      caller: 'internal-ai',
+    });
+    expect(afterDispose.ok).toBe(false);
+    if (!afterDispose.ok) expect(afterDispose.errorCode).toBe('ABORTED');
+    expect(partitions).toHaveLength(1);
+  });
 });

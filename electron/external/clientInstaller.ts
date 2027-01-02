@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -616,14 +617,14 @@ const inspectCodexToml = (rawText: string): ParsedTomlLifemanager => {
           ? key.slice('lifemanager.'.length)
           : key;
       if (subKey === 'command' && command === undefined) {
-        command = parseTomlStringValue(val) ?? undefined;
+        command = parseTomlStringValue(stripTomlLineComments(val).trim()) ?? undefined;
       } else if (subKey === 'url' && url === undefined) {
-        url = parseTomlStringValue(val) ?? undefined;
+        url = parseTomlStringValue(stripTomlLineComments(val).trim()) ?? undefined;
       } else if (subKey === 'args' && args === undefined) {
         if (scanState.depth > 0 || scanState.multilineQuote !== null) {
           pendingArgsBuffer = val;
         } else {
-          args = parseTomlStringArray(val) ?? undefined;
+          args = parseTomlStringArray(stripTomlLineComments(val).trim()) ?? undefined;
         }
       }
     }
@@ -811,6 +812,30 @@ const evaluateTargetStatus = (
   }
 
   if (info.url && !info.command) {
+    const trimmedUrl = info.url.trim();
+    const hasPlaceholder = /<[^>]+>|\$\{[^}]+\}|your_|placeholder/i.test(trimmedUrl);
+    let isLoopbackHttp = false;
+    if (!hasPlaceholder) {
+      try {
+        const parsedUrl = new URL(trimmedUrl);
+        const hostLower = parsedUrl.hostname.toLowerCase().replace(/\.$/, '');
+        isLoopbackHttp =
+          (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')
+          && (hostLower === '127.0.0.1' || hostLower === 'localhost' || hostLower === '::1' || hostLower === '[::1]');
+      } catch {
+        isLoopbackHttp = false;
+      }
+    }
+    if (!isLoopbackHttp) {
+      return {
+        ...base,
+        status: 'stale_path',
+        statusLabel: STATUS_LABELS.stale_path,
+        statusDetail: 'HTTP 地址包含占位符或不是本地回环地址，请检查或一键修复',
+        detectedCommand: null,
+        detectedEntryPath: null,
+      };
+    }
     return {
       ...base,
       status: 'configured',
@@ -823,7 +848,8 @@ const evaluateTargetStatus = (
 
   const detectedCommand = info.command ?? null;
   const detectedEntryPath = info.args?.[0] ?? null;
-  const usesLegacyNode = detectedCommand === 'node';
+  const detectedCommandBase = detectedCommand ? getPathApi(platform).basename(detectedCommand) : '';
+  const usesLegacyNode = /^node(?:\.exe)?$/i.test(detectedCommandBase);
   const entryMatches =
     Boolean(detectedEntryPath)
     && normalizeForCompare(detectedEntryPath!, platform)
@@ -938,6 +964,47 @@ const mergeJsonConfigText = (
   return `${JSON.stringify(root, null, 2)}\n`;
 };
 
+const collectNonLifemanagerTomlKeys = (rawText: string): string[] => {
+  const keys: string[] = [];
+  const lines = rawText.split(/\r?\n/);
+  const scanState: TomlScanState = { depth: 0, multilineQuote: null };
+  let currentSection = '';
+  for (const line of lines) {
+    if (scanState.depth > 0 || scanState.multilineQuote !== null) {
+      advanceTomlScanState(line, scanState);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+    if (trimmed.startsWith('[')) {
+      const match = trimmed.match(/^\[\[?([^[\]]+?)\]\]?\s*(?:#.*)?$/);
+      if (match) {
+        currentSection = match[1]!.trim();
+      }
+      continue;
+    }
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) {
+      continue;
+    }
+    const key = trimmed.slice(0, eqIdx).trim();
+    advanceTomlScanState(trimmed.slice(eqIdx + 1), scanState);
+    if (isLifemanagerSectionHeader(currentSection)) {
+      continue;
+    }
+    if (currentSection === '' && /^mcp_servers\.lifemanager\./.test(key)) {
+      continue;
+    }
+    if (currentSection === 'mcp_servers' && /^lifemanager\./.test(key)) {
+      continue;
+    }
+    keys.push(`${currentSection}::${key}`);
+  }
+  return keys;
+};
+
 const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string => {
   const eol = existingRaw.includes('\r\n') ? '\r\n' : '\n';
   const renderedBlock = snippetContent.trim().replace(/\r?\n/g, eol);
@@ -946,13 +1013,14 @@ const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string
     return `${renderedBlock}${eol}`;
   }
 
+  const expectedNonLmKeys = collectNonLifemanagerTomlKeys(existingRaw);
   const lines = existingRaw.split(/\r?\n/);
   const keptLines: string[] = [];
   const scanState: TomlScanState = { depth: 0, multilineQuote: null };
   let currentSection = '';
   let skippingLifemanagerSection = false;
   let skippingDottedMultilineValue = false;
-  let insertAtIndex: number | null = null;
+  let sectionInsertAtIndex: number | null = null;
 
   for (const line of lines) {
     if (skippingDottedMultilineValue) {
@@ -979,8 +1047,8 @@ const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string
       }
       currentSection = match[1]!.trim();
       if (isLifemanagerSectionHeader(currentSection)) {
-        if (insertAtIndex === null) {
-          insertAtIndex = keptLines.length;
+        if (sectionInsertAtIndex === null) {
+          sectionInsertAtIndex = keptLines.length;
         }
         skippingLifemanagerSection = true;
         continue;
@@ -1002,9 +1070,8 @@ const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string
       currentSection === 'mcp_servers'
       && /^lifemanager\./.test(trimmed);
     if (isDottedRootLmKey || isDottedNestedLmKey) {
-      if (insertAtIndex === null) {
-        insertAtIndex = keptLines.length;
-      }
+      // 点号写法删除后绝不能原位插入 [mcp_servers.lifemanager] 表头，否则会吞没后续同级键；
+      // 若文件里存在独立 lifemanager 段则在原段位置替换，否则统一追加到文件末尾。
       const eqIdx = line.indexOf('=');
       if (eqIdx >= 0) {
         advanceTomlScanState(line.slice(eqIdx + 1), scanState);
@@ -1026,9 +1093,9 @@ const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string
   const blockLines = renderedBlock.split(eol);
   let mergedLines: string[];
 
-  if (insertAtIndex !== null) {
-    const before = keptLines.slice(0, insertAtIndex);
-    const after = keptLines.slice(insertAtIndex);
+  if (sectionInsertAtIndex !== null) {
+    const before = keptLines.slice(0, sectionInsertAtIndex);
+    const after = keptLines.slice(sectionInsertAtIndex);
     while (before.length > 0 && before[before.length - 1]!.trim() === '') {
       before.pop();
     }
@@ -1055,7 +1122,11 @@ const mergeCodexTomlText = (existingRaw: string, snippetContent: string): string
 
   const result = `${mergedLines.join(eol)}${eol}`;
   const verify = inspectCodexToml(result);
-  if (!verify.valid || verify.sectionCount !== 1) {
+  const actualNonLmKeys = collectNonLifemanagerTomlKeys(result);
+  const keysIntact =
+    actualNonLmKeys.length === expectedNonLmKeys.length
+    && actualNonLmKeys.every((entry, idx) => entry === expectedNonLmKeys[idx]);
+  if (!verify.valid || verify.sectionCount !== 1 || !keysIntact) {
     throw new Error('合并后的 Codex 配置自检失败，已取消写入以保护原文件');
   }
   return result;
@@ -1097,16 +1168,18 @@ const ACTION_SUMMARY_LABELS: Record<'create' | 'merge' | 'update' | 'repair', st
   repair: '修复旧路径/异常项并清理重复配置段（保留其他服务）',
 };
 
-/**
- * 为指定目标生成写入前的完整预览计划（不修改磁盘）。
- */
-export const planExternalClientInstall = (
+interface InstallPlanBaseline {
+  plan: ExternalClientInstallPlan;
+  baselineHash: string | null;
+}
+
+const planExternalClientInstallWithBaseline = (
   targetId: ExternalClientConfigTargetId,
   options: ExternalClientInstallerEnvOptions & {
     scopePreset?: BridgeScope;
     currentPolicy?: Pick<BridgeClientPolicy, 'enabled' | 'scope'> | null;
   } = {},
-): ExternalClientInstallPlan => {
+): InstallPlanBaseline => {
   if (!isValidTargetId(targetId)) {
     throw new Error(`不支持的外部客户端配置目标: ${String(targetId)}`);
   }
@@ -1147,6 +1220,7 @@ export const planExternalClientInstall = (
   let canApply = true;
   let blockedReason: string | undefined;
   let mergedPreview = snippet.content;
+  let baselineHash: string | null = null;
 
   if (runtime.mode === 'missing' || !runtime.executableExists) {
     canApply = false;
@@ -1165,7 +1239,9 @@ export const planExternalClientInstall = (
         canApply = false;
         blockedReason = '目标路径不是普通文件，已拒绝自动写入';
       } else {
-        const existingRaw = fs.readFileSync(spec.configPath, 'utf8');
+        const baselineBuffer = fs.readFileSync(spec.configPath);
+        baselineHash = crypto.createHash('sha256').update(baselineBuffer).digest('hex');
+        const existingRaw = baselineBuffer.toString('utf8');
         mergedPreview =
           spec.format === 'toml'
             ? mergeCodexTomlText(existingRaw, snippet.content)
@@ -1178,42 +1254,62 @@ export const planExternalClientInstall = (
   }
 
   return {
-    targetId: spec.targetId,
-    clientId: spec.clientId,
-    displayName: spec.displayName,
-    shortName: spec.shortName,
-    format: spec.format,
-    configPath: spec.configPath,
-    configDir: spec.configDir,
-    configExists: detected.configExists,
-    action,
-    actionSummary: ACTION_SUMMARY_LABELS[action],
-    backupHint,
-    scope: scopePreset,
-    runtimeMode: runtime.mode,
-    runtimeDetail: runtime.detail,
-    snippetContent: snippet.content,
-    mergedPreview,
-    commandPreview: snippet.commandPreview ?? '',
-    ...(snippet.terminalCommand ? { terminalCommand: snippet.terminalCommand } : {}),
-    willAutoEnableClient,
-    notes: snippet.notes ?? [],
-    canApply,
-    ...(blockedReason ? { blockedReason } : {}),
+    plan: {
+      targetId: spec.targetId,
+      clientId: spec.clientId,
+      displayName: spec.displayName,
+      shortName: spec.shortName,
+      format: spec.format,
+      configPath: spec.configPath,
+      configDir: spec.configDir,
+      configExists: detected.configExists,
+      action,
+      actionSummary: ACTION_SUMMARY_LABELS[action],
+      backupHint,
+      scope: scopePreset,
+      runtimeMode: runtime.mode,
+      runtimeDetail: runtime.detail,
+      snippetContent: snippet.content,
+      mergedPreview,
+      commandPreview: snippet.commandPreview ?? '',
+      ...(snippet.terminalCommand ? { terminalCommand: snippet.terminalCommand } : {}),
+      willAutoEnableClient,
+      notes: snippet.notes ?? [],
+      canApply,
+      ...(blockedReason ? { blockedReason } : {}),
+    },
+    baselineHash,
   };
 };
 
+/**
+ * 为指定目标生成写入前的完整预览计划（不修改磁盘）。
+ */
+export const planExternalClientInstall = (
+  targetId: ExternalClientConfigTargetId,
+  options: ExternalClientInstallerEnvOptions & {
+    scopePreset?: BridgeScope;
+    currentPolicy?: Pick<BridgeClientPolicy, 'enabled' | 'scope'> | null;
+  } = {},
+): ExternalClientInstallPlan => planExternalClientInstallWithBaseline(targetId, options).plan;
+
 const createBackupFile = async (
   targetPath: string,
+  originalContent: Buffer,
   nowFn: () => Date,
+  originalMode?: number,
 ): Promise<string> => {
   const stamp = formatBackupTimestamp(nowFn());
-  const originalContent = await fsp.readFile(targetPath);
+  const backupMode = originalMode !== undefined ? (originalMode & 0o600) : undefined;
   for (let seq = 1; seq <= 99; seq += 1) {
     const suffix = seq === 1 ? '' : `-${seq}`;
     const candidate = `${targetPath}.bak-${stamp}${suffix}`;
     try {
-      await fsp.writeFile(candidate, originalContent, { flag: 'wx' });
+      await fsp.writeFile(
+        candidate,
+        originalContent,
+        backupMode !== undefined ? { flag: 'wx', mode: backupMode } : { flag: 'wx' },
+      );
       return candidate;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
@@ -1227,7 +1323,7 @@ const createBackupFile = async (
 };
 
 /**
- * 确认后执行安全写入：拒绝符号链接 -> 自动备份原文件 -> 安全合并 -> 原子落盘。
+ * 确认后执行安全写入：拒绝符号链接 -> 复核预览基准未变动 -> 自动备份原文件 -> 安全合并 -> 原子落盘。
  */
 export const applyExternalClientInstall = async (
   targetId: ExternalClientConfigTargetId,
@@ -1238,7 +1334,7 @@ export const applyExternalClientInstall = async (
   } = {},
 ): Promise<ExternalClientInstallResult> => {
   const nowFn = options.now ?? (() => new Date());
-  const plan = planExternalClientInstall(targetId, options);
+  const { plan, baselineHash } = planExternalClientInstallWithBaseline(targetId, options);
   if (!plan.canApply) {
     return {
       ok: false,
@@ -1254,11 +1350,80 @@ export const applyExternalClientInstall = async (
 
   await assertTargetNotSymlink(plan.configPath);
   let backupPath: string | null = null;
+  let originalMode: number | undefined;
   if (plan.configExists) {
-    backupPath = await createBackupFile(plan.configPath, nowFn);
+    let currentStat: fs.Stats;
+    let currentBytes: Buffer;
+    try {
+      currentStat = await fsp.lstat(plan.configPath);
+      if (currentStat.isSymbolicLink() || !currentStat.isFile()) {
+        throw new Error('目标配置文件在预览期间发生变化，已拒绝自动写入');
+      }
+      currentBytes = await fsp.readFile(plan.configPath);
+    } catch (error) {
+      const msg =
+        (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+          ? '目标配置文件在预览期间被移除，请重新预览后再试。'
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      return {
+        ok: false,
+        targetId: plan.targetId,
+        clientId: plan.clientId,
+        configPath: plan.configPath,
+        action: plan.action,
+        enabledClient: false,
+        errorMessage: msg,
+        message: msg,
+      };
+    }
+    const currentHash = crypto.createHash('sha256').update(currentBytes).digest('hex');
+    if (!baselineHash || currentHash !== baselineHash) {
+      const conflictMsg = '目标配置文件在预览期间已被修改，已取消写入以防覆盖他人改动，请重新预览后再试。';
+      return {
+        ok: false,
+        targetId: plan.targetId,
+        clientId: plan.clientId,
+        configPath: plan.configPath,
+        action: plan.action,
+        enabledClient: false,
+        errorMessage: conflictMsg,
+        message: conflictMsg,
+      };
+    }
+    originalMode = currentStat.mode & 0o777;
+    backupPath = await createBackupFile(plan.configPath, currentBytes, nowFn, originalMode);
+  } else {
+    let existsNow = false;
+    try {
+      await fsp.lstat(plan.configPath);
+      existsNow = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    if (existsNow) {
+      const conflictMsg = '目标配置文件在预览期间已新建，已取消写入以防覆盖，请重新预览后再试。';
+      return {
+        ok: false,
+        targetId: plan.targetId,
+        clientId: plan.clientId,
+        configPath: plan.configPath,
+        action: plan.action,
+        enabledClient: false,
+        errorMessage: conflictMsg,
+        message: conflictMsg,
+      };
+    }
   }
 
-  await atomicWriteFileSafe(plan.configPath, plan.mergedPreview);
+  await atomicWriteFileSafe(
+    plan.configPath,
+    plan.mergedPreview,
+    originalMode !== undefined ? { mode: originalMode } : undefined,
+  );
 
   let enabledClient = false;
   if (plan.willAutoEnableClient && options.onEnableClient) {
@@ -1297,16 +1462,31 @@ export const resolveClientConfigTargetPath = (
   return { configPath: spec.configPath, configDir: spec.configDir };
 };
 
-const fetchWithTimeout = async (
+const cancelResponseBody = async (res: Response | undefined): Promise<void> => {
+  try {
+    await res?.body?.cancel?.();
+  } catch {
+    // ignore stream cancel errors
+  }
+};
+
+const redactTokenText = (text: string, token: string): string => {
+  if (!token) return text;
+  return text.split(token).join('***');
+};
+
+const withFetchTimeout = async <T>(
   fetchFn: typeof fetch,
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<Response> => {
+  consume: (res: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchFn(url, { ...init, signal: controller.signal });
+    const res = await fetchFn(url, { ...init, signal: controller.signal });
+    return await consume(res, controller.signal);
   } finally {
     clearTimeout(timer);
   }
@@ -1364,10 +1544,43 @@ export const runExternalAgentDiagnostics = async (
   } else {
     try {
       const healthUrl = `http://${urlHost}:${port}/health`;
-      const res = await fetchWithTimeout(fetchFn, healthUrl, { method: 'GET' }, timeoutMs);
-      if (res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { ok?: boolean; status?: string };
-        if (body.ok === true || body.status === 'ok') {
+      const healthOutcome = await withFetchTimeout(
+        fetchFn,
+        healthUrl,
+        { method: 'GET' },
+        timeoutMs,
+        async (res, signal) => {
+          if (res.ok) {
+            const body = (await res.json().catch((err) => {
+              if (signal.aborted) {
+                throw err;
+              }
+              return {};
+            })) as {
+              ok?: unknown;
+              status?: unknown;
+              protocolVersion?: unknown;
+              pid?: unknown;
+            };
+            return { ok: true as const, status: res.status, body };
+          }
+          await cancelResponseBody(res);
+          return { ok: false as const, status: res.status };
+        },
+      );
+      if (healthOutcome.ok) {
+        const { body } = healthOutcome;
+        const isVerifiedBridge =
+          body
+          && typeof body === 'object'
+          && body.ok === true
+          && body.status === 'ok'
+          && typeof body.protocolVersion === 'string'
+          && body.protocolVersion.trim().length > 0
+          && typeof body.pid === 'number'
+          && Number.isInteger(body.pid)
+          && body.pid > 0;
+        if (isVerifiedBridge) {
           bridgeHealthy = true;
           checks.push({
             id: 'bridge_health',
@@ -1382,7 +1595,7 @@ export const runExternalAgentDiagnostics = async (
             label: '本地桥接服务',
             status: 'fail',
             summary: '健康检查返回异常',
-            detail: `地址 ${host}:${port} 未返回正常状态。`,
+            detail: `地址 ${host}:${port} 未返回合法的青竹桥接标识（protocolVersion/pid）。`,
           });
         }
       } else {
@@ -1390,7 +1603,7 @@ export const runExternalAgentDiagnostics = async (
           id: 'bridge_health',
           label: '本地桥接服务',
           status: 'fail',
-          summary: `HTTP ${res.status}`,
+          summary: `HTTP ${healthOutcome.status}`,
           detail: `本地健康检查请求失败（${host}:${port}）。`,
         });
       }
@@ -1400,7 +1613,7 @@ export const runExternalAgentDiagnostics = async (
         label: '本地桥接服务',
         status: 'fail',
         summary: '无法连接本地桥接',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: redactTokenText(error instanceof Error ? error.message : String(error), token),
       });
     }
   }
@@ -1415,9 +1628,9 @@ export const runExternalAgentDiagnostics = async (
     });
   } else {
     const mcpUrl = `http://${urlHost}:${port}/mcp`;
-    let sessionId: string | null = null;
+    const sessionRef: { id: string | null } = { id: null };
     try {
-      const initRes = await fetchWithTimeout(
+      const initJson = await withFetchTimeout(
         fetchFn,
         mcpUrl,
         {
@@ -1438,15 +1651,18 @@ export const runExternalAgentDiagnostics = async (
           }),
         },
         timeoutMs,
+        async (initRes) => {
+          if (!initRes.ok) {
+            await cancelResponseBody(initRes);
+            throw new Error(`初始化失败（HTTP ${initRes.status}）`);
+          }
+          sessionRef.id = initRes.headers.get('mcp-session-id');
+          return (await initRes.json()) as {
+            result?: { protocolVersion?: string };
+            error?: { message?: string };
+          };
+        },
       );
-      if (!initRes.ok) {
-        throw new Error(`初始化失败（HTTP ${initRes.status}）`);
-      }
-      sessionId = initRes.headers.get('mcp-session-id');
-      const initJson = (await initRes.json()) as {
-        result?: { protocolVersion?: string };
-        error?: { message?: string };
-      };
       if (initJson.error) {
         throw new Error(initJson.error.message ?? '初始化返回错误');
       }
@@ -1455,10 +1671,10 @@ export const runExternalAgentDiagnostics = async (
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
         'X-LM-Client-Id': 'qingzhu-diagnostics',
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
+        ...(sessionRef.id ? { 'Mcp-Session-Id': sessionRef.id } : {}),
       };
 
-      await fetchWithTimeout(
+      await withFetchTimeout(
         fetchFn,
         mcpUrl,
         {
@@ -1467,9 +1683,10 @@ export const runExternalAgentDiagnostics = async (
           body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
         },
         timeoutMs,
+        (res) => cancelResponseBody(res),
       ).catch(() => undefined);
 
-      const listRes = await fetchWithTimeout(
+      const listJson = await withFetchTimeout(
         fetchFn,
         mcpUrl,
         {
@@ -1478,14 +1695,17 @@ export const runExternalAgentDiagnostics = async (
           body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
         },
         timeoutMs,
+        async (listRes) => {
+          if (!listRes.ok) {
+            await cancelResponseBody(listRes);
+            throw new Error(`读取工具列表失败（HTTP ${listRes.status}）`);
+          }
+          return (await listRes.json()) as {
+            result?: { tools?: unknown[] };
+            error?: { message?: string };
+          };
+        },
       );
-      if (!listRes.ok) {
-        throw new Error(`读取工具列表失败（HTTP ${listRes.status}）`);
-      }
-      const listJson = (await listRes.json()) as {
-        result?: { tools?: unknown[] };
-        error?: { message?: string };
-      };
       if (listJson.error) {
         throw new Error(listJson.error.message ?? '工具列表返回错误');
       }
@@ -1507,11 +1727,11 @@ export const runExternalAgentDiagnostics = async (
         label: '外部连接握手',
         status: 'fail',
         summary: '握手未通过',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: redactTokenText(error instanceof Error ? error.message : String(error), token),
       });
     } finally {
-      if (sessionId) {
-        await fetchWithTimeout(
+      if (sessionRef.id) {
+        await withFetchTimeout(
           fetchFn,
           mcpUrl,
           {
@@ -1519,10 +1739,11 @@ export const runExternalAgentDiagnostics = async (
             headers: {
               Authorization: `Bearer ${token}`,
               'X-LM-Client-Id': 'qingzhu-diagnostics',
-              'Mcp-Session-Id': sessionId,
+              'Mcp-Session-Id': sessionRef.id,
             },
           },
           timeoutMs,
+          (res) => cancelResponseBody(res),
         ).catch(() => undefined);
       }
     }

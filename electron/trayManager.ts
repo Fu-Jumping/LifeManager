@@ -46,6 +46,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   };
 
   const restoreAndDisposeTray = () => {
+    shouldRestoreTrayOnCancel = false;
     disposeTray();
     return options.restoreMainWindow();
   };
@@ -105,12 +106,19 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   const ensureTray = (): ElectronTray | null => {
     if (tray) return tray;
 
+    let nextTray: ElectronTray | null = null;
     try {
-      tray = new Tray(options.iconPath);
-      syncTrayMetadata(tray);
-      tray.on('double-click', () => restoreAndDisposeTray());
+      nextTray = new Tray(options.iconPath);
+      syncTrayMetadata(nextTray);
+      nextTray.on('double-click', () => restoreAndDisposeTray());
+      tray = nextTray;
       return tray;
     } catch {
+      try {
+        nextTray?.destroy?.();
+      } catch {
+        // Ignore cleanup failures after partial tray construction.
+      }
       return null;
     }
   };
@@ -252,5 +260,6 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     destroyTray,
     dispose,
     isQuitting: () => isQuitting,
+    hasActiveTray: () => tray !== null,
   };
 };

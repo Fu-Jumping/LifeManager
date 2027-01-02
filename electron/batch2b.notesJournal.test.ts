@@ -112,7 +112,10 @@ const encodeUtf8WithBom = (text: string): Buffer =>
   Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]);
 
 describe('Wave 2 Batch 2B — Backend Notes & JournalLibrary', () => {
+  let savedJournalRootEnv: string | undefined;
+
   beforeEach(async () => {
+    savedJournalRootEnv = process.env.LM_JOURNAL_ROOT;
     state.handlers.clear();
     state.writeCalls = 0;
     const baseDir = await createTempDir('lm-batch2b-journal-');
@@ -125,7 +128,11 @@ describe('Wave 2 Batch 2B — Backend Notes & JournalLibrary', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     setIpcSenderGuardBypassForTests(false);
-    delete process.env.LM_JOURNAL_ROOT;
+    if (savedJournalRootEnv !== undefined) {
+      process.env.LM_JOURNAL_ROOT = savedJournalRootEnv;
+    } else {
+      delete process.env.LM_JOURNAL_ROOT;
+    }
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!;
       await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);

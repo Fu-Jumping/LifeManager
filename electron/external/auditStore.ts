@@ -99,13 +99,18 @@ const cloneValue = <T>(value: T): T => structuredClone(value);
 const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
 const isValidBatchRecord = (value: unknown): value is BatchUndoRecord =>
   isPlainRecord(value)
   && typeof value.batchId === 'string'
   && value.batchId.trim().length > 0
   && typeof value.status === 'string'
   && typeof value.hasFullSnapshot === 'boolean'
-  && Array.isArray(value.entries);
+  && Array.isArray(value.entries)
+  && isStringArray(value.affectedCollections)
+  && isStringArray(value.affectedPaths);
 
 const isValidAuditEntry = (value: unknown): value is ExternalAuditEntry =>
   isPlainRecord(value)
@@ -194,7 +199,16 @@ export const createExternalAuditStore = (
         await fs.rename(filePath, backupPath);
       } catch (renameErr) {
         if ((renameErr as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-          await fs.copyFile(filePath, backupPath).catch(() => undefined);
+          try {
+            await fs.copyFile(filePath, backupPath);
+          } catch (copyErr) {
+            const renameMsg = renameErr instanceof Error ? renameErr.message : String(renameErr);
+            const copyMsg = copyErr instanceof Error ? copyErr.message : String(copyErr);
+            throw new Error(
+              `无法备份损坏的审计文件（rename 失败：${renameMsg}；copyFile 失败：${copyMsg}），已中止清理以保护原文件`,
+              { cause: copyErr },
+            );
+          }
           await fs.unlink(filePath).catch(() => undefined);
         }
       }
@@ -224,6 +238,10 @@ export const createExternalAuditStore = (
     }
 
     const record = parsed as Partial<PersistedAuditFile>;
+    if (record.version !== 1) {
+      await recoverCorrupt(new Error('Unsupported bridge-audit.json version'));
+      return;
+    }
     const hasValidBatchesField =
       record.batches === undefined || Array.isArray(record.batches);
     const hasValidAuditEntriesField =

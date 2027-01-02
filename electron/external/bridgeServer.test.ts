@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   ExternalAgentLeaseState,
   ExternalBridgeStatusSnapshot,
@@ -135,8 +135,18 @@ function sendRawHttpRequest(options: {
   });
 }
 
+let savedUserDataDirEnv: string | undefined;
+
+beforeEach(() => {
+  savedUserDataDirEnv = process.env.LM_USER_DATA_DIR;
+});
+
 afterEach(() => {
-  delete process.env.LM_USER_DATA_DIR;
+  if (savedUserDataDirEnv !== undefined) {
+    process.env.LM_USER_DATA_DIR = savedUserDataDirEnv;
+  } else {
+    delete process.env.LM_USER_DATA_DIR;
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir && fs.existsSync(dir)) {
@@ -1876,7 +1886,7 @@ describe('createHeadlessBridgeLifecycle', () => {
       expect(scopedEntries[0]).not.toHaveProperty('undoToken');
       expect(scopedEntries[0]!.mutatedCollections).toEqual(['tasks']);
       expect(scopedBatches[0]!.affectedCollections).toEqual(['tasks']);
-      expect(scopedBatches[0]!.affectedPaths).toEqual(['private.md']);
+      expect(scopedBatches[0]!.affectedPaths).toEqual([]);
       const scopedAudits = scopedJson.recentAuditEntries as Array<{ id: string }>;
       expect(scopedAudits.map((e) => e.id)).toEqual(['aud-codex-core']);
 

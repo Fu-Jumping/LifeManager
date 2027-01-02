@@ -42,6 +42,10 @@ export const EXTENSION_REQUIRED_FILES = [
   'popup.html',
   'popup.css',
   'popup.js',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png',
 ] as const;
 
 const INSTALL_GUIDE_TEXT = [
@@ -270,10 +274,32 @@ export const exportFocusLockExtensionBundle = async (
     if (targetDir !== selectedDir) {
       await assertSafeExportDir(targetDir);
     }
+
+    const managedSubDirs = new Set<string>();
+    const managedTopLevelDirsLower = new Set<string>();
+    for (const fileName of EXTENSION_REQUIRED_FILES) {
+      const parts = fileName.split('/');
+      if (parts.length > 1) {
+        managedTopLevelDirsLower.add(parts[0]!.toLowerCase());
+        for (let i = 1; i < parts.length; i += 1) {
+          managedSubDirs.add(parts.slice(0, i).join('/'));
+        }
+      }
+    }
+    const sortedManagedSubDirs = Array.from(managedSubDirs).sort(
+      (a, b) => a.split('/').length - b.split('/').length,
+    );
+    for (const relDir of sortedManagedSubDirs) {
+      await assertSafeExportDir(path.join(targetDir, ...relDir.split('/')));
+    }
     await fs.mkdir(targetDir, { recursive: true });
+    for (const relDir of sortedManagedSubDirs) {
+      await fs.mkdir(path.join(targetDir, ...relDir.split('/')), { recursive: true });
+    }
 
     for (const { fileName } of filePayloads) {
-      await assertSafeExportFile(path.join(targetDir, fileName), fileName);
+      const destPath = path.join(targetDir, ...fileName.split('/'));
+      await assertSafeExportFile(destPath, fileName);
     }
     await assertSafeExportFile(
       path.join(targetDir, FOCUS_LOCK_EXTENSION_README_NAME),
@@ -281,7 +307,9 @@ export const exportFocusLockExtensionBundle = async (
     );
 
     for (const { fileName, content } of filePayloads) {
-      await fs.writeFile(path.join(targetDir, fileName), content);
+      const destPath = path.join(targetDir, ...fileName.split('/'));
+      await fs.mkdir(path.dirname(destPath), { recursive: true });
+      await fs.writeFile(destPath, content);
     }
 
     await fs.writeFile(
@@ -295,22 +323,37 @@ export const exportFocusLockExtensionBundle = async (
       ...EXTENSION_REQUIRED_FILES.map((name) => name.toLowerCase()),
       FOCUS_LOCK_EXTENSION_README_NAME.toLowerCase(),
     ]);
+    const managedSubDirsLower = new Set<string>(
+      sortedManagedSubDirs.map((dir) => dir.toLowerCase()),
+    );
     const legacyFileLowerNames = new Set<string>(
       KNOWN_LEGACY_EXTENSION_FILES.map((name) => name.toLowerCase()),
     );
     const preservedEntries: string[] = [];
-    const existingEntries = await fs.readdir(targetDir, { withFileTypes: true });
-    for (const entry of existingEntries) {
-      const lowerName = entry.name.toLowerCase();
-      if (expectedLowerNames.has(lowerName)) {
-        continue;
+    const scanTargetDir = async (currentDir: string, relPrefix: string): Promise<void> => {
+      const existingEntries = await fs.readdir(currentDir, { withFileTypes: true });
+      for (const entry of existingEntries) {
+        const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const lowerRelPath = relPath.toLowerCase();
+        if (expectedLowerNames.has(lowerRelPath)) {
+          continue;
+        }
+        if (
+          entry.isDirectory()
+          && ((relPrefix === '' && managedTopLevelDirsLower.has(lowerRelPath))
+            || managedSubDirsLower.has(lowerRelPath))
+        ) {
+          await scanTargetDir(path.join(currentDir, entry.name), relPath);
+          continue;
+        }
+        if (relPrefix === '' && legacyFileLowerNames.has(lowerRelPath) && entry.isFile()) {
+          await fs.rm(path.join(currentDir, entry.name), { force: true });
+          continue;
+        }
+        preservedEntries.push(relPath);
       }
-      if (legacyFileLowerNames.has(lowerName) && entry.isFile()) {
-        await fs.rm(path.join(targetDir, entry.name), { force: true });
-        continue;
-      }
-      preservedEntries.push(entry.name);
-    }
+    };
+    await scanTargetDir(targetDir, '');
 
     const warning = preservedEntries.length > 0
       ? `已更新插件文件，并保留了文件夹内的 ${preservedEntries.length} 个其他条目（未删除）：${preservedEntries.join('、')}`

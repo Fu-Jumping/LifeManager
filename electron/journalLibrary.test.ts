@@ -88,7 +88,11 @@ vi.mock('./db', () => ({
 let mainEv: { sender: { getURL: () => string; isDestroyed: () => boolean }; senderFrame: { parent: null } };
 
 describe('journal library backend', () => {
+  let savedJournalRootEnv: string | undefined;
+
   beforeEach(async () => {
+    savedJournalRootEnv = process.env.LM_JOURNAL_ROOT;
+    delete process.env.LM_JOURNAL_ROOT;
     handlers.clear();
     const { registerMainWindowSender } = await import('./ipcSenderGuard');
     const mainSender = { getURL: () => pathToFileURL(path.resolve('dist/index.html')).href, isDestroyed: () => false };
@@ -117,6 +121,11 @@ describe('journal library backend', () => {
   });
 
   afterEach(async () => {
+    if (savedJournalRootEnv !== undefined) {
+      process.env.LM_JOURNAL_ROOT = savedJournalRootEnv;
+    } else {
+      delete process.env.LM_JOURNAL_ROOT;
+    }
     try {
       const { resetIpcSenderRegistryForTests } = await import('./ipcSenderGuard');
       resetIpcSenderRegistryForTests();

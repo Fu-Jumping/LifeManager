@@ -16,6 +16,16 @@ let mockUserDataDir = '';
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const sendMock = vi.fn();
 const cancelAllAIRunsMock = vi.fn();
+let registeredMainSender: {
+  isDestroyed: () => boolean;
+  getURL: () => string;
+  send: typeof sendMock;
+} | null = null;
+let registeredPeerSender: {
+  isDestroyed: () => boolean;
+  getURL: () => string;
+  send: typeof sendMock;
+} | null = null;
 
 vi.mock('electron', () => ({
   app: {
@@ -36,7 +46,15 @@ vi.mock('electron', () => ({
     getAllWindows: vi.fn(() => [
       {
         isDestroyed: () => false,
-        webContents: {
+        webContents: registeredMainSender ?? {
+          isDestroyed: () => false,
+          getURL: () => pathToFileURL(path.resolve('dist/index.html')).href,
+          send: sendMock,
+        },
+      },
+      {
+        isDestroyed: () => false,
+        webContents: registeredPeerSender ?? {
           isDestroyed: () => false,
           getURL: () => pathToFileURL(path.resolve('dist/index.html')).href,
           send: sendMock,
@@ -52,12 +70,21 @@ vi.mock('./ai/runCancellation', () => ({
 }));
 
 const createTrustedMainEvent = async () => {
-  const { registerMainWindowSender } = await import('./ipcSenderGuard');
+  const { registerMainWindowSender, registerAuxiliaryWindowSender } = await import('./ipcSenderGuard');
   const sender = {
     getURL: () => 'http://localhost:5173/',
     isDestroyed: () => false,
+    send: sendMock,
   };
+  const peer = {
+    getURL: () => 'http://localhost:5173/',
+    isDestroyed: () => false,
+    send: sendMock,
+  };
+  registeredMainSender = sender;
+  registeredPeerSender = peer;
   registerMainWindowSender(sender);
+  registerAuxiliaryWindowSender(peer, 'main' as never);
   return { sender, senderFrame: { parent: null } };
 };
 
@@ -77,6 +104,8 @@ describe('Batch 1A M2 — SQLite migration safety, sidecar cleanup, validation, 
     process.env.VITE_DEV_SERVER_URL = 'http://localhost:5173/';
     vi.resetModules();
     handlers.clear();
+    registeredMainSender = null;
+    registeredPeerSender = null;
     sendMock.mockClear();
     cancelAllAIRunsMock.mockClear();
   });

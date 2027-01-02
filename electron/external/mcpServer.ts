@@ -29,6 +29,7 @@ import {
 } from './toolNaming';
 import {
   intersectAllowedGroups,
+  narrowBridgeScope,
   narrowExportScope,
   normalizeKnownClientId,
 } from './bridgeAuth';
@@ -206,6 +207,54 @@ const getHeaderString = (req: IncomingMessage, name: string): string | undefined
     return val[0];
   }
   return typeof val === 'string' ? val : undefined;
+};
+
+const getStrictScopeHeaderRaw = (
+  req: IncomingMessage,
+  name: string,
+): string | undefined => {
+  const raw = req.headers[name.toLowerCase()];
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(raw)) {
+    return typeof raw === 'string' ? raw : 'read';
+  }
+  if (raw.length === 0) {
+    return undefined;
+  }
+  let strictest: BridgeScope = 'write_r2_trusted_snapshot';
+  let hasNonEmpty = false;
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      return 'read';
+    }
+    const trimmed = item.trim();
+    if (!trimmed) {
+      continue;
+    }
+    hasNonEmpty = true;
+    strictest = narrowBridgeScope(strictest, trimmed);
+  }
+  return hasNonEmpty ? strictest : undefined;
+};
+
+const narrowExportScopeHeader = (
+  granted: boolean,
+  requestedHeader: string | string[] | undefined,
+): boolean => {
+  if (granted !== true) {
+    return false;
+  }
+  if (Array.isArray(requestedHeader)) {
+    for (const item of requestedHeader) {
+      if (!narrowExportScope(true, item)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return narrowExportScope(true, requestedHeader);
 };
 
 const MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
@@ -671,7 +720,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       scope: BridgeScope;
       scopeHeaderRaw?: string;
       allowExportOverride?: boolean;
-      exportHeaderRaw?: string;
+      exportHeaderRaw?: string | string[];
       allowedGroups?: readonly McpToolDomainGroup[];
       tokenType?: 'master' | 'scoped';
       requestId?: string;
@@ -781,12 +830,12 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
           if (session?.requestedAllowExport === false) {
             granted = false;
           }
-          return narrowExportScope(granted, context.exportHeaderRaw);
+          return narrowExportScopeHeader(granted, context.exportHeaderRaw);
         };
 
         const sessionAllowExport = resolveEffectiveAllowExport(policyAccess.policy, null);
         const requestedAllowExport: boolean | undefined =
-          narrowExportScope(true, context.exportHeaderRaw) === false
+          narrowExportScopeHeader(true, context.exportHeaderRaw) === false
             ? false
             : undefined;
         const negotiatedVersion = negotiateMcpProtocolVersion(params.protocolVersion);
@@ -997,7 +1046,7 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
         if (context.session?.requestedAllowExport === false) {
           baseAllowExport = false;
         }
-        const activeAllowExport = narrowExportScope(baseAllowExport, context.exportHeaderRaw);
+        const activeAllowExport = narrowExportScopeHeader(baseAllowExport, context.exportHeaderRaw);
         if (context.session) {
           context.session.scope = activeScope;
           context.session.allowExport = activeAllowExport;
@@ -1472,9 +1521,18 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
               : context.scope,
             policyAccess.policy?.scope ?? 'write_r2_trusted_snapshot',
           );
+          const activeAllowExport = narrowExportScopeHeader(
+            policyAccess.policy
+              ? (context.allowExportOverride !== undefined
+                  ? context.allowExportOverride && policyAccess.policy.allowExport === true
+                  : policyAccess.policy.allowExport === true)
+              : context.allowExportOverride === true,
+            context.exportHeaderRaw,
+          );
           const redactedStatus = redactBridgeStatusSnapshot(status, {
             clientId: activeClientId,
             effectiveScope: activeScope,
+            allowExport: context.session?.requestedAllowExport === false ? false : activeAllowExport,
             allowedGroups: effectiveAllowedGroups,
           });
           return {
@@ -1587,12 +1645,13 @@ export const createMcpHttpHandler = (deps: McpServerDeps): McpHttpHandler => {
       overrides.clientId ?? getHeaderString(req, 'x-lm-client-id'),
       defaultClientId,
     );
-    const scopeHeaderRaw = getHeaderString(req, 'x-lm-scope');
-    const scope = normalizeScope(
-      overrides.scope ?? scopeHeaderRaw,
-      defaultScope,
-    );
-    const exportHeaderRaw = getHeaderString(req, 'x-lm-export-scope');
+    const scopeHeaderRaw = getStrictScopeHeaderRaw(req, 'x-lm-scope');
+    const scope = overrides.scope
+      ? (scopeHeaderRaw !== undefined
+          ? narrowBridgeScope(overrides.scope, scopeHeaderRaw)
+          : normalizeScope(overrides.scope, defaultScope))
+      : normalizeScope(scopeHeaderRaw, defaultScope);
+    const exportHeaderRaw = req.headers['x-lm-export-scope'];
 
     if (req.method === 'DELETE') {
       const targetSession = sessionIdHeader ? getLiveSession(sessionIdHeader) : null;

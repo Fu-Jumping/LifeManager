@@ -39,7 +39,9 @@ describe('exportFocusLockExtensionBundle', () => {
     const extDir = path.join(appRoot, 'extensions', 'focus-guard-chromium');
     await fs.mkdir(extDir, { recursive: true });
     for (const fileName of EXTENSION_REQUIRED_FILES) {
-      await fs.writeFile(path.join(extDir, fileName), `// ${fileName}`, 'utf8');
+      const destPath = path.join(extDir, ...fileName.split('/'));
+      await fs.mkdir(path.dirname(destPath), { recursive: true });
+      await fs.writeFile(destPath, `// ${fileName}`, 'utf8');
     }
     return extDir;
   };
@@ -180,5 +182,81 @@ describe('exportFocusLockExtensionBundle', () => {
     });
     expect(syncThrowResult.ok).toBe(true);
     expect(syncThrowResult.exportedDir).toBe(path.join(syncThrowOut, FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME));
+  });
+
+  it('exports all manifest-referenced files including icons from real repo extension and rejects symlinked icons dir', async () => {
+    const root = await createTempRoot();
+    const outParent = path.join(root, 'real-out');
+    await fs.mkdir(outParent, { recursive: true });
+    const repoRoot = path.resolve(__dirname, '../..');
+    const openPath = vi.fn(async () => '');
+
+    const result = await exportFocusLockExtensionBundle({
+      appRootPath: repoRoot,
+      isPackaged: false,
+      dialog: makeMockDialog(outParent),
+      shell: { openPath },
+    });
+
+    expect(result.ok).toBe(true);
+    const exportedDir = result.exportedDir!;
+    const manifestRaw = await fs.readFile(path.join(exportedDir, 'manifest.json'), 'utf8');
+    const manifest = JSON.parse(manifestRaw) as {
+      background?: { service_worker?: string };
+      action?: { default_popup?: string; default_icon?: Record<string, string> };
+      icons?: Record<string, string>;
+      web_accessible_resources?: Array<{ resources?: string[] }>;
+    };
+
+    const referencedFiles = new Set<string>();
+    if (manifest.background?.service_worker) referencedFiles.add(manifest.background.service_worker);
+    if (manifest.action?.default_popup) referencedFiles.add(manifest.action.default_popup);
+    for (const iconPath of Object.values(manifest.icons ?? {})) referencedFiles.add(iconPath);
+    for (const iconPath of Object.values(manifest.action?.default_icon ?? {})) referencedFiles.add(iconPath);
+    for (const entry of manifest.web_accessible_resources ?? []) {
+      for (const resPath of entry.resources ?? []) referencedFiles.add(resPath);
+    }
+
+    expect(referencedFiles.size).toBeGreaterThanOrEqual(9);
+    for (const rel of referencedFiles) {
+      const stat = await fs.stat(path.join(exportedDir, ...rel.split('/')));
+      expect(stat.isFile()).toBe(true);
+      expect(stat.size).toBeGreaterThan(0);
+    }
+
+    // 原地更新不得误报受管 icons 目录，但 icons/ 内的自定义文件应被保留并提示
+    const extraIconPath = path.join(exportedDir, 'icons', 'custom-extra.png');
+    await fs.writeFile(extraIconPath, 'custom', 'utf8');
+    const updateRes = await exportFocusLockExtensionBundle({
+      appRootPath: repoRoot,
+      isPackaged: false,
+      dialog: makeMockDialog(exportedDir),
+      shell: { openPath },
+    });
+    expect(updateRes.ok).toBe(true);
+    expect(updateRes.preservedEntries).toEqual(['icons/custom-extra.png']);
+
+    // icons 子目录若为符号链接则必须拒绝写入
+    const symTarget = path.join(root, 'sym-icons-target');
+    const symExportDir = path.join(root, 'sym-icons-parent', FOCUS_LOCK_EXTENSION_EXPORT_DIR_NAME);
+    await fs.mkdir(symTarget, { recursive: true });
+    await fs.mkdir(symExportDir, { recursive: true });
+    let symlinkCreated = false;
+    try {
+      await fs.symlink(symTarget, path.join(symExportDir, 'icons'), process.platform === 'win32' ? 'junction' : 'dir');
+      symlinkCreated = true;
+    } catch {
+      // 无符号链接权限的环境跳过
+    }
+    if (symlinkCreated) {
+      const symRes = await exportFocusLockExtensionBundle({
+        appRootPath: repoRoot,
+        isPackaged: false,
+        dialog: makeMockDialog(symExportDir),
+        shell: { openPath },
+      });
+      expect(symRes.ok).toBe(false);
+      expect(symRes.error).toContain('符号链接');
+    }
   });
 });

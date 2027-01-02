@@ -327,5 +327,11 @@ describe('AUD-020 ipcSenderGuard fail-closed contract', () => {
         'db:write',
       ),
     ).toThrow(/未授权/);
+
+    // Unregistered senders must fail-closed to 'unknown' even with app or auxiliary URLs
+    const unregisteredMainUrl = { getURL: () => 'http://localhost:5173/', isDestroyed: () => false };
+    const unregisteredFloatUrl = { getURL: () => 'http://localhost:5173/?focusFloating=1', isDestroyed: () => false };
+    expect(resolveWindowSenderRole(unregisteredMainUrl)).toBe('unknown');
+    expect(resolveWindowSenderRole(unregisteredFloatUrl)).toBe('unknown');
   });
 });

@@ -33,6 +33,7 @@ import {
   DB_COLLECTIONS,
   KV_COLLECTIONS,
   MAP_COLLECTIONS,
+  V2_ENTITY_TABLE_NAMES,
   type ArrayCollection,
   type DBCollection,
 } from './schema';
@@ -180,6 +181,26 @@ export const isEmptyOrphanSqliteDb = (sqlitePath: string, db: Database.Database)
     if (db.prepare('SELECT 1 FROM "settings_kv" LIMIT 1').get()) {
       return false;
     }
+    const existingTables = new Set(
+      (
+        db
+          .prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'virtual table')")
+          .all() as Array<{ name: string }>
+      ).map((row) => row.name),
+    );
+    const extraNonEmptyCheckTables = [
+      ...V2_ENTITY_TABLE_NAMES,
+      'agent_committed_idempotency',
+      'fts_notes',
+    ];
+    for (const table of extraNonEmptyCheckTables) {
+      if (!existingTables.has(table)) {
+        continue;
+      }
+      if (db.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get()) {
+        return false;
+      }
+    }
     return true;
   } catch {
     return false;
@@ -278,17 +299,21 @@ const prepareMigrationSource = (raw: Record<string, unknown>): Record<string, un
   };
 };
 
-/** 规范化 JSON：对象键递归排序后序列化，使「键序无关」的深比对成立（数组顺序保留，seq 恢复语义）。 */
-const canonicalJson = (value: unknown): string | undefined => {
-  if (Array.isArray(value)) return JSON.stringify(value.map(canonicalJson));
+/** 规范化 JSON：对象键递归排序后单次序列化，使「键序无关」的深比对成立（数组顺序保留，seq 恢复语义）。 */
+const normalizeForCanonicalJson = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(normalizeForCanonicalJson);
   if (isPlainObject(value)) {
-    const entries = Object.keys(value)
-      .sort()
-      .map((key) => [key, canonicalJson(value[key])]);
-    return JSON.stringify(Object.fromEntries(entries));
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      sorted[key] = normalizeForCanonicalJson(value[key]);
+    }
+    return sorted;
   }
-  return JSON.stringify(value);
+  return value;
 };
+
+const canonicalJson = (value: unknown): string | undefined =>
+  JSON.stringify(normalizeForCanonicalJson(value));
 
 /**
  * 迁移校验：源快照与库快照逐集合「计数 + 规范化 JSON 深比对」。
@@ -324,8 +349,8 @@ export const verifyMigration = (source: unknown, store: Pick<StoreHandle, 'data'
 /** 新开只读连接从磁盘读回 26 键快照（步骤 5b 的「重连读回」，读后立即关闭释放句柄）。 */
 const readSnapshotFromDisk = (sqlitePath: string): DBData => {
   const db = new Database(sqlitePath, { readonly: true, timeout: 5000 });
-  db.pragma('trusted_schema = OFF');
   try {
+    db.pragma('trusted_schema = OFF');
     db.pragma('busy_timeout = 5000');
     const snapshot: Record<string, unknown> = {};
     for (const collection of ARRAY_COLLECTIONS) {
@@ -352,8 +377,8 @@ const readSnapshotFromDisk = (sqlitePath: string): DBData => {
 /** 用独立短连接单事务写一行 meta（SqliteStore 不暴露连接，见文件头第 6 步说明）。 */
 const writeMetaRow = (sqlitePath: string, key: string, value: string): void => {
   const db = new Database(sqlitePath, { timeout: 5000 });
-  db.pragma('trusted_schema = OFF');
   try {
+    db.pragma('trusted_schema = OFF');
     db.pragma('busy_timeout = 5000');
     db.transaction(() => {
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(key, value);

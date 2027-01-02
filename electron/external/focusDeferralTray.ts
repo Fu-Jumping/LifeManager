@@ -46,6 +46,17 @@ const MAX_QUARANTINED_ENTRIES = 100;
 
 const cloneItem = <T>(value: T): T => structuredClone(value);
 
+const backupCorruptFile = (filePath: string, reason: unknown): void => {
+  console.error(`[focusDeferralTray] persisted file corrupted (${filePath}):`, reason);
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.renameSync(filePath, `${filePath}.corrupt-${Date.now()}`);
+    }
+  } catch (renameErr) {
+    console.error(`[focusDeferralTray] failed to archive corrupt file (${filePath}):`, renameErr);
+  }
+};
+
 const loadPersistedQueue = (persistPath?: string): FocusDeferralItem[] => {
   if (!persistPath) {
     return [];
@@ -57,6 +68,7 @@ const loadPersistedQueue = (persistPath?: string): FocusDeferralItem[] => {
     const raw = fs.readFileSync(persistPath, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
+      backupCorruptFile(persistPath, 'root value is not an array');
       return [];
     }
     return parsed.filter(
@@ -68,7 +80,8 @@ const loadPersistedQueue = (persistPath?: string): FocusDeferralItem[] => {
         && Boolean((item as FocusDeferralItem).focusLog)
         && typeof (item as FocusDeferralItem).focusLog === 'object',
     );
-  } catch {
+  } catch (error) {
+    backupCorruptFile(persistPath, error);
     return [];
   }
 };
@@ -86,6 +99,7 @@ const loadPersistedQuarantine = (
     const raw = fs.readFileSync(quarantinePath, 'utf8');
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) {
+      backupCorruptFile(quarantinePath, 'root value is not an array');
       return [];
     }
     return parsed
@@ -98,7 +112,8 @@ const loadPersistedQuarantine = (
           && typeof (entry as QuarantinedFocusDeferralEntry).error === 'string',
       )
       .slice(-MAX_QUARANTINED_ENTRIES);
-  } catch {
+  } catch (error) {
+    backupCorruptFile(quarantinePath, error);
     return [];
   }
 };
@@ -119,7 +134,9 @@ export const createFocusDeferralTray = (
   let persistChain: Promise<void> = Promise.resolve();
   let quarantineChain: Promise<void> = Promise.resolve();
   let persistSeq = 0;
+  let quarantineSeq = 0;
   let lastPersistOk = true;
+  let lastQuarantineOk = true;
 
   const persistQueueBestEffort = () => {
     const persistPath = deps.persistPath;
@@ -150,12 +167,14 @@ export const createFocusDeferralTray = (
   };
 
   const waitForPersistence = async (): Promise<boolean> => {
-    let current: Promise<void>;
+    let currentPersist: Promise<void>;
+    let currentQuarantine: Promise<void>;
     do {
-      current = persistChain;
-      await current;
-    } while (current !== persistChain);
-    return lastPersistOk;
+      currentPersist = persistChain;
+      currentQuarantine = quarantineChain;
+      await Promise.all([currentPersist, currentQuarantine]);
+    } while (currentPersist !== persistChain || currentQuarantine !== quarantineChain);
+    return lastPersistOk && lastQuarantineOk;
   };
 
   const removeDeferredItem = (itemId: string): void => {
@@ -167,20 +186,38 @@ export const createFocusDeferralTray = (
     }
   };
 
+  const scheduleQuarantinePersist = () => {
+    if (!quarantinePath) {
+      lastQuarantineOk = true;
+      return;
+    }
+    const seq = ++quarantineSeq;
+    quarantineChain = quarantineChain
+      .then(async () => {
+        if (seq !== quarantineSeq) {
+          return;
+        }
+        if (quarantinedEntries.length === 0) {
+          await fs.promises.rm(quarantinePath, { force: true });
+          lastQuarantineOk = true;
+          return;
+        }
+        const snapshot = JSON.stringify(quarantinedEntries, null, 2);
+        await atomicWriteFileSafe(quarantinePath, snapshot, { mode: 0o600 });
+        lastQuarantineOk = true;
+      })
+      .catch((error) => {
+        lastQuarantineOk = false;
+        console.error('[focusDeferralTray] quarantine persist failed:', error);
+      });
+  };
+
   const persistQuarantineBestEffort = (entry: QuarantinedFocusDeferralEntry) => {
     quarantinedEntries.push(entry);
     while (quarantinedEntries.length > MAX_QUARANTINED_ENTRIES) {
       quarantinedEntries.shift();
     }
-    if (!quarantinePath) {
-      return;
-    }
-    const snapshot = JSON.stringify(quarantinedEntries, null, 2);
-    quarantineChain = quarantineChain
-      .then(async () => {
-        await atomicWriteFileSafe(quarantinePath, snapshot, { mode: 0o600 });
-      })
-      .catch(() => undefined);
+    scheduleQuarantinePersist();
   };
 
   const notifyChange = () => {
@@ -294,6 +331,11 @@ export const createFocusDeferralTray = (
 
   const clear = (): void => {
     failureCounts.clear();
+    const hadQuarantine = quarantinedEntries.length > 0;
+    quarantinedEntries.length = 0;
+    if (hadQuarantine || quarantinePath) {
+      scheduleQuarantinePersist();
+    }
     if (queue.length === 0) return;
     queue = [];
     notifyChange();

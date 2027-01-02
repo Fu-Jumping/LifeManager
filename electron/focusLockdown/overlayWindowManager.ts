@@ -183,136 +183,144 @@ export const createOverlayWindowManager = (
     if (disposed || !isStillCurrent()) return null;
     const { x, y, width, height } = display.bounds;
     const bgColor = deps.getBackgroundColor?.() ?? '#161513';
-    const win = new deps.BrowserWindowCtor({
-      x,
-      y,
-      width,
-      height,
-      frame: false,
-      resizable: false,
-      movable: false,
-      minimizable: false,
-      maximizable: false,
-      closable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      show: false,
-      backgroundColor: bgColor,
-      icon: deps.iconPath,
-      webPreferences: {
-        preload: deps.preloadPath,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-        webSecurity: true,
-      },
-    });
+    let win: ElectronBrowserWindow | null = null;
+    let wc: ElectronWebContents | undefined;
 
-    const wc = win.webContents;
-    if (wc) {
-      trackedWebContents.set(win, wc);
-    }
-    registerAuxiliaryWindowSender(wc, 'focus-lock-overlay');
-    attachWindowNavigationGuards(win, {
-      allowExternalOpen: false,
-      requiredQueryParams: { focusLockOverlay: '1' },
-    });
+    try {
+      win = new deps.BrowserWindowCtor({
+        x,
+        y,
+        width,
+        height,
+        frame: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        closable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        show: false,
+        backgroundColor: bgColor,
+        icon: deps.iconPath,
+        webPreferences: {
+          preload: deps.preloadPath,
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+        },
+      });
 
-    wc?.on?.('before-input-event', (event, input) => {
-      if (isBlockedOverlayShortcut(input)) {
-        event.preventDefault();
+      wc = win.webContents;
+      if (wc) {
+        trackedWebContents.set(win, wc);
       }
-    });
+      registerAuxiliaryWindowSender(wc, 'focus-lock-overlay');
+      attachWindowNavigationGuards(win, {
+        allowExternalOpen: false,
+        requiredQueryParams: { focusLockOverlay: '1' },
+      });
 
-    win.setAlwaysOnTop(true, 'screen-saver');
-    if (typeof win.setVisibleOnAllWorkspaces === 'function') {
-      try {
-        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-      } catch {
-        // Windows 不支持虚拟桌面置顶，静默忽略
-      }
-    }
+      wc?.on?.('before-input-event', (event, input) => {
+        if (isBlockedOverlayShortcut(input)) {
+          event.preventDefault();
+        }
+      });
 
-    win.on('close', (event) => {
-      if (
-        !disposed
-        && ((kind === 'secondary' && offscreenEnabled)
-          || (kind === 'nudge' && blockedAppOverlayActive))
-      ) {
-        event.preventDefault();
-      }
-    });
-
-    win.on('closed', () => {
-      unregisterAuxiliaryWindowSender(wc);
-      for (const [displayId, existing] of secondaryOverlays.entries()) {
-        if (existing === win) {
-          secondaryOverlays.delete(displayId);
+      win.setAlwaysOnTop(true, 'screen-saver');
+      if (typeof win.setVisibleOnAllWorkspaces === 'function') {
+        try {
+          win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        } catch {
+          // Windows 不支持虚拟桌面置顶，静默忽略
         }
       }
-      for (const [displayId, existing] of blockedAppOverlays.entries()) {
-        if (existing === win) {
-          blockedAppOverlays.delete(displayId);
-        }
-      }
-    });
 
-    let abnormalHandled = false;
-    const handleOverlayProcessAbnormal = (
-      reason: OverlayProcessAbnormalEvent['reason'],
-      detail?: string,
-    ): void => {
-      if (disposed || abnormalHandled) return;
-      abnormalHandled = true;
-      console.warn(
-        `[focusLockOverlay] Overlay window abnormal (kind=${kind}, displayId=${display.id}, reason=${reason}${detail ? `, detail=${detail}` : ''})`,
-      );
-      if (kind === 'nudge') {
-        hideBlockedAppOverlay();
-      } else {
+      const createdWin = win;
+      createdWin.on('close', (event) => {
+        if (
+          !disposed
+          && ((kind === 'secondary' && offscreenEnabled)
+            || (kind === 'nudge' && blockedAppOverlayActive))
+        ) {
+          event.preventDefault();
+        }
+      });
+
+      createdWin.on('closed', () => {
+        unregisterAuxiliaryWindowSender(wc);
         for (const [displayId, existing] of secondaryOverlays.entries()) {
-          if (existing === win) {
+          if (existing === createdWin) {
             secondaryOverlays.delete(displayId);
           }
         }
-        destroyWindowForce(win);
-      }
-      deps.onOverlayProcessAbnormal?.({
-        kind,
-        displayId: display.id,
-        reason,
-        ...(detail ? { detail } : {}),
+        for (const [displayId, existing] of blockedAppOverlays.entries()) {
+          if (existing === createdWin) {
+            blockedAppOverlays.delete(displayId);
+          }
+        }
       });
-    };
 
-    wc?.on?.('render-process-gone', (_event, details) => {
-      const detail = details && typeof details === 'object' && typeof details.reason === 'string'
-        ? details.reason
-        : undefined;
-      handleOverlayProcessAbnormal('render-process-gone', detail);
-    });
-    win.on?.('unresponsive', () => {
-      handleOverlayProcessAbnormal('unresponsive');
-    });
+      let abnormalHandled = false;
+      const handleOverlayProcessAbnormal = (
+        reason: OverlayProcessAbnormalEvent['reason'],
+        detail?: string,
+      ): void => {
+        if (disposed || abnormalHandled) return;
+        abnormalHandled = true;
+        console.warn(
+          `[focusLockOverlay] Overlay window abnormal (kind=${kind}, displayId=${display.id}, reason=${reason}${detail ? `, detail=${detail}` : ''})`,
+        );
+        if (kind === 'nudge') {
+          hideBlockedAppOverlay();
+        } else {
+          for (const [displayId, existing] of secondaryOverlays.entries()) {
+            if (existing === createdWin) {
+              secondaryOverlays.delete(displayId);
+            }
+          }
+          destroyWindowForce(createdWin);
+        }
+        deps.onOverlayProcessAbnormal?.({
+          kind,
+          displayId: display.id,
+          reason,
+          ...(detail ? { detail } : {}),
+        });
+      };
 
-    try {
-      await deps.loadWindowUrl(win, { focusLockOverlay: '1', overlayKind: kind });
-      if (disposed || win.isDestroyed() || !isStillCurrent()) {
-        unregisterAuxiliaryWindowSender(wc);
-        destroyWindowForce(win);
+      wc?.on?.('render-process-gone', (_event, details) => {
+        const detail = details && typeof details === 'object' && typeof details.reason === 'string'
+          ? details.reason
+          : undefined;
+        handleOverlayProcessAbnormal('render-process-gone', detail);
+      });
+      createdWin.on?.('unresponsive', () => {
+        handleOverlayProcessAbnormal('unresponsive');
+      });
+
+      await deps.loadWindowUrl(createdWin, { focusLockOverlay: '1', overlayKind: kind });
+      if (disposed || createdWin.isDestroyed() || !isStillCurrent()) {
+        if (wc) {
+          unregisterAuxiliaryWindowSender(wc);
+        }
+        destroyWindowForce(createdWin);
         return null;
       }
-      setOverlayBounds(win, { x, y, width, height });
-      if (kind === 'secondary' && typeof win.showInactive === 'function') {
-        win.showInactive();
+      setOverlayBounds(createdWin, { x, y, width, height });
+      if (kind === 'secondary' && typeof createdWin.showInactive === 'function') {
+        createdWin.showInactive();
       } else {
-        win.show();
+        createdWin.show();
       }
-      return win;
+      return createdWin;
     } catch (error) {
-      console.error('[focusLockOverlay] Failed to load overlay window:', error);
-      unregisterAuxiliaryWindowSender(wc);
+      console.error('[focusLockOverlay] Failed to create or load overlay window:', error);
+      if (wc) {
+        unregisterAuxiliaryWindowSender(wc);
+      }
       destroyWindowForce(win);
       return null;
     }

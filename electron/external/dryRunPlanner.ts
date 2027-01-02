@@ -475,7 +475,11 @@ const copyDirectorySafely = async (
     if (budget.copiedBytes >= MAX_SANDBOX_COPY_TOTAL_BYTES) {
       break;
     }
-    if (entry.isSymbolicLink() || SKIPPED_SANDBOX_NAMES.has(entry.name)) {
+    if (
+      entry.isSymbolicLink()
+      || SKIPPED_SANDBOX_NAMES.has(entry.name)
+      || (path.basename(srcDir) === '.lifemanager' && entry.name === 'undo-snapshots')
+    ) {
       continue;
     }
     const srcPath = path.join(srcDir, entry.name);

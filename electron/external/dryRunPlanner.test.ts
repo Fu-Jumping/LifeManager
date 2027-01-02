@@ -678,4 +678,46 @@ describe('dryRunPlanner', () => {
     expect(lockedStopRes.errorCode).toBe('permission_denied');
     expect(lockedStopRes.errorMessage).toContain('离屏锁屏期间禁止预演停止专注');
   });
+
+  it('R2-5-07: skips .lifemanager/undo-snapshots when cloning sandbox while preserving note-meta.json, trash, and ordinary undo-snapshots dirs', async () => {
+    const notesRoot = await makeTempNotesRoot();
+    await fs.mkdir(path.join(notesRoot, '.lifemanager', 'undo-snapshots', 'b1'), { recursive: true });
+    await fs.writeFile(path.join(notesRoot, '.lifemanager', 'undo-snapshots', 'b1', 'snap.md'), 'old snap', 'utf8');
+    await fs.mkdir(path.join(notesRoot, '.lifemanager', 'trash'), { recursive: true });
+    await fs.writeFile(path.join(notesRoot, '.lifemanager', 'trash', 'trashed.md'), 'trash note', 'utf8');
+    await fs.mkdir(path.join(notesRoot, 'undo-snapshots'), { recursive: true });
+    await fs.writeFile(path.join(notesRoot, 'undo-snapshots', 'keep.md'), 'user normal note', 'utf8');
+
+    const copiedSources: string[] = [];
+    const origCopyFile = fs.copyFile.bind(fs);
+    const copySpy = vi.spyOn(fs, 'copyFile').mockImplementation(async (src, dest, mode) => {
+      copiedSources.push(path.relative(notesRoot, String(src)).split(path.sep).join('/'));
+      return origCopyFile(src, dest, mode);
+    });
+
+    try {
+      const liveDb = createSeedDb();
+      const diffSummary = await executeDryRunPreview({
+        toolName: 'notes.update_note',
+        args: {
+          relativePath: 'undo-snapshots/keep.md',
+          searchReplace: {
+            oldText: 'user normal note',
+            newText: 'updated user normal note',
+          },
+        },
+        getSnapshot: () => liveDb,
+        getNotesRoot: () => notesRoot,
+        nowIso: NOW_ISO,
+      });
+
+      expect(diffSummary.affectedPaths).toEqual(['undo-snapshots/keep.md']);
+      expect(copiedSources).toContain('.lifemanager/note-meta.json');
+      expect(copiedSources).toContain('.lifemanager/trash/trashed.md');
+      expect(copiedSources).toContain('undo-snapshots/keep.md');
+      expect(copiedSources.some((rel) => rel.startsWith('.lifemanager/undo-snapshots/'))).toBe(false);
+    } finally {
+      copySpy.mockRestore();
+    }
+  });
 });

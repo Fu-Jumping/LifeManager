@@ -172,21 +172,9 @@ const resolveWindowRoleForDb = (
       return resolver(sender);
     }
   } catch {
-    // Vitest partial mock 未导出 resolveWindowSenderRole 时退回 URL 解析
+    // Vitest partial mock 未导出 resolveWindowSenderRole 时按 fail-closed 处理
   }
-  const rawUrl = typeof sender.getURL === 'function' ? sender.getURL() : '';
-  if (rawUrl) {
-    try {
-      const parsed = new URL(rawUrl);
-      if (parsed.searchParams.has('focusFloating')) return 'focus-floating';
-      if (parsed.searchParams.has('focusLockOverlay')) return 'focus-lock-overlay';
-      if (parsed.searchParams.has('notes-export')) return 'notes-export';
-      if (parsed.searchParams.has('summary-export')) return 'summary-export';
-    } catch {
-      return 'unknown';
-    }
-  }
-  return 'main';
+  return 'unknown';
 };
 
 export const broadcastDBUpdated = <K extends keyof DBData>(
@@ -1255,6 +1243,7 @@ export const updateMainDBUiZoomFactor = async (
       return null;
     }
     const activeDb = db;
+    const previousData = cloneDBValue(activeDb.data);
     await commitDBDataWithRollback(activeDb, (draft) => {
       const nextSettings = mergeSettingsPatch(draft.settings ?? mergeSettings(), {
         interface: { uiZoomFactor },
@@ -1264,10 +1253,21 @@ export const updateMainDBUiZoomFactor = async (
         settings: nextSettings,
       });
     });
-    const persistedSettings = activeDb.data.settings ? cloneDBValue(activeDb.data.settings) : null;
-    bumpCollectionGenerations(['settings']);
-    broadcastDBUpdated(null, 'settings', persistedSettings ?? undefined);
-    return persistedSettings;
+    const { effectiveChangedKeys: uniqueKeys } = collectEffectiveChangedCollectionKeys(
+      previousData,
+      activeDb.data,
+      ['settings'],
+    );
+    bumpCollectionGenerations(uniqueKeys);
+    for (const key of uniqueKeys) {
+      broadcastDBUpdated(null, key, cloneDBValue(activeDb.data[key]));
+    }
+    const ftsKeysToSync = collectFtsKeysToSync(previousData, activeDb.data, uniqueKeys);
+    if (ftsKeysToSync.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
+      syncFtsForChangedKeys(ftsKeysToSync);
+    }
+    notifyDbCollectionsWritten(uniqueKeys);
+    return activeDb.data.settings ? cloneDBValue(activeDb.data.settings) : null;
   });
 
 export const broadcastDBAllUpdated = (sender: ElectronWebContents | null = null): void => {
@@ -1366,6 +1366,19 @@ const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
       throw new Error(`数据库完整性校验未通过：${firstResult}`);
     }
 
+    const journalModeRows = probeDb.pragma('journal_mode') as Array<{ journal_mode?: string }>;
+    const journalMode = String(journalModeRows?.[0]?.journal_mode ?? '').trim().toLowerCase();
+    if (journalMode !== 'delete') {
+      throw new Error(`备份数据库日志模式不安全（journal_mode = ${journalMode || 'unknown'}），需先回写为 delete 模式`);
+    }
+    const candidateWalPath = `${sourceDbPath}-wal`;
+    if (fs.existsSync(candidateWalPath)) {
+      const walStat = fs.statSync(candidateWalPath);
+      if (walStat.size > 0) {
+        throw new Error('备份数据库存在非空 -wal 预写日志文件，无法安全替换');
+      }
+    }
+
     const existingTables = new Set(
       (
         probeDb
@@ -1416,12 +1429,12 @@ export const swapMainSqliteFile = async (
   if (!options?.allowDuringFocusLock) {
     assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
   }
-  verifySwapCandidateSqliteFile(sourceDbPath);
 
   await enqueueDBWrite(async () => {
     if (!options?.allowDuringFocusLock) {
       assertNotFocusLockedForDestructiveDb('swap-main-sqlite');
     }
+    verifySwapCandidateSqliteFile(sourceDbPath);
     if (!db && !options?.allowReopenWhenClosed) {
       throw new Error('Database has not been initialized');
     }
@@ -1596,7 +1609,7 @@ const SQLITE_DB_FILE_NAME = 'lifemanager.db';
 const BUSY_RETRY_DELAYS_MS = [150, 300, 600] as const;
 
 export interface StartupDatabaseRecoveryNotice {
-  reason: 'corrupt-sqlite' | 'zero-byte-sqlite';
+  reason: 'corrupt-sqlite' | 'zero-byte-sqlite' | 'corrupt-json';
   archivedPath: string;
   userDataPath: string;
   latestPreSqliteBackupPath: string | null;
@@ -1679,6 +1692,15 @@ const selectBackend = async (
       const stat = fs.statSync(sqlitePath);
       if (stat.size === 0) {
         const archivedTo = archiveCorruptSqliteFile(sqlitePath);
+        const userDataDir = path.dirname(sqlitePath);
+        pendingStartupRecoveryNotice = {
+          reason: 'zero-byte-sqlite',
+          archivedPath: archivedTo,
+          userDataPath: userDataDir,
+          latestPreSqliteBackupPath: fs.existsSync(jsonPath)
+            ? jsonPath
+            : findLatestPreSqliteBackup(userDataDir),
+        };
         if (fs.existsSync(jsonPath)) {
           console.error(
             `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
@@ -1686,13 +1708,6 @@ const selectBackend = async (
           const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
           return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
         }
-        const userDataDir = path.dirname(sqlitePath);
-        pendingStartupRecoveryNotice = {
-          reason: 'zero-byte-sqlite',
-          archivedPath: archivedTo,
-          userDataPath: userDataDir,
-          latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
-        };
         preventBlankJsonFallback = true;
         console.warn(
           `[DB Backend] Existing SQLite database at ${sqlitePath} is 0 bytes; archived to ${archivedTo}; starting with a NEW EMPTY database.`,
@@ -1738,23 +1753,24 @@ const selectBackend = async (
           }
 
           const archivedTo = archiveCorruptSqliteFile(sqlitePath);
-          if (fs.existsSync(jsonPath)) {
-            console.error(
-              `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
-                `Archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
-            );
-            preventBlankJsonFallback = false;
-            const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
-            return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
-          }
-
           const userDataDir = path.dirname(sqlitePath);
           pendingStartupRecoveryNotice = {
             reason: 'corrupt-sqlite',
             archivedPath: archivedTo,
             userDataPath: userDataDir,
-            latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
+            latestPreSqliteBackupPath: fs.existsSync(jsonPath)
+              ? jsonPath
+              : findLatestPreSqliteBackup(userDataDir),
           };
+          if (fs.existsSync(jsonPath)) {
+            console.error(
+              `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
+                `Archived to ${archivedTo}; attempting recovery migration from existing ${jsonPath}.`,
+            );
+            const appVersion = typeof app.getVersion === 'function' ? app.getVersion() : 'unknown';
+            return await migrateJsonToSqlite(jsonPath, sqlitePath, { appVersion });
+          }
+
           console.error(
             `[DB Backend] Existing SQLite database failed to open (corrupted): ${(openError as Error).message}. ` +
               `Archived to ${archivedTo}; starting with a NEW EMPTY database. ` +
@@ -1840,6 +1856,13 @@ const selectBackend = async (
         const archivedJsonPath = `${jsonPath}.corrupt-${ts}`;
         try {
           renameWithTransientRetrySync(jsonPath, archivedJsonPath);
+          const userDataDir = path.dirname(jsonPath);
+          pendingStartupRecoveryNotice = {
+            reason: 'corrupt-json',
+            archivedPath: archivedJsonPath,
+            userDataPath: userDataDir,
+            latestPreSqliteBackupPath: findLatestPreSqliteBackup(userDataDir),
+          };
           console.error(
             `[DB Backend] Corrupt legacy db.json archived to ${archivedJsonPath}; initializing fresh store.`,
             jsonError,

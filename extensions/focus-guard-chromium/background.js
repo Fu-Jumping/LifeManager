@@ -441,6 +441,10 @@ export const createFocusGuardBackground = ({
         return {
           kind: 'auth_error',
           status: response.status,
+          errorCode:
+            errorBody && typeof errorBody.errorCode === 'string'
+              ? errorBody.errorCode
+              : null,
           confirmedLifeManager,
         };
       }
@@ -585,6 +589,13 @@ export const createFocusGuardBackground = ({
     };
 
     let confirmedAuthFailed = false;
+    let confirmedForbiddenOrigin = false;
+    const recordConfirmedAuthError = (result) => {
+      confirmedAuthFailed = true;
+      if (result.errorCode === 'FORBIDDEN_ORIGIN' || result.status === 403) {
+        confirmedForbiddenOrigin = true;
+      }
+    };
     if (portsToTry.length > 0) {
       const primaryPort = portsToTry[0];
       const primaryResult = await tryHeartbeatOnPort(primaryPort, token, heartbeatBody);
@@ -593,7 +604,7 @@ export const createFocusGuardBackground = ({
         return;
       }
       if (primaryResult.kind === 'auth_error' && primaryResult.confirmedLifeManager) {
-        confirmedAuthFailed = true;
+        recordConfirmedAuthError(primaryResult);
       }
 
       const fallbackPorts = portsToTry.slice(1);
@@ -610,7 +621,7 @@ export const createFocusGuardBackground = ({
             return;
           }
           if (result.kind === 'auth_error' && result.confirmedLifeManager) {
-            confirmedAuthFailed = true;
+            recordConfirmedAuthError(result);
           }
         }
       }
@@ -635,7 +646,9 @@ export const createFocusGuardBackground = ({
         remainingSeconds: 0,
         incognitoAllowed,
         activeRuleCount: cleared ? 0 : sessionState.activeRuleCount,
-        lastError: '配对码无效或已在 青竹 中重置，请重新复制粘贴配对码。',
+        lastError: confirmedForbiddenOrigin
+          ? '该配对码已绑定到另一份浏览器扩展，请先在 青竹 设置中点击「重置配对码」，再重新粘贴连接。'
+          : '配对码无效或已在 青竹 中重置，请重新复制粘贴配对码。',
       });
       return;
     }
