@@ -37,10 +37,11 @@
   --nav:calc(94px + env(safe-area-inset-bottom));
 }
 [data-study][data-dark=true] .phone[data-option] {
-  --rail-base:#283c36;--tint:color-mix(in srgb,var(--accent) 15%,var(--surface));--icon-light:1.2;
+  --tint:color-mix(in srgb,var(--accent) 15%,var(--surface));
 }
 [data-study] .phone .ribbon.tabbar {
-  --rail-height:82px; --sculpture:47px; --line-size:28px;
+  --rail-height:82px; --selected-size:42px; --line-size:28px;
+  --tab-light:color-mix(in srgb,var(--fill-accent) 54%,white);
   isolation:isolate;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
   margin-inline:clamp(10px,3.8cqw,17px);padding:0 0 calc(var(--nav) - var(--rail-height));
   height:var(--nav);background:none;box-shadow:none;
@@ -49,36 +50,41 @@
   position:absolute;z-index:-1;inset:0 0 auto;width:100%;height:var(--rail-height);fill:var(--rail-base);
   filter:drop-shadow(0 4px 8px #0d231b1c);pointer-events:none;
 }
+[data-study][data-dark=true] .ribbon .rail {filter:drop-shadow(0 -1px 0 #ffffff14) drop-shadow(0 2px 8px #0009)}
 .ribbon .rail path {transition:d .29s cubic-bezier(.22,.72,.23,1)}
 [data-study] .phone .ribbon.tabbar button {
   min-height:48px;align-self:end;height:80%;justify-content:flex-end;
   gap:3px;padding-bottom:9px;border-radius:var(--radius-button);font-size:12px;line-height:16px;
   color:var(--muted);transition:transform .16s ease,color .18s;
 }
-[data-study] .phone .ribbon.tabbar button[aria-current] {height:100%;color:var(--accent);gap:1px}
+[data-study] .phone .ribbon.tabbar button[aria-current] {height:100%;color:var(--accent);gap:3px}
 .ribbon button b {white-space:nowrap;font:inherit}
 [data-study] .phone .ribbon .timer-indicator {font:650 12px/16px var(--digits);margin:0}
-.ribbon button img,.ribbon .glyph {flex:none;pointer-events:none}
-.ribbon button img {
-  width:var(--sculpture);height:var(--sculpture);object-fit:contain;
-  filter:brightness(var(--icon-light,1)) drop-shadow(0 3px 2px #123f3029);
-  transform-origin:50% 85%;animation:lift-icon .29s cubic-bezier(.2,.7,.25,1.18);
+.ribbon .glyph {flex:none;pointer-events:none;width:var(--line-size);height:var(--line-size);stroke-width:1.85}
+.ribbon [aria-current] .glyph {
+  width:var(--selected-size);height:var(--selected-size);stroke-width:1.5;
+  transform-origin:50% 85%;animation:lift-icon .26s cubic-bezier(.2,.7,.25,1.12);
 }
-.ribbon .glyph {width:var(--line-size);height:var(--line-size);stroke-width:1.85}
-@keyframes lift-icon { from {transform:translateY(4px) scale(.66)} }
+.ribbon [aria-current] .tab-fill {fill:var(--fill-accent);stroke:var(--fill-accent)}
+.ribbon [aria-current] .tab-tint {fill:var(--tab-light);stroke:var(--tab-light)}
+.ribbon [aria-current] .tab-rule {stroke:none}
+.ribbon [aria-current] .tab-trim {stroke:var(--fill-accent);stroke-width:2.25}
+.ribbon [aria-current] .tab-mark {stroke:var(--fill-ink);stroke-width:2.35}
+.ribbon [aria-current] .tab-dot {fill:var(--fill-ink);stroke:none}
+@keyframes lift-icon {from {transform:translateY(3px) scale(.7)}}
 [data-study] .phone .ribbon.tabbar button:active {transform:scale(.92);color:var(--accent)}
 [data-study] .phone .ribbon.tabbar::after {bottom:4px}
 [data-study] .phone[data-page=focus] .ribbon.tabbar::after {background:white}
 [data-study] .phone[data-page=focus] .screen::before {bottom:0}
 @container(max-height:690px) and (orientation:portrait) {
   [data-study] .phone .ribbon.tabbar {
-    --rail-height:72px;--nav:calc(83px + env(safe-area-inset-bottom));--sculpture:41px;--line-size:25px;
+    --rail-height:72px;--nav:calc(83px + env(safe-area-inset-bottom));--selected-size:37px;--line-size:25px;
   }
   [data-study] .phone .ribbon.tabbar button {gap:2px;padding-bottom:6px}
 }
 @container (orientation:landscape) {
   [data-study] .phone .ribbon.tabbar {
-    --rail-height:56px;--nav:calc(57px + env(safe-area-inset-bottom));--sculpture:34px;--line-size:23px;
+    --rail-height:56px;--nav:calc(57px + env(safe-area-inset-bottom));--selected-size:31px;--line-size:23px;
     align-self:center;width:min(95%,480px);margin:0;
   }
   [data-study] .phone .ribbon.tabbar button {flex-direction:row;justify-content:center;gap:5px;padding:3px 0 0}

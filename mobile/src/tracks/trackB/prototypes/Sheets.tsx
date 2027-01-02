@@ -83,15 +83,17 @@ function PanelContent({ panel }: { panel: Panel }) {
 }
 export function Sheet({ panel }: { panel: Panel }) {
   const { open, d, target } = usePreview()
+  const fullJournal = !!useStudy() && panel==='journal'
   const dialog = useRef<HTMLDialogElement>(null)
   const name = panel === 'meal' && target ? '编辑饮食' : panel === 'task' && d.tasks.some(t => t.id === target) ? '编辑任务' : names[panel]
   const showDate = ['meal','water','sleep','quick','journal','task'].includes(panel)
   const date = panel === 'journal' && target ? target : d.date
   useEffect(() => {
     const origin = document.activeElement
-    dialog.current?.focus({ preventScroll: true })
+    const initial = fullJournal ? dialog.current?.querySelector('textarea') : dialog.current
+    initial?.focus({ preventScroll: true })
     return () => { if (origin instanceof HTMLElement) origin.focus({ preventScroll: true }) }
-  }, [panel])
+  }, [panel,fullJournal])
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && (dialog.current?.contains(document.activeElement) || document.activeElement===document.body)) open(null) }
     window.addEventListener('keydown', esc)
@@ -99,7 +101,7 @@ export function Sheet({ panel }: { panel: Panel }) {
   }, [open])
   // Keep the studio theme switch reachable even with a sheet open inside one phone.
   return <div className={'curtain' + (panel==='sessions'?' session-curtain':'')} onClick={e => { if (e.target === e.currentTarget) open(null) }}>
-    <dialog key={panel} ref={dialog} open aria-label={name} className={'sheet' + (panel==='sessions'?' session-drawer':'')} tabIndex={-1}>
+    <dialog key={panel} ref={dialog} open aria-label={name} className={'sheet' + (panel==='sessions'?' session-drawer':fullJournal?' journal-drawer':'')} tabIndex={-1}>
       <div className="sheet-title"><h2>{name}</h2>
         {showDate && <small>{formatDate(date)}{panel === 'sleep' && '醒来'}</small>}
         <Tool icon="close" label="关闭" onClick={() => open(null)}/></div>

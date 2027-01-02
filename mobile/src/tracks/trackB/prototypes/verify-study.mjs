@@ -43,8 +43,8 @@ async function open(mode, width=390, height=844) {
 // the screen behind a modal or the empty area around the icon as a separate button.
 async function reviewButtons(page, name) {
   const issues=await page.locator('.phone').evaluateAll(phones=>{
-    const circles='.study-expand,.study-friend,.clock-stop,.clock-toggle:has(+.clock-stop),.sample-days button:not(.study-summary-link),.chat-header button,.compose-line button,.sheet-title .tool,.study-length .tool,.study-week footer button'
-    const pills='.study-action,.study-write,.study-summary-link,.sample-diary article header button,.study-welcome button,.feelings button,.mode-chip,.primary,.outlined,.solid-small,.water-actions button,.study-picker > button,.clock-toggle:not(:has(+.clock-stop)),.archive-kinds button,.archive-date'
+    const circles='.study-expand,.study-friend,.clock-stop,.clock-toggle:has(+.clock-stop),.chat-header button,.compose-line button,.sheet-title .tool,.study-length .tool,.study-week footer button'
+    const pills='.study-action,.study-write,.study-summary-link,.sample-diary article header button:not(.study-expand),.study-welcome button,.feelings button,.mode-chip,.primary,.outlined,.solid-small,.water-actions button,.study-picker > button,.clock-toggle:not(:has(+.clock-stop)),.archive-kinds button,.archive-date'
     return phones.flatMap(phone=>{
       const scope=phone.querySelector('.sheet')||phone
       const buttons=scope.querySelectorAll(circles+','+pills)
@@ -199,12 +199,12 @@ async function revisedNavigationReview() {
   const frame=await phone.boundingBox()
   assert(Math.abs(center.x+center.width/2-(frame.x+frame.width/2))<2,'AI 助手没有落在底栏正中')
   const symbols=['home','focus','ai','browse','mine']
+  const outlines=()=>nav.locator('button svg').evaluateAll(icons=>icons.map(icon=>icon.innerHTML))
+  const first=await outlines()
   for(const [selected,label] of ['今日','专注','AI 助手','浏览','我的'].entries()) {
     if(selected) await tap(nav,label)
-    const image=nav.locator('[aria-current=page] img')
-    assert.equal(await image.count(),1,label+' 应有一个立体图标')
-    assert.match(await image.getAttribute('src'),new RegExp('/nav-'+symbols[selected]+'[.]png(?:[?].*)?$'),label+' 错用了其他物件')
-    await image.evaluate(img=>img.decode())
+    assert.equal(await nav.locator('img,image').count(),0,label+' 底栏含位图')
+    assert.deepEqual(await outlines(),first,label+' 切换时更换了图形')
     const geometry=await nav.evaluate(el=>{
       const path=el.querySelector('.rail path')
       const curve=Array.from({length:361},(_,i)=>path.getPointAtLength(path.getTotalLength()*i/360))
@@ -212,20 +212,21 @@ async function revisedNavigationReview() {
       const crest=new DOMPoint(top.x,top.y).matrixTransform(path.getScreenCTM())
       const items=[...el.querySelectorAll('button')].map(button=>{
         const box=button.getBoundingClientRect()
-        const icon=button.querySelector('img,svg')
-        const line=button.querySelector('svg')
-        return {symbol:line?.dataset.glyph??null,center:box.x+box.width/2,top:icon.getBoundingClientRect().top,
+        const icon=button.querySelector('svg')
+        const fills=[...icon.children].map(n=>getComputedStyle(n).fill).filter(fill=>fill!=='none')
+        return {symbol:icon.dataset.glyph,center:box.x+box.width/2,top:icon.getBoundingClientRect().top,
           label:button.lastElementChild.getBoundingClientRect().bottom,hit:Math.min(box.width,box.height),
-          solid:line && [...line.children].some(n=>getComputedStyle(n).fill!=='none')}
+          solid:fills.length>0,flat:getComputedStyle(icon).filter==='none'&&fills.every(fill=>!fill.includes('url('))}
       })
       return {x:crest.x,items}
     })
-    assert.deepEqual(geometry.items.map(b=>b.symbol),symbols.map((s,i)=>i===selected?null:s),label+' 未选中轮廓不对应')
+    assert.deepEqual(geometry.items.map(b=>b.symbol),symbols,label+' 图形与入口不对应')
     const active=geometry.items[selected]
     assert(Math.abs(geometry.x-active.center)<3,label+' 底栏顶部凸起没有跟随选中项')
     for(const b of geometry.items) {
-      assert(b.hit>=48 && !b.solid && Math.abs(b.label-active.label)<1,label+' 标签或触控位置异常')
-      if(b.symbol) assert(b.top-active.top>=9,label+' 未凸起或其他项同时凸起')
+      assert(b.hit>=48 && Math.abs(b.label-active.label)<1,label+' 标签或触控位置异常')
+      assert(b.flat && b.solid===(b===active),label+' 只有当前项应有平面填色')
+      if(b!==active) assert(b.top-active.top>=9,label+' 未凸起或其他项同时凸起')
     }
     await shot(page,'nav-'+symbols[selected])
   }
@@ -307,11 +308,11 @@ async function touchReview(width,height) {
   assert.equal(await button('完成 '+title).getAttribute('aria-pressed'),'false')
   await tap(phone,'查看当日任务')
   await shot(page,'tasks-'+width)
-  assert(await phone.locator('.plan-scope').evaluate(el=>{
+  assert(await phone.locator('.plan-scope button').evaluateAll(items=>items.every(el=>{
     const text=document.createRange()
-    text.selectNodeContents(el.firstChild)
-    return text.getClientRects().length===1 && el.scrollWidth<=el.clientWidth+1
-  }),'任务标题换行或挤占旁边按钮')
+    text.selectNodeContents(el)
+    return (el.querySelector('svg')||text.getClientRects().length===1) && el.scrollWidth<=el.clientWidth+1
+  })),'任务范围换行或挤占旁边按钮')
   await hit('完成 '+title,'i')
   await hit('取消完成 '+title,'i')
   assert.equal(await button('完成 '+title).getAttribute('aria-pressed'),'false')
@@ -367,7 +368,8 @@ async function navigationMotionReview() {
   })
   assert(movement,'连续点按后底栏没有随最后选中的助手移动')
   assert.equal(await nav.locator('[aria-current]').getAttribute('aria-label'),'AI 助手')
-  assert.equal(await nav.locator('img').count(),1)
+  assert.equal(await nav.locator('[aria-current] svg').getAttribute('data-glyph'),'ai')
+  assert.equal(await nav.locator('img').count(),0)
   await page.emulateMedia({reducedMotion:'reduce'})
   await tap(nav,'我的')
   await page.setViewportSize({width:568,height:320})
@@ -578,7 +580,7 @@ try {
   await helper.getByRole('button',{name:'复制回复',exact:true}).waitFor()
   assert.match(await helper.locator('.incoming').innerText(),/1400/)
   await shot(wide,'wide-updated')
-  await tap(quick,'前一天')
+  await tap(quick,'选择日期');await tap(quick.locator('dialog'),'昨日')
   await tap(wide.locator('.ambient'),'今日专注记录')
   assert.match(await wide.locator('.study-week').innerText(),/今日/)
   await tap(wide,'返回')
@@ -845,9 +847,9 @@ try {
       await summaryContains(root,/睡眠/,'睡眠')
     }
     if(kind==='日记') {
-      await root.getByLabel('日记正文').fill('键盘弹起时仍能继续写下今天的日记。')
-      await keyboardFormReview(q,root,root.getByLabel('日记正文'),'保存日记','journal')
-      assert.match(await root.locator('.sample-excerpt').innerText(),/键盘弹起时仍能继续写下今天的日记/,'键盘态保存后日记没有显示')
+      await root.getByLabel('日记正文',{exact:true}).fill('键盘弹起时仍能继续写下今天的日记。')
+      await keyboardFormReview(q,root,root.getByLabel('日记正文',{exact:true}),'保存日记','journal')
+      assert.match(await root.locator('.sample-excerpt').inputValue(),/键盘弹起时仍能继续写下今天的日记/,'键盘态保存后日记没有显示')
     }
     if(kind==='任务'){
       const title=root.getByLabel('任务名称')
@@ -857,21 +859,19 @@ try {
     }
     await shot(q,slug)
   }
-  await tap(root,'前一天')
+  await tap(root,'选择日期');await tap(root.locator('dialog'),'昨日')
   assert.match(await root.locator('.study-date').innerText(),/31/)
   // The archive only covers the logical present and past. Write on a blank past day.
-  await tap(root,'前一天')
+  await tap(root,'选择日期');await tap(root.locator('dialog'),'2026-12-30')
   assert.match(await root.locator('.study-date').innerText(),/30/)
   await shot(q,'empty-day')
-  assert.equal(await root.locator('.sample-excerpt').count(),0)
+  assert.equal(await root.locator('.sample-excerpt').inputValue(),'')
   await tap(root,'写日记')
-  assert.equal(await root.getByLabel('日记正文').inputValue(),'')
+  assert(await root.locator('.sample-excerpt').evaluate(el=>document.activeElement===el))
   await shot(q,'empty-editor')
-  await root.getByLabel('日记正文').fill('傍晚沿着河边走到桥头。')
-  await tap(root,'保存日记')
-  assert.equal(await root.locator('.sample-excerpt').innerText(),'傍晚沿着河边走到桥头。')
-  await tap(root,'后一天')
-  await tap(root,'后一天')
+  await root.locator('.sample-excerpt').fill('傍晚沿着河边走到桥头。')
+  assert.equal(await root.locator('.sample-excerpt').inputValue(),'傍晚沿着河边走到桥头。')
+  await tap(root,'回到今天')
   await tap(root.locator('.tabbar'),'浏览')
   await shot(q,'records')
   await tap(root,'搜索记录')

@@ -28,21 +28,26 @@ function TaskLine({task,all}:{task:Task;all:boolean}) {
   </div>
 }
 export function Planner(){
-  const { page,d,db,open,back,matrix,switchMatrix }=usePreview()
+  const { page,d,db,open,back,setDate,matrix,switchMatrix }=usePreview()
   const { planner,plan }=useStudy()!
   const {all,pending,quadrant}=planner
   const tasks=all?managedTasks(db,day(db,anchor)):d.tasks
   const todo=tasks.filter(t=>t.status!=='completed')
   const sorted=[...todo,...(pending?[]:tasks.filter(t=>t.status==='completed'))]
   const shown=matrix?sorted.filter(t=>(t.quadrant??'someday')===quadrant):sorted
-  const scope=all?'全部任务':d.date===anchor?'今日任务':formatDate(d.date)
+  const dated=!all && d.date!==anchor
   return <div className="planner">
     <header>{page!=='hub'&&<Tool label="返回" icon="arrow-left" onClick={back}/>}
-      <button className="plan-scope" aria-label={scope} onClick={()=>plan({...planner,all:!all})}>{scope}<Icon name="swap-right" size={18}/></button>
-      <Tool label="选择日期" icon="calendar" onClick={()=>open('date')}/>
+      <div className="plan-scope" role="group" aria-label="任务范围">
+        <button aria-label="全部任务" aria-pressed={all} onClick={()=>plan({...planner,all:true})}>全部任务</button>
+        <button aria-label="今日任务" aria-pressed={!all&&!dated} onClick={()=>setDate(anchor)}>今天</button>
+        <button aria-label="选择日期" aria-pressed={dated} onClick={()=>open('date')}>
+          {dated ? <time dateTime={d.date}>{Number(d.date.slice(5,7))}/{Number(d.date.slice(-2))}</time> : <Icon name="calendar"/>}
+        </button>
+      </div>
       <Tool className="plan-add" label="新建任务" icon="plus" onClick={()=>open('task',matrix?quadrant:undefined,all?anchor:d.date)}><span>新建</span></Tool>
     </header>
-    <section className="plan-hero"><div><strong>{todo.length}</strong>项待完成<p>已完成 {tasks.length-todo.length} / {tasks.length}</p></div>
+    <section className="plan-hero"><div><strong>{todo.length}</strong>项待完成<p>{dated&&formatDate(d.date)+' · '}已完成 {tasks.length-todo.length} / {tasks.length}</p></div>
       <ObjectIcon kind="task"/>
     </section>
     <div className="plan-options"><div>{[false,true].map(value=><button key={String(value)} aria-pressed={matrix===value} onClick={()=>switchMatrix(value)}><Icon name={value?'grid':'checklist'} size={19}/>{value?'四象限':'清单'}</button>)}</div>

@@ -19,7 +19,8 @@ import { History } from './study/History'
 import { Comparison, Navigation } from './study/Compare'
 import { Explore, JournalLibrary, SearchRecords } from './study/Explore'
 import { Planner } from './study/Planner'
-import { Preferences, Profile, accentColors } from './study/Preferences'
+import { Preferences, Profile } from './study/Preferences'
+import { phonePalette } from './study/appearance'
 import type { Variant } from './study/study'
 
 const tabs: ['home'|'ai'|'hub'|'focus'|'mine', string, IconName][] = [
@@ -87,8 +88,10 @@ function Phone({ notice, undo, sheetDate }: { notice?: Notice; undo: () => void;
     return () => { saved.set(key, node.scrollTop) }
   }, [page, route, d.date])
   const tabName = tabs.find(([id]) => id === view.activeTab)?.[1]
-  const accent=sample && accentColors.find(c=>c.id===sample.prefs.interface.themeAccent)
-  return <section style={accent ? {'--accent':view.dark?accent.night:accent.color} as React.CSSProperties : undefined} data-option={sample?.variant} aria-label={sample && tabName==='回看' ? (sample.variant==='tasks'?'任务':'浏览') : sample ? tabName : route} className="phone" data-route={sample ? '样稿' : route} data-page={page}
+  const showQuick = sample && page==='home'
+  const feedback = <div role="status" className="feedback">{notice && <div className="toast"><Icon name="info" size={16}/>{notice.message}
+    {notice.previous && <button onClick={undo}><Icon name="undo" size={17}/>撤销</button>}</div>}</div>
+  return <section style={sample ? phonePalette(sample.accent,view.dark) : undefined} data-option={sample?.variant} aria-label={sample && tabName==='回看' ? (sample.variant==='tasks'?'任务':'浏览') : sample ? tabName : route} className="phone" data-route={sample ? '样稿' : route} data-page={page}
     data-scene={focus ? sample.theme : undefined} data-full={focus && sample.immersive || undefined}>
     <div className="screen" inert={!!panel}>
       <StatusBar/>
@@ -97,14 +100,17 @@ function Phone({ notice, undo, sheetDate }: { notice?: Notice; undo: () => void;
           <ScrollContent page={page} study={!!sample}/>
         </div>}
         {page === 'home' && !sample && <QuickDock/>}
+        {showQuick && <div className="quick-float">
+          {!panel && feedback}
+          <button className="study-action" onClick={()=>view.open('quick')}><Glyph name="add" size={26}/>快记</button>
+        </div>}
         {!(focus && sample.immersive) && <TabBar/>}
       </>}
     </div>
     {panel && <Preview.Provider value={sheetDate ? { ...view, d: day(view.db, sheetDate), edit: (action, date) => view.edit(action, date ?? sheetDate) } : view}>
       <Sheet panel={panel}/>
     </Preview.Provider>}
-    <div role="status" className="feedback">{notice && <div className="toast"><Icon name="info" size={16}/>{notice.message}
-      {notice.previous && <button onClick={undo}><Icon name="undo" size={17}/>撤销</button>}</div>}</div>
+    {(!showQuick || panel) && feedback}
   </section>
 }
 
@@ -240,12 +246,15 @@ function Studio({ variant, paired }:{ variant:Variant; paired?:boolean }) {
   const [sideways, rotate] = useState(startSideways)
   const [compare, setCompare] = useState(!singleOption && (inStudy ? !initialSample : !initialRoute))
   const [choice, choose] = useState<Route>(initialRoute || routes[0])
-  const [dark, setDark] = useState(() => paired ?? window.matchMedia('(prefers-color-scheme: dark)').matches)
-  useEffect(()=>{ if(paired!==undefined) setDark(paired) },[paired])
+  const [manualDark, setDark] = useState(() => paired ?? window.matchMedia('(prefers-color-scheme: dark)').matches)
   const [db, setDb] = useState(createPreviewData)
   const prefs=useMemo(()=>normalizeSettings(db.settings).settings,[db.settings])
   const [notice, notify] = useState<Notice>()
-  const settings=useStudySettings(startSideways,variant,prefs,next=>{ notify(undefined); setDb(current=>({...current,settings:next})) })
+  const settings=useStudySettings(startSideways,variant,prefs,manualDark,
+    next=>{ notify(undefined); setDb(current=>({...current,settings:next})) },
+    (key,text)=>{ notify(undefined); setDb(current=>mutate(current,key,{type:'journal',text})) })
+  const {dark,setMode}=settings
+  useEffect(()=>{ if(paired!==undefined) { setDark(paired);setMode(undefined) } },[paired,setMode])
   const homeDate=useRef<string>(anchor)
   const [date, changeDate] = useState<string>(anchor)
   const [page, go] = useState<Page>(singleOption?'hub':inStudy ? initialSample?.page ?? 'focus' : 'home')
@@ -274,7 +283,7 @@ function Studio({ variant, paired }:{ variant:Variant; paired?:boolean }) {
   useEffect(() => {
     if (!embedded) document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
   }, [dark,embedded])
-  const theme = () => { settings.setMode(''); setDark(!dark) }
+  const theme = () => { setMode(undefined); setDark(!dark) }
   function navigate(next: Page, destination?: string, from: Page = page) {
     setPopup(null)
     notify(undefined)

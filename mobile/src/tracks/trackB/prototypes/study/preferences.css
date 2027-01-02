@@ -24,13 +24,17 @@
 .personal .pref-search {padding-block:14px;position:sticky;top:0;z-index:1;background:var(--mint)}
 .pref-search .lookup {flex:1;font-size:16px;border-radius:99px;padding-right:16px}
 .accent-panel {padding:0 var(--edge) clamp(18px,3cqh,28px)}
-.accent-panel>button {width:100%;min-height:48px;font-size:19px;border-radius:16px;padding-inline:5px 2px}
+.accent-panel>button {width:calc(100% + 14px);margin-inline:-7px;min-height:48px;font-size:19px;border-radius:16px;padding-inline:12px}
 .accent-panel>button span {font-size:15px;display:flex;align-items:center;gap:7px;color:var(--muted)}
 .swatches {gap:0}
-.swatches button {flex:1;min-height:50px;border-radius:var(--radius-button)}
+.swatches button {flex:1;min-height:50px;border-radius:var(--radius-button);flex-direction:column;gap:8px}
+.pref-detail .swatches {align-items:flex-start;margin:13px -4px 18px}
+.pref-detail .swatches button {padding-block:5px;gap:10px;font-size:14px;color:var(--muted)}
+.pref-detail .swatches time {font:500 12px var(--digits);font-variant-numeric:tabular-nums}
+.pref-detail .swatches [aria-pressed=true] {color:var(--accent);font-weight:650}
 .swatches i {
   height:clamp(30px,8.6cqw,36px);aspect-ratio:1;display:grid;place-items:center;border-radius:50%;color:var(--on);
-  box-shadow:inset 0 2px 3px #ffffff34,inset 0 -2px 4px #132f2012;
+  box-shadow:inset 0 2px 3px #ffffff26;
 }
 .swatches button[aria-pressed=true] i {outline:2px solid var(--accent);outline-offset:3px}
 .pref-groups {
@@ -39,7 +43,7 @@
 }
 .pref-group button {
   display:flex;align-items:center;width:100%;min-height:clamp(61px,7.5cqh,70px);
-  padding:9px 9px 9px 11px;gap:clamp(8px,3.7cqw,16px);border-radius:18px;text-align:left;
+  padding:10px 13px;gap:clamp(8px,3.7cqw,16px);border-radius:18px;text-align:left;
 }
 .pref-group button .glyph:first-child {color:color-mix(in srgb,var(--accent) 72%,var(--ink));stroke-width:1.8}
 .pref-group b {font-size:clamp(16px,4.55cqw,18px);font-weight:560;flex:1}
@@ -55,12 +59,35 @@ button.pref-row {padding-inline:10px;width:calc(100% + 20px);margin-inline:-10px
 .pref-row strong,.pref-row input {font-weight:500;font-size:16px;color:var(--accent)}
 .pref-row i {flex:none;background:color-mix(in srgb,var(--muted) 30%,var(--surface));padding:3px;border-radius:40px;width:51px;transition:background .2s}
 .pref-row i:after {content:'';display:block;width:25px;height:25px;background:white;border-radius:50%;box-shadow:0 1px 4px #0002;transition:transform .2s}
-.pref-row[aria-checked=true] i {background:var(--accent)}
-.pref-row[aria-checked=true] i:after {transform:translateX(20px);background:var(--on)}
+.pref-row[aria-checked=true] i {background:var(--fill-accent)}
+.pref-row[aria-checked=true] i:after {transform:translateX(20px)}
 .pref-choice {margin:12px 0 24px}
 .pref-choice>div {display:flex;gap:9px;flex-wrap:wrap;margin-top:13px}
 .pref-choice button {flex:1;white-space:nowrap;padding-inline:14px;min-width:max-content;background:var(--surface);border-radius:50px;font-size:15px;min-height:47px}
-.pref-choice button[aria-pressed=true] {color:var(--on);background:var(--accent)}
+.pref-choice button[aria-pressed=true] {color:var(--fill-ink);background:var(--fill-accent)}
+.pref-choice>div:has(>:nth-child(4):last-child) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pref-choice>div:has(>:nth-child(4):last-child) button {min-width:0;padding-inline:4px}
+.pref-choice>div:has(>:nth-child(6):last-child) {display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.reminder-block:has(>:nth-child(2)) {background:var(--surface);margin:6px -6px 12px;padding:0 16px 16px;border-radius:24px}
+.reminder-block .pref-choice {margin:2px 0 0}
+.reminder-block .pref-choice legend,.reminder-time>button {font:500 15px var(--sans);color:var(--muted)}
+.reminder-block .pref-choice>div {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.reminder-block .pref-choice button {padding-inline:4px;font-size:clamp(14px,4cqw,16px)}
+.reminder-block .pref-choice button[aria-pressed=false],.time-actions button:first-child {background:var(--wash)}
+.reminder-time>button {width:100%;justify-content:space-between;border-radius:18px}
+.reminder-time>button span {display:flex;align-items:center;gap:8px;padding:0 14px;min-height:46px;border-radius:50px;color:var(--accent);background:var(--wash);font:640 19px var(--digits)}
+.time-rollers {display:flex;align-items:center;text-align:center;position:relative;margin-block:8px 14px;isolation:isolate;--step:48px}
+.time-rollers:before {content:'';position:absolute;inset-inline:0;height:var(--step);background:var(--tint);border-radius:18px;z-index:-1}
+.time-rollers b {font:600 24px var(--digits);color:var(--accent)}
+.time-wheel {flex:1;height:calc(3 * var(--step));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;scroll-snap-type:y mandatory;padding-block:var(--step);touch-action:pan-y;user-select:none;border-radius:16px}
+.time-wheel span {display:grid;place-items:center;height:var(--step);scroll-snap-align:center;cursor:pointer;font:500 19px var(--digits);font-variant-numeric:tabular-nums;color:var(--muted)}
+.time-wheel span[data-selected=true] {font-size:28px;font-weight:660;color:var(--accent)}
+.time-wheel:focus-visible {outline:none;box-shadow:var(--input-glow)}
+.time-actions {display:flex;gap:10px}
+.time-actions button {flex:1;border-radius:48px;min-height:48px;font-size:16px}
+@container(min-width:370px){
+  .pref-choice:not([data-paired])>div:has(>:nth-child(4):last-child) {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 .edit-profile {display:grid;gap:22px;padding:10px 0 20px}
 .edit-profile label {display:grid;gap:14px}
 .edit-profile :is(input,textarea) {padding:16px;background:var(--surface);border-radius:18px;font-size:17px;font-weight:400}

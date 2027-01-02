@@ -1,31 +1,34 @@
 /** @jsxImportSource react */
-// Match the landmarks of the front views in art/objects.py at their actual tab size.
+// The navigation rail adds color to these parts without changing their outlines.
 const glyphs={
   home:<>
-    <rect x="3.3" y="5" width="21.4" height="19.8" rx="4.9"/>
-    <path d="M3.6 11.1h20.8M8.5 2.7v4.5m11-4.5v4.5"/>
-    <circle cx="14" cy="17.9" r="2.65"/>
+    <rect className="tab-fill" x="3.3" y="5" width="21.4" height="19.8" rx="4.9"/>
+    <path className="tab-tint" d="M3.3 11.1V9.9A4.9 4.9 0 0 1 8.2 5h11.6a4.9 4.9 0 0 1 4.9 4.9v1.2Z" stroke="none"/>
+    <path className="tab-rule" d="M3.6 11.1h20.8"/>
+    <path className="tab-trim" d="M8.5 2.7v4.5m11-4.5v4.5"/>
+    <circle className="tab-dot" cx="14" cy="17.9" r="2.65"/>
   </>,
   focus:<>
-    <circle cx="14" cy="15.9" r="9.6"/>
-    <path d="M11.2 2.3h5.6M14 2.4v3.7m7.1 2.8 2-2.1M10.1 13.5l3.9 2.4 4-4.6"/>
+    <path className="tab-trim" d="M11.2 2.3h5.6M14 2.4v3.7m7.1 2.8 2-2.1"/>
+    <circle className="tab-fill" cx="14" cy="15.9" r="9.6"/>
+    <path className="tab-mark" d="M10.1 13.5l3.9 2.4 4-4.6"/>
   </>,
   ai:<>
-    <path d="M2.7 15.8c0-5.5 4.1-8.1 11.3-8.1s11.3 2.6 11.3 8.1c0 5.6-4.3 8-11.3 8a20 20 0 0 1-5-.6l-3.5 2.1q-.8.4-.6-.6l.7-3.1q-2.9-2-2.9-5.8Z"/>
-    <path d="M9.3 7.8Q7.1 6.4 7 3.6q4.9-.5 6.6 4 1-5 6.8-5.3 0 3.5-2.5 5.5" strokeWidth="1.65"/>
-    <path d="M10.3 14.4v2.8m6.8-2.8v2.8" strokeWidth="2.4"/>
+    <path className="tab-tint" d="M9.3 7.8Q7.1 6.4 7 3.6q4.9-.5 6.6 4 1-5 6.8-5.3 0 3.5-2.5 5.5" strokeWidth="1.65"/>
+    <path className="tab-fill" d="M2.7 15.8c0-5.5 4.1-8.1 11.3-8.1s11.3 2.6 11.3 8.1c0 5.6-4.3 8-11.3 8a20 20 0 0 1-5-.6l-3.5 2.1q-.8.4-.6-.6l.7-3.1q-2.9-2-2.9-5.8Z"/>
+    <path className="tab-mark" d="M10.3 14.4v2.8m6.8-2.8v2.8" strokeWidth="2.4"/>
   </>,
   browse:<>
-    <rect x="3.1" y="3.1" width="8.8" height="8.8" rx="2.9"/>
-    <circle cx="20.5" cy="7.5" r="4.4"/>
-    <rect x="3.1" y="16.1" width="8.8" height="8.8" rx="2.9"/>
-    <rect x="16.1" y="16.1" width="8.8" height="8.8" rx="2.9"/>
+    <rect className="tab-fill" x="3.1" y="3.1" width="8.8" height="8.8" rx="2.9"/>
+    <circle className="tab-tint" cx="20.5" cy="7.5" r="4.4"/>
+    <rect className="tab-fill" x="3.1" y="16.1" width="8.8" height="8.8" rx="2.9"/>
+    <rect className="tab-fill" x="16.1" y="16.1" width="8.8" height="8.8" rx="2.9"/>
   </>,
   mine:<>
-    <circle cx="14" cy="8.8" r="5.8"/>
-    <path d="M14 17.3c5.9 0 10.4 2.8 10.4 6q0 1.8-2.5 1.8H6.1q-2.5 0-2.5-1.8c0-3.2 4.5-6 10.4-6Z"/>
+    <circle className="tab-tint" cx="14" cy="8.8" r="5.8"/>
+    <path className="tab-fill" d="M14 17.3c5.9 0 10.4 2.8 10.4 6q0 1.8-2.5 1.8H6.1q-2.5 0-2.5-1.8c0-3.2 4.5-6 10.4-6Z"/>
   </>,
-  tasks:<><rect x="3.6" y="3.6" width="20.8" height="20.8" rx="5.8"/><path d="m8.8 13.8 4 3.7 6.3-7"/></>,
+  tasks:<><rect className="tab-fill" x="3.6" y="3.6" width="20.8" height="20.8" rx="5.8"/><path className="tab-mark" d="m8.8 13.8 4 3.7 6.3-7"/></>,
   taskNote:<path d="M18.3 3.1H8.5q-4 0-4 4v13.8q0 4 4 4h11q4 0 4-4V8.3L18.3 3.1Zm-1 0v3.6q0 2.5 2.5 2.5h3.7M9.5 13.8h9m-9 5h5.2"/>,
   drink:<path d="M4.7 3.8h18.6L21 21.7q-.4 3-3.4 3h-7.2q-3 0-3.4-3ZM6 13.1q3.8-2.9 8-.6t8-.6"/>,
   run:<path d="M3 17.5 4.8 8q.3-1.6 1.7-.6c2.8 2 4.3 1.2 5.7-.4l5.6 5.7c1.3 1.4 2.5 1.6 4.7 2.2 2.1.6 3 2.2 3 4.2v1q0 1.9-2.4 1.9H5q-2.5 0-2-4.5Zm.3-1.5c6.9-1 9 2.4 15 2.4h7m-11.5-9.6-2 2.1m5.3 1-2 2.1"/>,

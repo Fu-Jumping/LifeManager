@@ -19,5 +19,6 @@ import './study/navigation.css'
 import './study/overview.css'
 import './study/sections.css'
 import './study/preferences.css'
+import './study/connections.css'
 
 createRoot(document.getElementById('root')).render(<App />)

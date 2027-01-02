@@ -8,8 +8,10 @@
 /* Six rows share the space between the status bar and bottom navigation with two section headings. */
 .explore .destination {
   width:100%;min-height:clamp(86px,calc((100cqh - var(--status) - var(--nav)) * .123),104px);
-  padding-inline:5px;text-align:left;gap:clamp(8px,3.2cqw,18px);border-radius:19px;justify-content:start;
+  padding-inline:12px;text-align:left;gap:clamp(8px,3cqw,16px);border-radius:19px;justify-content:start;
 }
+.explore section:not(.life-section) .destination {margin-inline:-8px;width:calc(100% + 16px)}
+.explore .life-section .destination {margin-inline:-5px;width:calc(100% + 10px)}
 .reader button:active {background:var(--tint)}
 .destination img {width:clamp(45px,15cqw,66px);height:clamp(45px,15cqw,66px)}
 .destination>span {flex:1;display:grid;gap:7px}
@@ -34,7 +36,15 @@
 .planner {padding:16px var(--edge) 32px}
 .planner header {gap:7px;justify-content:start}
 .planner header button,.planner header .tool {background:var(--glass);min-width:48px;min-height:48px;padding:0}
-.planner header .plan-scope {font-size:clamp(19px,5.7cqw,24px);font-weight:660;color:var(--ink);margin-right:auto;letter-spacing:.01em;text-align:left;gap:6px;background:none;white-space:nowrap}
+.plan-scope {display:flex;align-items:center;margin-right:auto;background:var(--surface);border-radius:50px;padding:4px}
+.planner .plan-scope button {padding:0 clamp(8px,3.1cqw,14px);min-width:44px;min-height:44px;background:none;color:var(--muted);white-space:nowrap;font-size:16px}
+.planner .plan-scope button:last-child {padding-inline:9px}
+.planner .plan-scope button[aria-pressed=true] {color:var(--accent);background:var(--tint);font-weight:680}
+@container(max-width:420px){
+  .planner header {gap:5px}
+  .planner .plan-scope button,.planner .plan-scope button:last-child {padding-inline:clamp(6px,calc(10cqw - 26px),12px);font-size:15px}
+  .planner .plan-scope time {font-variant-numeric:tabular-nums}
+}
 .planner header .plan-add {background:var(--accent);color:var(--on);padding-inline:16px}
 .plan-hero {display:flex;align-items:center;justify-content:space-between;padding:20px 6px 26px}
 .plan-hero strong {display:inline-block;font:600 clamp(68px,21cqw,96px)/1.08 var(--digits);letter-spacing:-.055em;margin-right:13px;color:var(--accent)}
@@ -60,7 +70,7 @@
 .plan-row .plan-toggle {width:52px;flex:none;height:52px;border-radius:50%}
 .plan-toggle i {border:2px solid var(--mark,var(--edge-ink));border-radius:50%;width:28px;height:28px;display:grid;place-items:center}
 .plan-toggle[aria-pressed=true] i {border-color:var(--accent);background:var(--accent);color:var(--on)}
-.plan-detail {align-items:start;flex-direction:column;text-align:left;gap:5px;flex:1;min-height:52px;padding:11px 10px 9px;border-radius:var(--radius-row)}
+.plan-detail {align-items:start;flex-direction:column;text-align:left;gap:5px;flex:1;min-height:52px;padding:11px 12px 9px;border-radius:var(--radius-row)}
 .plan-detail b {font-size:17px;line-height:1.6;font-weight:590;text-wrap:balance}
 .plan-row[data-complete=true] .plan-detail b {color:var(--muted);text-decoration:line-through}
 .plan-detail small {display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:14px;line-height:1.6}
@@ -80,11 +90,11 @@
 .find-records header {display:flex;align-items:center;position:sticky;top:0;background:var(--paper);gap:9px;z-index:1;padding-block:5px;margin-left:-10px}
 .find-records .lookup {flex:1;border-radius:44px}
 .find-records h2 {margin:15px 0}
-.find-records .found {display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;padding:14px 8px;border-radius:var(--radius-row);text-align:left}
+.find-records .found {display:flex;align-items:center;justify-content:space-between;gap:15px;width:100%;padding:14px 12px;border-radius:var(--radius-row);text-align:left}
 .find-records .found>span {display:grid;gap:5px;line-height:1.6}
 .find-records .found b {font-size:17px;overflow-wrap:anywhere}
 .find-records .found small {color:var(--accent);font-size:14px}
-@container (max-width:375px) {
+@container (max-width:415px) {
   .planner header .plan-add {width:48px;padding-inline:0}
   .planner header .plan-add span {display:none}
   .planner header .plan-add .icon {width:26px;height:26px}

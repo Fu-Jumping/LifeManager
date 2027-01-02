@@ -1,0 +1,43 @@
+.connect-link {display:flex;gap:12px;width:100%;min-height:72px;padding:10px 16px;margin:4px 0 14px;border-radius:21px;background:var(--surface);text-align:left}
+.connect-link .icon:first-child,.connection-summary .icon {color:var(--accent)}
+.connect-link b {font-weight:610;font-size:17px;white-space:nowrap;margin-right:auto}
+.connect-link small {font-size:15px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.connect-link .icon:last-child {color:var(--muted);margin-left:-7px}
+.connect-form {display:grid;grid-template-columns:minmax(0,1fr);gap:21px;padding-bottom:8px;font-size:16px}
+.connect-form .local-mode {color:var(--muted);font-size:14px;line-height:1.5}
+.connect-form label,.key-group {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;line-height:1.5;font-weight:580}
+.connect-form :is(input,select,.key-entry) {font-size:16px;font-weight:450;min-height:54px;width:100%;padding-inline:16px;border-radius:17px;background:var(--surface);color:var(--ink);scroll-margin-block:12px}
+.connect-form :where(.key-entry,.provider-select,.key-group>div:first-child,.model-row,.regional-options) {display:flex;align-items:center;gap:10px}
+.connect-form .provider-select {position:relative}
+.connect-form .provider-select select {appearance:none;cursor:pointer;padding-right:42px}
+.provider-select img {width:25px;height:25px;object-fit:contain;position:absolute;left:16px;pointer-events:none}
+[data-dark=true] .provider-select img[src*="openai.svg"] {filter:invert(1)}
+.connect-form .provider-select img+select {padding-left:52px}
+.provider-select svg {position:absolute;right:14px}
+.connect-form .model-row {align-items:flex-end}
+.model-row label,.key-entry input {flex:1}
+.connect-form .key-entry {padding-right:6px}
+.connect-form .key-entry input {padding:0;background:none}
+.key-group>div:first-child {justify-content:space-between}
+.key-group>div:first-child button,.regional-options button,.model-row button,.preset-model {padding-inline:14px;color:var(--accent);font-size:15px;font-weight:550;min-height:44px;border-radius:44px;background:var(--tint)}
+.regional-options button {flex:1;padding:6px 8px}
+.regional-options button[aria-pressed=true] {color:var(--fill-ink);background:var(--fill-accent)}
+.model-row button {margin-bottom:5px}
+.connect-form .segment {margin:0;display:grid;grid-template-columns:1fr 1fr}
+.connect-form .pair-code {font:600 25px var(--digits);letter-spacing:.45em;text-align:center;font-variant-numeric:tabular-nums}
+.connect-form [role=alert] {color:var(--warn);font-size:15px}
+.connect-form [role=status] {color:var(--accent);font-size:15px}
+.connect-form .time-actions button {min-height:52px;padding-inline:6px}
+.connect-form .time-actions button:first-child {color:var(--accent);background:var(--tint)}
+.connection-summary {display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;padding:clamp(20px,5cqh,50px) 8px;overflow-wrap:anywhere}
+.connection-summary b {font-size:clamp(19px,5.5cqw,24px);font-weight:640}
+.connection-summary svg,.transfer-counts b {color:var(--accent)}
+.connection-summary small {font-size:15px}
+.transfer-counts {display:grid;grid-template-columns:repeat(3,1fr);margin-bottom:18px}
+.transfer-counts span {display:grid;gap:6px;text-align:center;font-size:15px}
+.transfer-counts b {font:600 32px var(--digits)}
+@container(max-width:350px){
+  .connect-link {gap:9px;padding-inline:12px}
+  .connect-form .time-actions button {font-size:15px}
+  .regional-options button {font-size:14px}
+}

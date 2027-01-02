@@ -580,3 +580,80 @@ node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --p
 - 320px 任务标题换行与并排页生活记录卡片受截断均由新增检查复现。窄屏收起加号旁的文字，浏览行高按剩余高度分配。给任务按压底色留出 10px 文字边距。任务按钮 52px，复选圆环距左侧约 29px 至 32px。习惯整行可打卡，右侧专注按钮 48px，实测打卡、完成、取消与撤销。专注抽屉初次截图撞上入场动画，已限定在手机内并等待展开后检查。
 - 预览样式曾滞后，热更新后将 5 份浏览器样式逐一与本地文件对照，仅资源引用路径按 Vite 规则展开。专用配置服务的根地址与方案 1 均返回 200。说明文件 DESIGN_COMPARISON.md、DESIGN_RESEARCH.md 已与浏览方案同步。
 - PowerShell 7 与 Node 24 下按上述命令通过 typecheck、lint、完整测试（29 个文件，212 项，沿用 2027-01-01 演示时钟）。Expo 依赖输出既有的源码映射提示。verify.mjs 含两版导航回归，通过。verify-study.mjs 通过，共 94 张截图。人工抽看 1440×1000 并排、390×844、320×568、568×320 横屏、浅深色、任务、习惯、专注内容、设置和模拟软键盘画面。没有接入真机输入法或外部生成服务。截图仅保存在忽略目录。
+
+### 10.12 方案一的日记、任务、提醒、外观与连接流程（2027-01-02）
+
+**目标、边界与问题记录**
+
+只返修最新合并稿，主要检查 `?study=browse`，共用交互同时覆盖任务版。保持 B 轨 M1-B-Proto 10%。用户指出任务箭头无法表达范围、按住时文字贴着色块边缘、久坐间隔看似独立、日记按钮和快记混在一起、输入框聚焦描边太重、首尾凸起转折生硬。原型还将暮光显示为暗红，自动明暗只在点按时求值，模型接入和电脑同步仅有状态文字。以下改动只写入本目录，正式页面、其他轨、冻结契约、全局台账与桌面运行环境均不改。截图留在忽略目录。
+
+**架构取舍和真源**
+
+只替换箭头、调深浅及添几个按钮会留下无法辨认的切换状态、重复日记和假连接。改用显式任务范围、同一个日期的日记、整机主题变量、独立配置与同步界面。共享桌面 src/shared/startupTheme.ts 的浅深外观、分时规则和纸面色板，按 src/components/settings/SettingsControls.tsx 与 settings-paper.css 核对色珠。使用 src/shared/ai/providerPresets.ts 的服务商、区域、推荐模型。继续经 desktopCore 与现有 model.mutate 处理业务数据。API 只做本地校验，密钥只在输入时存在，保存只留当前页面的配置状态，换地址须重新输入。同步用 MockPlatformAdapter，配对与备份使用演示回执，不读相机、磁盘、真实密钥，不连电脑，不发送模型请求。
+
+**文件与原子步骤**
+
+1. 在 verify-study.mjs 和新增的 verify-refinements.mjs 补充定向回归，先复现原稿中范围不明确、日记多一步、无设置入口及输入描边问题。保留 verify.mjs 和 verify-options.mjs 原有检查。
+2. study/Planner.tsx 与 study/sections.css 使用可见的全部、今天、日期入口，保留清单和四象限。在 study/ambient.css、overview.css、study.css、preferences.css 校正专注时段、列表、设置、表单和查找的按压范围及圆角。输入聚焦使用柔光，保留按键导航焦点。
+3. study/Samples.tsx 把快记提到日期右侧，正文原位写入，日记库与全屏分开，今日总结在卡内独立。App.tsx、study/study.ts、Sheets.tsx 复用对应日期和写入方法，切换日期、全屏保存、键盘恢复都要检查。
+4. study/Compare.tsx 将首尾和中间的切换改为镜像、切线连续的弧线，保留五项动效和成对图标。study/appearance.ts 和 App.tsx 解析显示状态，监听系统、时刻边界、回前台，手选色停用自动，明暗独立。study/Preferences.tsx 及对应样式显示当前色和时间段。
+5. 专注设置改为「默认番茄钟循环」。提醒时间采用可滑、可点、可键盘调节的时分选择器，取消原值不变。久坐提醒收纳自己的间隔选项。独立组件放在 study/ReminderTime.tsx。
+6. study/Connections.tsx 与 study/connections.css 负责模型接入和数据与同步。补服务商、区域、地址、模型、密钥、测试与清除，配对码、扫码替代路径、同步回执、ZIP 备份确认与预览。study/study.ts 管理每台手机的临时状态，重置清空。确认无真实外发和持久化。更新 DESIGN_COMPARISON.md 中的实操路径和模拟范围。
+7. 用 Chrome 实测浅深、按住效果、键盘、320×568、390×844、横屏及宽屏并排。查中文、图文留白、按钮可达与首尾镜像。仅运行专用 Vite 预览，禁用仓库默认桌面启动。按目录白名单预检，使用脚本一次性提交并推送，不强推，不进入正式开发。
+
+**验证命令和提交切片**
+
+~~~pwsh
+$p='mobile/src/tracks/trackB/prototypes'
+$env:PATH='E:/software/develop/envs/nodejs-24.22.1;'+$env:PATH
+$clock=[uri]::new((Resolve-Path -LiteralPath "$p/testClock.mjs").Path).AbsoluteUri
+$env:NODE_OPTIONS="--import=$clock"
+$env:PLAYWRIGHT_EXECUTABLE_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe'
+Invoke-WebRequest 'http://127.0.0.1:4387/?study=browse'
+node "$p/verify-refinements.mjs"
+npm --prefix mobile run typecheck && npm --prefix mobile run lint && npm --prefix mobile run test
+node "$p/verify.mjs"
+node "$p/verify-study.mjs"
+git diff --check
+git status --short --branch --untracked-files=all
+node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=fix --summary="完善青竹移动端日记、主题与设置交互" --details="调整任务范围、底栏曲线与输入反馈|完善日记原位编辑、分时主题、专注提醒、模型接入及备份同步演示|核验手机与并排预览，保持原型阶段" --dry-run
+~~~
+
+无预览服务时从移动根目录运行 node mobile/node_modules/vite/bin/vite.js mobile/src/tracks/trackB/prototypes --config mobile/src/tracks/trackB/prototypes/vite.config.mjs --configLoader native --host 127.0.0.1 --port 4387 --strictPort。全绿后移除同步命令的 --dry-run，只提交一个 fix 切片。复核本地与远端 HEAD、预览和状态，停止待体验。
+
+**验收清单与计划自检**
+
+已逐项核对现有路径、拟新增组件、两版入口、演示数据、脚本参数和桌面时段。验收包括三种任务范围与日期不串页、按压态边距、所有输入无实线焦点、日记直接写和全屏往返、两端平滑切换、六色含跨午夜与手动固定、明暗独立、时分取消与确认、间隔从属、模型密钥清除和改址、模拟配对与备份不外发、旧演示回归、无截图缓存入库。
+
+**用户追加调整**　今日页取消左右日期箭头，扩大右上角快记。点击大日期选日，非当天在日期旁边回到今天。只改 study/Samples.tsx、study/study.css、study/overview.css 及对应说明，将 verify-study.mjs、verify-options.mjs、verify-refinements.mjs 的今日换日步骤改为实际打开日历选择，并核对 320px 和 390px 下快记、返回今天与大日期的宽度。其他页面的日期控制不变。已核对原有日历支持昨天、今天和整月日期，沿用本节验证和提交切片。
+
+**快记位置最终调整**　按随后反馈，覆盖上段的右上角位置。保留无箭头日期和加大的快记。App.tsx 在今日滚动区与底栏之间放独立悬浮操作，study/Samples.tsx 将每日总结放到日期右侧。study/study.css 控制右下拇指位置、滚动留白、抽屉与输入时避让。verify-refinements.mjs 核对顶部、滚动末尾、键盘与弹层的可见性和位置。专项截图还发现服务商图标盖字、全屏按钮长宽差 2px，同步修正并复验。确认只用新稿分支，沿用原验证、白名单和一次提交。
+
+### 10.13 底栏选中图标改为平面分色（2027-01-02）
+
+**目标与边界**　用户最新意见覆盖 10.11 中底栏选中使用立体图的决定。只改最新稿的底栏，两种第四入口一起核对。保留五个位置、当前项隆起、首尾圆弧、按压反馈和输入避让。助手页气泡、快记类型与其他页面物件保持原来的质感。已有图片、建模文件和本地预览产物不删除。
+
+**架构取舍**　给原图片套滤镜不能控制日历面板和人物衣服的颜色。另画一套选中图容易重现线条与填色不匹配的问题。两态使用同一个 SVG，按部位设置填色或留白。主色取自本机预览的桌面主题色，辅色随主色变亮，细节使用对应的前景色。依靠当前页标记和现有主题变量切换，不增加持久状态、独立调色表或图片请求。
+
+**原子步骤、验证与提交**
+
+1. 在 verify-study.mjs、verify-options.mjs 中把旧图片匹配改为检查两态图形一致、仅当前项有填色、无位图和滤镜、凸起与标题对齐、快速切换及减少动态。verify-refinements.mjs 对比选中部位与真实色样，检查六个时段、手选、深浅、首尾和横屏。先确认旧实现无法通过新断言。
+2. study/Glyph.tsx 标识日历、表盘、气泡、分类图形、人物、任务框的着色部位。study/Compare.tsx 始终使用对应图形，study/study.ts 移除选中图片映射。study/navigation.css 仅为底栏当前图形分色与调大，保持未选为纯线条，校对横屏宽度与深色可读性。
+3. 更新 DESIGN_COMPARISON.md 与 DESIGN_RESEARCH.md，写清当前两态与主题来源。按 10.12 命令重跑专项、类型、规范、完整测试、verify.mjs 和 verify-study.mjs，人工看截图。执行 git diff --check、仅原型目录检查、B 轨预检和同一里程碑脚本。与 10.12 合为一个 fix 提交，保留 10% 并停下等待体验。
+
+**自检和验收清单**　已核实唯一底栏渲染位置、六个线稿和颜色变量，以及原脚本对图标的断言。验收逐项覆盖人物上衣和日历面板跟随当前色、深浅分色清晰、选中项唯一、未选图形无实心底、页面内插图不变、两种导航和窄屏可操作。无新增依赖或越界文件。
+
+**10.12 与 10.13 验收记录**
+
+- 首次点空白日记的「写日记」时，按钮在点击完成前就消失。改为正文获得焦点后再收起。第一版悬浮快记会盖住窄屏任务和历史日期的打卡勾，现已把列表下沿移到按钮上方。快记左侧可撤销，开始输入时收起整行，打开抽屉时保持背景位置。320×568 和 390×844 均已核对首屏、打卡、末行、切日、全屏编辑及软键盘避让。
+- 新的底栏检查最初在旧版发现一张立体图片。当前五项使用同一套平面图形，选中部位实测颜色与「我的」色样一致。交叉检查六色、两种明暗、五个入口，复核横屏、快速切换、减少动态及任务版。深色底栏与设置面板同色时，用轻微的阴影区分抬起的外沿。旧版底栏图片无请求，助手页和快记物件保留。
+- Chrome 验证了时分点按、滚动、键盘选择、取消与确认、分时换色和跟随系统，以及模型改址清空、模拟测试和清除、配对码与扫码两条路径及备份文件名。没有调用真实模型、相机、同步或导出服务，没有测试实体手机输入法。日期断言基于 2027-01-01 星期五的演示时钟，截图目录时间戳仅用于区分批次。
+- PowerShell 7、Node 24 环境按 10.12 命令完成类型、规范、完整测试（29 个文件共 212 项）。Expo 依赖有既有的源码映射提示。verify.mjs 含并排和两种导航检查，verify-study.mjs 与 verify-refinements.mjs 均通过。人工抽查 1440×1000、390×844、320×568、568×320 的实际截图。检查时识别出旧脚本专门用于检测乱码的字符，确认它与基线相同。差异及新增文件检查仅允许本目录源文件和说明，不包含 .checks 或 .cache。
+
+本次合并提交使用以下命令预检，确认通过后去掉最后的 --dry-run 正式执行。使用上节的环境配置，让脚本再次完整验证。最后从移动工作树以 mobile/node_modules/.bin 下的 Vite 运行独立启动检查，指定原型配置和空闲端口，不影响 4387 的常驻预览。
+
+~~~pwsh
+node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=fix --summary="调整青竹移动端底栏主题图标与悬浮快记" --details="统一底栏平面图标、首尾隆起及六种主题随时间换色|调整右下快记、日记直写与全屏、任务切换和输入反馈|完善提醒、模型接入、电脑配对和备份的本地演示|在固定演示日期通过类型、规范及完整测试，复核手机与并排预览，停在原型阶段" --dry-run
+$env:PATH="$(Resolve-Path 'mobile/node_modules/.bin');"+$env:PATH
+npm run dev -- mobile/src/tracks/trackB/prototypes --config mobile/src/tracks/trackB/prototypes/vite.config.mjs --configLoader native --host 127.0.0.1 --port 4399 --strictPort
+~~~
