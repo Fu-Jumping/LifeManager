@@ -5,8 +5,8 @@
   "percent": 100,
   "currentMilestone": "M5-A",
   "status": "completed",
-  "updatedAt": "2027-01-01T17:21:00.000Z",
-  "lastSummary": "完成 M5-A 第六轮 4 组独立只读全面审查与 6 项深度加固修复（跨端真实报文完全兼容、官网与连接桥及同步面板本身均零缺陷、全量类型/规范/双端 457 项测试、独立复核 FINAL PASS 及开发态启动校验全绿）",
+  "updatedAt": "2027-01-02T02:44:00.000Z",
+  "lastSummary": "完成 M5-A 第七轮 4 组独立只读全面审查与 5 项同步核心收口修复（官网连续三轮零缺陷、主程序与连接桥及设置页与二维码均零缺陷、全量类型/规范/双端 462 项测试、独立复核 FINAL PASS 及开发态启动校验全绿）",
   "checks": [
     {
       "label": "应用端类型检查",
@@ -107,7 +107,7 @@
       "status": "completed",
       "percent": 100,
       "summary": "完成桌面端同 Wi-Fi 同步主进程接线、设置页纯矢量二维码配对区、NFD 原子重命名与主题原型键加固、官网移动端下载与演示槽位框架，并通过全部检查与独立只读复核",
-      "updatedAt": "2027-01-01T17:21:00.000Z",
+      "updatedAt": "2027-01-02T02:44:00.000Z",
       "details": [
         "同步核心与加固：mobileLanSyncService.ts 增加跨平台 NFD→NFC 原子重命名 renameFile 与回退恢复、withDeltaLock 原子读合写锁、closeAllConnections 干净停服及桌面状态快照/配对设备/同步回执/实时推送；startupTheme.ts 改为 Object.prototype.hasOwnProperty.call 并补齐边界测试",
         "桌面主进程与预加载接线：新增 electron/external/mobileLanSyncMainBridge.ts（仅允许 Markdown 且限 5MB、符号链接校验、两跳原子重命名、AI v2 六表与 FTS5 事务同步、合并后双轨广播 broadcastAllDBCollections(null) 与日记镜像协调）；接入 electron/main.ts（6 个强类型通道 + status-changed 推送 + before-quit 干净停服）与 electron/preload.ts / src/types/electronApi.ts",
@@ -119,6 +119,7 @@
         "第四轮 4 组独立全面审查与加固：修复 17 项深层边界缺陷——同步核心补齐 profileRevisionProposals 终态交换合并与 memoryItems 枚举校验、饮水合法日历日期校验与跨日 ID 冲突去重、Windows 全量保留设备名（含 CONIN$/CONOUT$/COM¹-³/CON .md）与单段 255 字节 UTF-8 校验、413/408 背压刷出再断流、残缺桌面设置可选链防护与监听后服务运行期错误防崩；主进程补齐外部 Agent 写入租约双向互斥、before-quit 与 update:quit-and-install 先停排空手机同步再刷写未保存草稿、全局 drainNotesRootQueue() 覆盖切换笔记目录、readFile/writeFile 拦截符号链接根目录、readMeta/writeMeta 大小写与 NFD/NFC 碰撞合并保标签防丢失及日记/笔记变更通知与次级错误隔离；设置页阻止关闭重开弹窗复活旧操作报错（qrSvgEncoder 另经外部 OpenCV 65/65 实测全解码与纠错通过）；官网收紧 file:// 根路径与盘符穿越/点目录链接拦截、三平台状态同步与残缺字段及旧视频卸载保护、视频键盘焦环内缩防裁切及巡检脚本无泄漏收尾，均经独立复核 FINAL PASS",
         "第五轮 4 组独立全面审查与加固：官网与自动巡检零缺陷通过；同步核心、主进程桥接与设置页共修复 12 项深层问题（含终审顺手揪出的 1 项 focusLogs 异常字段交互隐患）——22 个非饮水集合去空白规范化 id 防外键误删并补齐入参/日期/时长强校验、饮水预留无日期匿名记录 id 且清理空字符串防 blank intakeId 坍缩、日记严格日历日期校验与去空白归并、AI v2 记忆归档状态优先级（deleted>invalidated>archived>active）与 6 表空值/枚举防护、aiActionProposals 等时状态单调推进及 clearedAt/undoneAt 对称裁决、笔记路径拒绝外层首尾空白；主进程停服排空期间保留句柄维持护栏且限定阶段三超时防饿死外部租约撤销、focusLogs 同步后自动防御重算派生 dailyStats、补齐内置 AI 助手与手机无线同步双向互斥；设置页保留关窗期间在途操作的成功结果、qrSvgEncoder 补齐非法 ecc 与非有限 quietZone 校验，全部经独立复核 FINAL PASS",
         "第六轮 4 组独立全面审查与加固：手机端与桌面端真实收发报文逐项核验完全兼容，产品官网、自动巡检、主进程连接桥、预加载脚本与同步面板组件均零缺陷；最后 6 处边界问题全部修复——同步核心修复笔记删除后被编辑复活且携带增量 noteMeta 差异时将 resurrectMeta 垫底保留原有标签与星标、增量拉取 filterSinceCursor 透传桌面端非 pending 的 aiActionProposals 状态流转；主进程退出与更新停服回调仅在关停流程仍生效时释放句柄防异常恢复后脱管活服、阶段三加入 externalShutdownDrainInFlight 防重入穿透；设置弹窗以落盘后的 committedAiProviderPreset 触发 mobileSyncRefreshKey 彻底消除切换 AI 服务商时的乐观写竞态、qrSvgEncoder 补齐 buildQrSvgPath 非空方阵校验，均经独立复核 FINAL PASS",
+        "第七轮 4 组独立全面审查与加固：产品官网与自动巡检连续三轮零缺陷，桌面主程序/预加载/连接桥与设置页/二维码/主题全链路零缺陷；同步核心收口最后 5 项跨端与文件系统细节——出站 aiActionProposals 附加确定性单调 updatedAt（createdAt+1ms/2ms）确保未改动手机端也能立即采纳状态流转且零回写抖动；笔记元数据在 win32/darwin 统一按平台大小写规则分组归并（含复活笔记、取消星标、标签删除、纯改大小写重命名及 NFD/NFC 重复 localMeta 合并）；过滤针对桌面已删笔记的孤儿 noteMeta/noteMetaRemovedTags 并保留超限本地元数据；全链路规范化裁剪并去重标签防空白绕过删标签；补齐 Windows 保留设备名 CLOCK$/COM0/LPT0 与 notesFsCore 对齐，全部经独立复核 FINAL PASS",
         "M8 合流期手机端随手对齐备忘（本阶段零触碰 mobile/**）：1) mobile/src/sync/lanSyncClient.ts 与 mobile/src/ai/toolTypes.ts 对齐过滤非 .md、node_modules、首尾空白与超长段名；2) lanSyncClient.ts 优先展示桌面端中文 errBody.message；3) mobile/src/sync/mergeEngine.ts 与 aiMemoryRepository.ts 对齐 AI v2 用户画像权威等级、提案终态、记忆归档优先级与待审批终态单调合并规则；4) 联调对齐缺少 updatedAt 的 AI 实体增量合并策略与跨端纯大小写差异笔记路径碰撞规则"
       ]
     }

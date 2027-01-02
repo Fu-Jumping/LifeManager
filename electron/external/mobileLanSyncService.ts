@@ -140,6 +140,32 @@ const isAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
 const isOptionalAllowedEnum = (value: unknown, allowed: ReadonlySet<string>): boolean =>
   value === undefined || (typeof value === 'string' && allowed.has(value));
 
+const isCaseInsensitiveNoteFs = (): boolean =>
+  process.platform === 'win32' || process.platform === 'darwin';
+
+const toNoteMetaGroupKey = (normalizedPath: string, caseInsensitive: boolean): string =>
+  caseInsensitive ? normalizedPath.toLowerCase() : normalizedPath;
+
+function normalizeNoteMetaTags(rawTags: unknown): string[] {
+  if (!Array.isArray(rawTags)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const rawTag of rawTags) {
+    if (typeof rawTag !== 'string') {
+      continue;
+    }
+    const trimmed = rawTag.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
 function isSyncableLanNotePath(normalizedPath: string): boolean {
   const segments = normalizedPath.split('/');
   for (const segment of segments) {
@@ -425,13 +451,39 @@ function resolveEntityTimestamp(item: SyncEntityLike): string | null {
   );
 }
 
+function computeProposalMonotonicUpdatedAt(item: SyncEntityLike): string | null {
+  const rank =
+    typeof item.status === 'string'
+      ? (AI_ACTION_PROPOSAL_STATUS_RANK.get(item.status) ?? 0)
+      : 0;
+  if (rank <= 0 || typeof item.createdAt !== 'string') {
+    return null;
+  }
+  const createdMs = Date.parse(item.createdAt);
+  if (!Number.isFinite(createdMs) || Math.abs(createdMs + rank) > 8_640_000_000_000_000) {
+    return null;
+  }
+  return new Date(createdMs + rank).toISOString();
+}
+
+function resolveCollectionEntityTimestamp(
+  collection: LanSyncArrayCollectionKey,
+  item: SyncEntityLike,
+): string | null {
+  const baseTs = resolveEntityTimestamp(item);
+  if (collection === 'aiActionProposals') {
+    return pickLatestIso(baseTs, computeProposalMonotonicUpdatedAt(item));
+  }
+  return baseTs;
+}
+
 function shouldIncomingEntityWin(
   collection: LanSyncArrayCollectionKey,
   existing: SyncEntityLike,
   incoming: SyncEntityLike,
 ): boolean {
-  const existingTs = resolveEntityTimestamp(existing);
-  const incomingTs = resolveEntityTimestamp(incoming);
+  const existingTs = resolveCollectionEntityTimestamp(collection, existing);
+  const incomingTs = resolveCollectionEntityTimestamp(collection, incoming);
   const cmp = compareIsoTimestamps(incomingTs, existingTs);
   if (cmp !== 0) {
     return cmp > 0;
@@ -1609,8 +1661,24 @@ function filterSinceCursor(
         })
       : raw;
     if (filtered.length > 0) {
-      collections[col] = cloneJson(filtered);
-      pulledCount += filtered.length;
+      const clonedItems = cloneJson(filtered);
+      if (col === 'aiActionProposals') {
+        for (const item of clonedItems) {
+          if (!isPlainRecord(item)) {
+            continue;
+          }
+          const proposal = item as SyncEntityLike;
+          const monotonicTs = computeProposalMonotonicUpdatedAt(proposal);
+          if (
+            monotonicTs !== null
+            && (!proposal.updatedAt || compareIsoTimestamps(monotonicTs, proposal.updatedAt) > 0)
+          ) {
+            proposal.updatedAt = monotonicTs;
+          }
+        }
+      }
+      collections[col] = clonedItems;
+      pulledCount += clonedItems.length;
     }
   }
 
@@ -1699,16 +1767,57 @@ function filterSinceCursor(
   };
 }
 
-function mergeNoteMetaMaps(
+export function mergeNoteMetaMaps(
   localMeta: Record<string, LanSyncNoteMetaEntry>,
   incomingMeta: Record<string, LanSyncNoteMetaEntry>,
   incomingRemovedTags: Record<string, string[]> = {},
   deletedPaths: ReadonlySet<string> = new Set(),
+  options?: {
+    caseInsensitive?: boolean;
+    recreatedPaths?: ReadonlySet<string>;
+    survivingIncomingPaths?: ReadonlySet<string>;
+  },
 ): { merged: Record<string, LanSyncNoteMetaEntry>; changed: boolean } {
+  const caseInsensitive = options?.caseInsensitive ?? isCaseInsensitiveNoteFs();
+  const deletedGroupKeys = new Set<string>();
+  for (const rawPath of deletedPaths) {
+    try {
+      deletedGroupKeys.add(toNoteMetaGroupKey(validateLanNotePathStrict(rawPath), caseInsensitive));
+    } catch {
+      continue;
+    }
+  }
+  const recreatedGroupKeys = new Set<string>();
+  if (options?.recreatedPaths) {
+    for (const rawPath of options.recreatedPaths) {
+      try {
+        recreatedGroupKeys.add(
+          toNoteMetaGroupKey(validateLanNotePathStrict(rawPath), caseInsensitive),
+        );
+      } catch {
+        continue;
+      }
+    }
+  }
+  let survivingIncomingGroupKeys: Set<string> | null = null;
+  if (options?.survivingIncomingPaths) {
+    survivingIncomingGroupKeys = new Set<string>();
+    for (const rawPath of options.survivingIncomingPaths) {
+      try {
+        survivingIncomingGroupKeys.add(
+          toNoteMetaGroupKey(validateLanNotePathStrict(rawPath), caseInsensitive),
+        );
+      } catch {
+        continue;
+      }
+    }
+  }
+
   const merged: Record<string, LanSyncNoteMetaEntry> = Object.create(null) as Record<
     string,
     LanSyncNoteMetaEntry
   >;
+  const groupToCanonicalKey = new Map<string, string>();
   let changed = false;
 
   for (const [k, v] of Object.entries(localMeta)) {
@@ -1719,73 +1828,137 @@ function mergeNoteMetaMaps(
     } catch {
       continue;
     }
-    if (deletedPaths.has(normalizedKey)) {
+    const groupKey = toNoteMetaGroupKey(normalizedKey, caseInsensitive);
+    if (deletedGroupKeys.has(groupKey)) {
       changed = true;
       continue;
     }
-    const tags = Array.isArray(v.tags)
-      ? Array.from(new Set(v.tags.filter((tag): tag is string => typeof tag === 'string')))
-      : [];
+    const rawTags = Array.isArray(v.tags) ? v.tags : [];
+    const tags = normalizeNoteMetaTags(rawTags);
+    if (
+      rawTags.length !== tags.length
+      || rawTags.some((tag, idx) => tag !== tags[idx])
+    ) {
+      changed = true;
+    }
+    const nextStarred = typeof v.starred === 'boolean' ? v.starred : undefined;
+    const existingCanonicalKey = groupToCanonicalKey.get(groupKey);
+    if (existingCanonicalKey !== undefined) {
+      const prev = merged[existingCanonicalKey];
+      const mergedTags = normalizeNoteMetaTags([...prev.tags, ...tags]);
+      const mergedStarred =
+        prev.starred === true || nextStarred === true
+          ? true
+          : (prev.starred !== undefined ? prev.starred : nextStarred);
+      merged[existingCanonicalKey] = {
+        tags: mergedTags,
+        ...(mergedStarred !== undefined ? { starred: mergedStarred } : {}),
+      };
+      changed = true;
+      continue;
+    }
+    groupToCanonicalKey.set(groupKey, normalizedKey);
+    if (k !== normalizedKey) {
+      changed = true;
+    }
     merged[normalizedKey] = {
       tags,
-      ...(typeof v.starred === 'boolean' ? { starred: v.starred } : {}),
+      ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
     };
   }
 
-  const touchedPaths = new Set([
-    ...Object.keys(incomingMeta),
-    ...Object.keys(incomingRemovedTags),
+  const incomingEntriesByGroup = new Map<
+    string,
+    { canonicalPath: string; tags: string[]; starred?: boolean }
+  >();
+  for (const [rawKey, rawEntry] of Object.entries(incomingMeta)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey) || !isPlainRecord(rawEntry)) {
+      continue;
+    }
+    const normalizedPath = validateLanNotePathStrict(rawKey);
+    const groupKey = toNoteMetaGroupKey(normalizedPath, caseInsensitive);
+    const cleanTags = normalizeNoteMetaTags(rawEntry.tags);
+    const cleanStarred =
+      rawEntry.starred !== undefined ? Boolean(rawEntry.starred) : undefined;
+    const prev = incomingEntriesByGroup.get(groupKey);
+    if (prev) {
+      prev.tags = normalizeNoteMetaTags([...prev.tags, ...cleanTags]);
+      if (cleanStarred !== undefined) {
+        prev.starred = prev.starred === true || cleanStarred === true ? true : cleanStarred;
+      }
+    } else {
+      incomingEntriesByGroup.set(groupKey, {
+        canonicalPath: normalizedPath,
+        tags: cleanTags,
+        ...(cleanStarred !== undefined ? { starred: cleanStarred } : {}),
+      });
+    }
+  }
+
+  const incomingRemovedByGroup = new Map<string, Set<string>>();
+  for (const [rawKey, rawTags] of Object.entries(incomingRemovedTags)) {
+    if (DANGEROUS_OBJECT_KEYS.has(rawKey)) {
+      continue;
+    }
+    const normalizedPath = validateLanNotePathStrict(rawKey);
+    const groupKey = toNoteMetaGroupKey(normalizedPath, caseInsensitive);
+    const cleanRemoved = normalizeNoteMetaTags(rawTags);
+    let targetSet = incomingRemovedByGroup.get(groupKey);
+    if (!targetSet) {
+      targetSet = new Set<string>();
+      incomingRemovedByGroup.set(groupKey, targetSet);
+    }
+    for (const tag of cleanRemoved) {
+      targetSet.add(tag);
+    }
+  }
+
+  const touchedGroupKeys = new Set<string>([
+    ...incomingEntriesByGroup.keys(),
+    ...incomingRemovedByGroup.keys(),
   ]);
 
-  for (const rawKey of touchedPaths) {
-    if (DANGEROUS_OBJECT_KEYS.has(rawKey)) continue;
-    const normalizedPath = validateLanNotePathStrict(rawKey);
-    if (deletedPaths.has(normalizedPath)) {
+  for (const groupKey of touchedGroupKeys) {
+    if (deletedGroupKeys.has(groupKey) && !recreatedGroupKeys.has(groupKey)) {
+      continue;
+    }
+    if (survivingIncomingGroupKeys && !survivingIncomingGroupKeys.has(groupKey)) {
       continue;
     }
 
-    const entry = Object.prototype.hasOwnProperty.call(incomingMeta, rawKey)
-      ? incomingMeta[rawKey]
-      : undefined;
-    const removedList = Object.prototype.hasOwnProperty.call(incomingRemovedTags, rawKey)
-      ? incomingRemovedTags[rawKey]
-      : undefined;
-    const cleanIncomingTags = entry && Array.isArray(entry.tags)
-      ? Array.from(new Set(entry.tags.filter((tag): tag is string => typeof tag === 'string')))
-      : [];
-    const removedSet = new Set(
-      Array.isArray(removedList)
-        ? removedList.filter((tag): tag is string => typeof tag === 'string')
-        : [],
-    );
+    const entry = incomingEntriesByGroup.get(groupKey);
+    const removedSet = incomingRemovedByGroup.get(groupKey) ?? new Set<string>();
+    const cleanIncomingTags = entry ? entry.tags : [];
 
-    const hasExisting = Object.prototype.hasOwnProperty.call(merged, normalizedPath);
-    if (!hasExisting) {
+    const canonicalKey = groupToCanonicalKey.get(groupKey);
+    if (canonicalKey === undefined) {
       if (!entry) {
         continue;
       }
       const nextTags = cleanIncomingTags.filter((tag) => !removedSet.has(tag));
-      merged[normalizedPath] = {
+      const targetPath = entry.canonicalPath;
+      groupToCanonicalKey.set(groupKey, targetPath);
+      merged[targetPath] = {
         tags: nextTags,
-        ...(entry.starred !== undefined ? { starred: Boolean(entry.starred) } : {}),
+        ...(entry.starred !== undefined ? { starred: entry.starred } : {}),
       };
       changed = true;
       continue;
     }
 
-    const existing = merged[normalizedPath];
+    const existing = merged[canonicalKey];
     const tagSet = new Set([...existing.tags, ...cleanIncomingTags]);
     for (const removed of removedSet) {
       tagSet.delete(removed);
     }
     const nextTags = Array.from(tagSet);
     const nextStarred =
-      entry && entry.starred !== undefined ? Boolean(entry.starred) : existing.starred;
+      entry && entry.starred !== undefined ? entry.starred : existing.starred;
     const tagsChanged =
       nextTags.length !== existing.tags.length
       || nextTags.some((tag, idx) => tag !== existing.tags[idx]);
     if (tagsChanged || nextStarred !== existing.starred) {
-      merged[normalizedPath] = {
+      merged[canonicalKey] = {
         tags: nextTags,
         ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
       };
@@ -2701,12 +2874,15 @@ export function createMobileLanSyncService(
             });
             return;
           }
-          validatedResurrectMeta = {
-            tags: Array.from(new Set(file.resurrectMeta.tags)),
-            ...(file.resurrectMeta.starred !== undefined
-              ? { starred: file.resurrectMeta.starred }
-              : {}),
-          };
+          const normalizedResurrectTags = normalizeNoteMetaTags(file.resurrectMeta.tags);
+          if (normalizedResurrectTags.length > 0 || file.resurrectMeta.starred === true) {
+            validatedResurrectMeta = {
+              tags: normalizedResurrectTags,
+              ...(file.resurrectMeta.starred !== undefined
+                ? { starred: file.resurrectMeta.starred }
+                : {}),
+            };
+          }
         }
         const normalizedPrevSha =
           typeof file.prevSha256 === 'string' && file.prevSha256.trim()
@@ -2792,7 +2968,7 @@ export function createMobileLanSyncService(
         }
 
         validatedIncomingMeta[normalizedPath] = {
-          tags: rawEntry.tags,
+          tags: normalizeNoteMetaTags(rawEntry.tags),
           ...(rawEntry.starred !== undefined ? { starred: rawEntry.starred } : {}),
         };
       }
@@ -2826,7 +3002,7 @@ export function createMobileLanSyncService(
           });
           return;
         }
-        validatedRemovedTags[normalizedPath] = Array.from(new Set(rawTags));
+        validatedRemovedTags[normalizedPath] = normalizeNoteMetaTags(rawTags);
       }
     } catch (err) {
       sendJson(res, 400, {
@@ -2864,6 +3040,7 @@ export function createMobileLanSyncService(
 
         let notesSynced = 0;
         const actuallyDeletedPaths = new Set<string>();
+        const writtenPushPaths = new Set<string>();
         const pendingResurrectMeta = new Map<string, LanSyncNoteMetaEntry>();
         const pushedPaths = new Set(validatedPushFiles.map((f) => f.path));
 
@@ -2894,6 +3071,7 @@ export function createMobileLanSyncService(
           if (!local) {
             await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
             rawPathByNormalized.set(pushFile.path, pushFile.path);
+            writtenPushPaths.add(pushFile.path);
             if (pushFile.resurrectMeta) {
               pendingResurrectMeta.set(pushFile.path, pushFile.resurrectMeta);
             }
@@ -2931,6 +3109,7 @@ export function createMobileLanSyncService(
               await notesStore.writeFile(pushFile.path, pushFile.content, pushFile.updatedAt);
             }
             rawPathByNormalized.set(pushFile.path, pushFile.path);
+            writtenPushPaths.add(pushFile.path);
             notesSynced += 1;
           }
         }
@@ -2989,13 +3168,25 @@ export function createMobileLanSyncService(
         }
         const serverPaths = Array.from(serverPathsSet).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
+        const caseInsensitive = isCaseInsensitiveNoteFs();
+        const deletedGroupKeys = new Set<string>();
+        for (const deletedPath of actuallyDeletedPaths) {
+          deletedGroupKeys.add(toNoteMetaGroupKey(deletedPath, caseInsensitive));
+        }
+
         const localMeta = notesStore.readMeta ? await notesStore.readMeta() : {};
         for (const [path, resurrectMeta] of pendingResurrectMeta.entries()) {
+          const pathGroupKey = toNoteMetaGroupKey(path, caseInsensitive);
           let hasLocalEntry = false;
           for (const [k, v] of Object.entries(localMeta)) {
             if (DANGEROUS_OBJECT_KEYS.has(k) || !isPlainRecord(v)) continue;
             try {
-              if (validateLanNotePathStrict(k) === path) {
+              const normalizedLocalKey = validateLanNotePathStrict(k);
+              const localGroupKey = toNoteMetaGroupKey(normalizedLocalKey, caseInsensitive);
+              if (deletedGroupKeys.has(localGroupKey)) {
+                continue;
+              }
+              if (localGroupKey === pathGroupKey) {
                 hasLocalEntry = true;
                 break;
               }
@@ -3004,11 +3195,26 @@ export function createMobileLanSyncService(
             }
           }
           if (!hasLocalEntry) {
-            if (Object.prototype.hasOwnProperty.call(validatedIncomingMeta, path)) {
-              const existingIncoming = validatedIncomingMeta[path];
-              const mergedTags = Array.from(new Set([...resurrectMeta.tags, ...existingIncoming.tags]));
+            let matchedIncomingKey: string | null = null;
+            for (const incomingKey of Object.keys(validatedIncomingMeta)) {
+              if (toNoteMetaGroupKey(incomingKey, caseInsensitive) === pathGroupKey) {
+                matchedIncomingKey = incomingKey;
+                break;
+              }
+            }
+            if (matchedIncomingKey !== null) {
+              const existingIncoming = validatedIncomingMeta[matchedIncomingKey];
+              const mergedTags = normalizeNoteMetaTags([
+                ...resurrectMeta.tags,
+                ...existingIncoming.tags,
+              ]);
               const mergedStarred =
-                existingIncoming.starred !== undefined ? existingIncoming.starred : resurrectMeta.starred;
+                existingIncoming.starred !== undefined
+                  ? existingIncoming.starred
+                  : resurrectMeta.starred;
+              if (matchedIncomingKey !== path) {
+                delete validatedIncomingMeta[matchedIncomingKey];
+              }
               validatedIncomingMeta[path] = {
                 tags: mergedTags,
                 ...(mergedStarred !== undefined ? { starred: mergedStarred } : {}),
@@ -3023,6 +3229,11 @@ export function createMobileLanSyncService(
           validatedIncomingMeta,
           validatedRemovedTags,
           actuallyDeletedPaths,
+          {
+            caseInsensitive,
+            recreatedPaths: writtenPushPaths,
+            survivingIncomingPaths: serverPathsSet,
+          },
         );
         if (metaChanged && notesStore.writeMeta) {
           await notesStore.writeMeta(mergedMeta);

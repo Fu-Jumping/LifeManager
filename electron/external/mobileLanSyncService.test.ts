@@ -25,6 +25,7 @@ import {
   destroyReqAfterResponse,
   detectPrimaryLanIpv4,
   mergeAiV2Lww,
+  mergeNoteMetaMaps,
   mergeSafeUserSettings,
   type MobileLanSyncNotesStore,
   type MobileLanSyncService,
@@ -5727,5 +5728,758 @@ describe('createMobileLanSyncService 真实回环 HTTP 双向同步服务', () =
     expect(pulledById.get('prop-old-failed')).toBe('failed');
     expect(pulledById.get('prop-old-blocked')).toBe('blocked');
     expect(pulled).toHaveLength(7);
+  });
+
+  it('R7-M5-A #1: aiActionProposals 增量与全量 /delta 均下发单调 updatedAt，回声零误写且保护桌面 undone 不被 executed 回退', async () => {
+    const t08 = '2027-01-01T08:00:00.000+08:00';
+    const t09 = '2027-01-01T09:00:00.000+08:00';
+    const t10 = '2027-01-01T10:00:00.000+08:00';
+    const t08Plus1Ms = new Date(Date.parse(t08) + 1).toISOString();
+    const t08Plus2Ms = new Date(Date.parse(t08) + 2).toISOString();
+
+    let db = createEmptyDbSnapshot();
+    const baseProposal = {
+      sessionId: 'sess-r7-prop',
+      messageId: 'msg-r7-prop',
+      toolName: 'create_task',
+      title: '单调时间戳提议',
+      summary: '摘要',
+      arguments: {},
+      riskLevel: 'low' as const,
+      executionMode: 'confirm' as const,
+      confidence: 0.9,
+      targetRefs: [],
+    };
+    db.aiActionProposals = [
+      { ...baseProposal, id: 'p-pending', createdAt: t08, status: 'pending' },
+      { ...baseProposal, id: 'p-executed', createdAt: t08, status: 'executed' },
+      { ...baseProposal, id: 'p-rejected', createdAt: t08, status: 'rejected' },
+      { ...baseProposal, id: 'p-failed', createdAt: t08, status: 'failed' },
+      { ...baseProposal, id: 'p-blocked', createdAt: t08, status: 'blocked' },
+      { ...baseProposal, id: 'p-undone', createdAt: t08, status: 'undone' },
+      {
+        ...baseProposal,
+        id: 'p-later-updated',
+        createdAt: t08,
+        status: 'executed',
+        updatedAt: t10,
+      } as unknown as NonNullable<DBData['aiActionProposals']>[number],
+      {
+        ...baseProposal,
+        id: 'p-bad-date',
+        createdAt: 'not-a-valid-date',
+        status: 'executed',
+      },
+    ];
+
+    const applyMergedSnapshot = vi.fn((next: DBData) => {
+      db = { ...next, settings: next.settings ?? db.settings };
+    });
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r7-prop-mono',
+      deviceName: 'R7 提议单调时间主机',
+      getSnapshot: () => db,
+      applyMergedSnapshot,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '707001' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r7-prop',
+          mobileDeviceName: 'R7 提议手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    type OutboundProposal = { id: string; status: string; createdAt: string; updatedAt?: string };
+
+    // 1. 全量同步 (sinceCursor: null) 必须下发单调 updatedAt，且不得原地修改桌面快照
+    const fullRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ sinceCursor: null, clientChanges: {} }),
+    });
+    expect(fullRes.status).toBe(200);
+    const fullJson = (await fullRes.json()) as {
+      ok: boolean;
+      appliedCount: number;
+      serverChanges: { collections?: { aiActionProposals?: OutboundProposal[] } };
+    };
+    expect(fullJson.ok).toBe(true);
+    const fullById = new Map(
+      (fullJson.serverChanges.collections?.aiActionProposals ?? []).map((p) => [p.id, p]),
+    );
+    expect(fullById.get('p-pending')?.updatedAt).toBeUndefined();
+    expect(fullById.get('p-executed')?.updatedAt).toBe(t08Plus1Ms);
+    expect(fullById.get('p-rejected')?.updatedAt).toBe(t08Plus1Ms);
+    expect(fullById.get('p-failed')?.updatedAt).toBe(t08Plus1Ms);
+    expect(fullById.get('p-blocked')?.updatedAt).toBe(t08Plus1Ms);
+    expect(fullById.get('p-undone')?.updatedAt).toBe(t08Plus2Ms);
+    expect(fullById.get('p-later-updated')?.updatedAt).toBe(t10);
+    expect(fullById.get('p-bad-date')?.updatedAt).toBeUndefined();
+
+    // 原地快照未被污染
+    expect(
+      (db.aiActionProposals?.find((p) => p.id === 'p-executed') as { updatedAt?: string } | undefined)
+        ?.updatedAt,
+    ).toBeUndefined();
+    expect(
+      (db.aiActionProposals?.find((p) => p.id === 'p-undone') as { updatedAt?: string } | undefined)
+        ?.updatedAt,
+    ).toBeUndefined();
+
+    // 2. 增量同步 (sinceCursor: t09) 同样下发单调 updatedAt 并排除旧 pending
+    const incRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ sinceCursor: t09, clientChanges: {} }),
+    });
+    expect(incRes.status).toBe(200);
+    const incJson = (await incRes.json()) as {
+      serverChanges: { collections?: { aiActionProposals?: OutboundProposal[] } };
+    };
+    const incById = new Map(
+      (incJson.serverChanges.collections?.aiActionProposals ?? []).map((p) => [p.id, p]),
+    );
+    expect(incById.has('p-pending')).toBe(false);
+    expect(incById.get('p-executed')?.updatedAt).toBe(t08Plus1Ms);
+    expect(incById.get('p-rejected')?.updatedAt).toBe(t08Plus1Ms);
+    expect(incById.get('p-failed')?.updatedAt).toBe(t08Plus1Ms);
+    expect(incById.get('p-blocked')?.updatedAt).toBe(t08Plus1Ms);
+    expect(incById.get('p-undone')?.updatedAt).toBe(t08Plus2Ms);
+    expect(incById.get('p-later-updated')?.updatedAt).toBe(t10);
+
+    // 3. 手机端将下发的单调 updatedAt 原样回传时，状态未变必须零写入 (appliedCount === 0)
+    const echoRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sinceCursor: t09,
+        clientChanges: {
+          collections: {
+            aiActionProposals: [
+              fullById.get('p-executed')!,
+              fullById.get('p-rejected')!,
+              fullById.get('p-undone')!,
+            ],
+          },
+        },
+      }),
+    });
+    expect(echoRes.status).toBe(200);
+    const echoJson = (await echoRes.json()) as { appliedCount: number };
+    expect(echoJson.appliedCount).toBe(0);
+    expect(applyMergedSnapshot).not.toHaveBeenCalled();
+
+    // 4. 手机端回传较早状态 executed (createdAt + 1ms) 绝不能将桌面端 undone (createdAt + 2ms) 回退
+    const staleRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sinceCursor: t09,
+        clientChanges: {
+          collections: {
+            aiActionProposals: [
+              {
+                ...baseProposal,
+                id: 'p-undone',
+                createdAt: t08,
+                status: 'executed',
+                updatedAt: t08Plus1Ms,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(staleRes.status).toBe(200);
+    const staleJson = (await staleRes.json()) as {
+      appliedCount: number;
+      serverChanges: { collections?: { aiActionProposals?: OutboundProposal[] } };
+    };
+    expect(staleJson.appliedCount).toBe(0);
+    expect(applyMergedSnapshot).not.toHaveBeenCalled();
+    expect(db.aiActionProposals?.find((p) => p.id === 'p-undone')?.status).toBe('undone');
+    expect(
+      staleJson.serverChanges.collections?.aiActionProposals?.find((p) => p.id === 'p-undone'),
+    ).toMatchObject({ status: 'undone', updatedAt: t08Plus2Ms });
+
+    // 5. 手机端正常前进状态 executed -> undone (createdAt + 2ms) 必须被桌面端采纳
+    const advanceRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.delta}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        sinceCursor: t09,
+        clientChanges: {
+          collections: {
+            aiActionProposals: [
+              {
+                ...baseProposal,
+                id: 'p-executed',
+                createdAt: t08,
+                status: 'undone',
+                updatedAt: t08Plus2Ms,
+              },
+            ],
+          },
+        },
+      }),
+    });
+    expect(advanceRes.status).toBe(200);
+    const advanceJson = (await advanceRes.json()) as { appliedCount: number };
+    expect(advanceJson.appliedCount).toBe(1);
+    expect(applyMergedSnapshot).toHaveBeenCalledTimes(1);
+    expect(db.aiActionProposals?.find((p) => p.id === 'p-executed')?.status).toBe('undone');
+  });
+
+  it('R7-M5-A #2: 大小写不敏感平台下笔记元数据按组归并（resurrectMeta/跨字段大小写变体/取消星标与删标签/大小写重命名）与 NFD/NFC 重复并集归并', async () => {
+    // 1. 直接验证 mergeNoteMetaMaps 的 NFD/NFC、./a.md 与平台大小写敏感/不敏感分组语义
+    const nfdKey = 'Cafe\u0301/Plan.md';
+    const nfcKey = nfdKey.normalize('NFC');
+    const nfdUnion = mergeNoteMetaMaps(
+      {
+        [nfdKey]: { tags: ['手冲', '共享'], starred: true },
+        [nfcKey]: { tags: ['共享', '拿铁'], starred: false },
+        './sub/a.md': { tags: ['前缀'], starred: false },
+        'sub/a.md': { tags: ['规范'], starred: true },
+      },
+      {},
+      {},
+      new Set(),
+      { caseInsensitive: false },
+    );
+    expect(nfdUnion.changed).toBe(true);
+    expect(Object.keys(nfdUnion.merged).sort()).toEqual([nfcKey, 'sub/a.md']);
+    expect(nfdUnion.merged[nfcKey]).toEqual({ tags: ['手冲', '共享', '拿铁'], starred: true });
+    expect(nfdUnion.merged['sub/a.md']).toEqual({ tags: ['前缀', '规范'], starred: true });
+
+    // Linux (caseInsensitive: false) 下大小写不同仍保持独立条目；win32/darwin (caseInsensitive: true) 合并为单条目
+    const caseSensitiveRes = mergeNoteMetaMaps(
+      {
+        'Study/Note.md': { tags: ['大写'], starred: true },
+        'study/note.md': { tags: ['小写'], starred: false },
+      },
+      {},
+      {},
+      new Set(),
+      { caseInsensitive: false },
+    );
+    expect(Object.keys(caseSensitiveRes.merged).sort()).toEqual(['Study/Note.md', 'study/note.md']);
+
+    const caseInsensitiveRes = mergeNoteMetaMaps(
+      {
+        'Study/Note.md': { tags: ['大写'], starred: false },
+        'study/note.md': { tags: ['小写'], starred: true },
+      },
+      {},
+      {},
+      new Set(),
+      { caseInsensitive: true },
+    );
+    expect(caseInsensitiveRes.changed).toBe(true);
+    expect(Object.keys(caseInsensitiveRes.merged)).toEqual(['Study/Note.md']);
+    expect(caseInsensitiveRes.merged['Study/Note.md']).toEqual({
+      tags: ['大写', '小写'],
+      starred: true,
+    });
+
+    // 2. 通过真实 /notes/sync 验证 win32/darwin 大小写不敏感全链路场景
+    const origPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+    const overridePlatform = process.platform !== 'win32' && process.platform !== 'darwin';
+    if (overridePlatform) {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    }
+    try {
+      const existingContent = '# 已有桌面笔记';
+      const renameOldContent = '# 待改名旧内容';
+      const renameMetaOnlyOldContent = '# 纯元数据改名旧内容';
+      const notesStore = createMemoryNotesStore(
+        {
+          'Study/Existing.md': { content: existingContent, updatedAt: '2027-01-01T08:00:00.000+08:00' },
+          'Study/Rename.md': { content: renameOldContent, updatedAt: '2027-01-01T08:00:00.000+08:00' },
+          'Study/RenameMetaOnly.md': {
+            content: renameMetaOnlyOldContent,
+            updatedAt: '2027-01-01T08:00:00.000+08:00',
+          },
+        },
+        {
+          // (a) 文件已不在磁盘，但桌面仍保留不同大小写的 localMeta
+          'Study/KeepDesktop.md': { tags: ['桌面原标签'], starred: false },
+          // (c) 正常桌面文件及元数据，后续通过大小写变体取消星标与删标签
+          'Study/Existing.md': { tags: ['保留', '待移除'], starred: true },
+          // (d) 即将由手机端执行仅改大小写重命名的旧条目
+          'Study/Rename.md': { tags: ['旧桌面标签'], starred: false },
+          'Study/RenameMetaOnly.md': { tags: ['旧纯元数据标签'], starred: false },
+          // (e) NFD + NFC 重复 localMeta
+          [nfdKey]: { tags: ['手冲'], starred: true },
+          [nfcKey]: { tags: ['拿铁'], starred: false },
+        },
+      );
+
+      const svc = createMobileLanSyncService({
+        deviceId: 'desktop-r7-case',
+        deviceName: 'R7 大小写归并主机',
+        getSnapshot: () => createEmptyDbSnapshot(),
+        applyMergedSnapshot: () => {},
+        notesStore,
+        now: () => ANCHOR_MS,
+        nowIso: () => '2027-01-01T12:00:00.000+08:00',
+      });
+      activeServices.push(svc);
+      const { hostUrl } = await svc.start();
+      const session = svc.createPairingSession({ pairingCode: '707002' });
+      const { sessionToken } = (await (
+        await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pairingCode: session.pairingCode,
+            mobileDeviceId: 'phone-r7-case',
+            mobileDeviceName: 'R7 大小写测试手机',
+          }),
+        })
+      ).json()) as { sessionToken: string };
+
+      const keepContent = '# 大小写变体复活';
+      const crossContent = '# 跨字段大小写变体复活';
+      const renameNewContent = '# 改名后的新内容';
+      const renameMetaOnlyNewContent = '# 纯元数据改名后的新内容';
+
+      const syncRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          deletedFiles: [
+            { path: 'Study/Rename.md', prevSha256: sha256(renameOldContent) },
+            { path: 'Study/RenameMetaOnly.md', prevSha256: sha256(renameMetaOnlyOldContent) },
+          ],
+          pushFiles: [
+            // (a) localMeta 有 'Study/KeepDesktop.md'，手机以 'study/keepdesktop.md' 携带 resurrectMeta
+            {
+              path: 'study/keepdesktop.md',
+              content: keepContent,
+              sha256: sha256(keepContent),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+              resurrectMeta: { tags: ['手机旧标签'], starred: true },
+            },
+            // (b) 跨字段大小写变体：pushFiles='Study/Cross.md', noteMeta='study/cross.md', removed='STUDY/CROSS.MD'
+            {
+              path: 'Study/Cross.md',
+              content: crossContent,
+              sha256: sha256(crossContent),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+              resurrectMeta: { tags: ['重要', '期末'], starred: true },
+            },
+            // (d1) 手机端仅改大小写重命名（带 resurrectMeta + 大小写变体 noteMeta）
+            {
+              path: 'study/rename.md',
+              content: renameNewContent,
+              sha256: sha256(renameNewContent),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+              resurrectMeta: { tags: ['迁移保留'], starred: true },
+            },
+            // (d2) 手机端仅改大小写重命名（仅带 noteMeta，不带 resurrectMeta）
+            {
+              path: 'study/renamemetaonly.md',
+              content: renameMetaOnlyNewContent,
+              sha256: sha256(renameMetaOnlyNewContent),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+            },
+          ],
+          noteMeta: {
+            'study/keepdesktop.md': { tags: ['增量标签'] },
+            'study/cross.md': { tags: ['补充'], starred: false },
+            'study/existing.md': { tags: ['新增'], starred: false },
+            'STUDY/RENAME.MD': { tags: ['改名补充'] },
+            'study/renamemetaonly.md': { tags: ['纯元数据保留'], starred: true },
+          },
+          noteMetaRemovedTags: {
+            'STUDY/CROSS.MD': ['期末'],
+            'STUDY/EXISTING.MD': ['待移除'],
+          },
+        }),
+      });
+      expect(syncRes.status).toBe(200);
+      const syncJson = (await syncRes.json()) as {
+        ok: boolean;
+        mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+      };
+      expect(syncJson.ok).toBe(true);
+
+      // (a) 命中大小写变体 localMeta，跳过 resurrectMeta 且不产出重复小写键
+      expect(syncJson.mergedMeta['Study/KeepDesktop.md']).toEqual({
+        tags: ['桌面原标签', '增量标签'],
+        starred: false,
+      });
+      expect(syncJson.mergedMeta['study/keepdesktop.md']).toBeUndefined();
+
+      // (b) 跨字段大小写变体全部收敛到规范路径 'Study/Cross.md'，零重复键
+      expect(syncJson.mergedMeta['Study/Cross.md']).toEqual({
+        tags: ['重要', '补充'],
+        starred: false,
+      });
+      expect(syncJson.mergedMeta['study/cross.md']).toBeUndefined();
+      expect(syncJson.mergedMeta['STUDY/CROSS.MD']).toBeUndefined();
+
+      // (c) 大小写变体取消星标 + 删标签原地更新到 'Study/Existing.md'
+      expect(syncJson.mergedMeta['Study/Existing.md']).toEqual({
+        tags: ['保留', '新增'],
+        starred: false,
+      });
+      expect(syncJson.mergedMeta['study/existing.md']).toBeUndefined();
+      expect(syncJson.mergedMeta['STUDY/EXISTING.MD']).toBeUndefined();
+
+      // (d1 & d2) 手机端仅改大小写重命名：旧键已移除，新键保留 resurrectMeta/noteMeta
+      expect(syncJson.mergedMeta['Study/Rename.md']).toBeUndefined();
+      expect(syncJson.mergedMeta['STUDY/RENAME.MD']).toBeUndefined();
+      expect(syncJson.mergedMeta['study/rename.md']).toEqual({
+        tags: ['迁移保留', '改名补充'],
+        starred: true,
+      });
+      expect(syncJson.mergedMeta['Study/RenameMetaOnly.md']).toBeUndefined();
+      expect(syncJson.mergedMeta['study/renamemetaonly.md']).toEqual({
+        tags: ['纯元数据保留'],
+        starred: true,
+      });
+
+      // (e) NFD/NFC 重复 localMeta 合并为单条 NFC 并集
+      expect(syncJson.mergedMeta[nfdKey]).toBeUndefined();
+      expect(syncJson.mergedMeta[nfcKey]).toEqual({
+        tags: ['手冲', '拿铁'],
+        starred: true,
+      });
+
+      // 确认无任何小写冲突重复键落入持久化 meta
+      const lowerKeys = Object.keys(notesStore.meta).map((k) => k.toLowerCase());
+      expect(new Set(lowerKeys).size).toBe(lowerKeys.length);
+    } finally {
+      if (overridePlatform && origPlatformDesc) {
+        Object.defineProperty(process, 'platform', origPlatformDesc);
+      }
+    }
+  });
+
+  it('R7-M5-A #3: 指向桌面已删除笔记的 incoming noteMeta/noteMetaRemovedTags 不生成孤儿幽灵元数据，同时完整保留既有本地元数据', async () => {
+    const notesStore = createMemoryNotesStore(
+      {
+        'alive.md': { content: '# 仍存在的桌面笔记', updatedAt: '2027-01-01T08:00:00.000+08:00' },
+      },
+      {
+        'alive.md': { tags: ['在线'], starred: false },
+        // 模拟 >5MB 未同步的大文件：不在 listFiles()/serverPathsSet，但桌面 localMeta 中已有记录
+        'huge-over-5mb.md': { tags: ['大文件标签'], starred: true },
+      },
+    );
+    const origWriteMeta = notesStore.writeMeta!.bind(notesStore);
+    const writeMetaSpy = vi.fn((merged: Record<string, LanSyncNoteMetaEntry>) => origWriteMeta(merged));
+    notesStore.writeMeta = writeMetaSpy;
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r7-orphan',
+      deviceName: 'R7 孤儿元数据拦截主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '707003' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r7-orphan',
+          mobileDeviceName: 'R7 孤儿测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${sessionToken}`,
+    };
+
+    // 1. 仅发送指向已删笔记与未同步大文件的 noteMeta / noteMetaRemovedTags：零孤儿写入且保留原 localMeta
+    const orphanOnlyRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [
+          {
+            path: 'alive.md',
+            sha256: sha256('# 仍存在的桌面笔记'),
+            updatedAt: '2027-01-01T08:00:00.000+08:00',
+          },
+        ],
+        pushFiles: [],
+        noteMeta: {
+          'deleted-on-desktop.md': { tags: ['幽灵标签'], starred: true },
+          'huge-over-5mb.md': { tags: ['不应写入'], starred: false },
+        },
+        noteMetaRemovedTags: {
+          'deleted-on-desktop.md': ['旧标签'],
+          'huge-over-5mb.md': ['大文件标签'],
+        },
+      }),
+    });
+    expect(orphanOnlyRes.status).toBe(200);
+    const orphanOnlyJson = (await orphanOnlyRes.json()) as {
+      ok: boolean;
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+      serverPaths: string[];
+    };
+    expect(orphanOnlyJson.ok).toBe(true);
+    expect(orphanOnlyJson.serverPaths).toEqual(['alive.md']);
+    expect(orphanOnlyJson.mergedMeta['deleted-on-desktop.md']).toBeUndefined();
+    expect(orphanOnlyJson.mergedMeta['huge-over-5mb.md']).toEqual({
+      tags: ['大文件标签'],
+      starred: true,
+    });
+    expect(orphanOnlyJson.mergedMeta['alive.md']).toEqual({
+      tags: ['在线'],
+      starred: false,
+    });
+    expect(writeMetaSpy).not.toHaveBeenCalled();
+
+    // 2. 混合有效更新与孤儿条目：仅存活笔记更新，孤儿条目依然被过滤且既有大文件元数据完好无损
+    const mixedRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [],
+        noteMeta: {
+          'alive.md': { tags: ['有效新增'], starred: true },
+          'another-deleted.md': { tags: ['幽灵二号'], starred: true },
+        },
+        noteMetaRemovedTags: {
+          'another-deleted.md': ['幽灵旧标签'],
+        },
+      }),
+    });
+    expect(mixedRes.status).toBe(200);
+    const mixedJson = (await mixedRes.json()) as {
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+    };
+    expect(writeMetaSpy).toHaveBeenCalledTimes(1);
+    expect(mixedJson.mergedMeta['alive.md']).toEqual({
+      tags: ['在线', '有效新增'],
+      starred: true,
+    });
+    expect(mixedJson.mergedMeta['huge-over-5mb.md']).toEqual({
+      tags: ['大文件标签'],
+      starred: true,
+    });
+    expect(mixedJson.mergedMeta['another-deleted.md']).toBeUndefined();
+    expect(notesStore.meta['another-deleted.md']).toBeUndefined();
+  });
+
+  it('R7-M5-A #4: resurrectMeta、noteMeta、noteMetaRemovedTags 与 localMeta 统一裁剪去重标签且空 resurrectMeta 不生成幽灵条目', async () => {
+    const notesStore = createMemoryNotesStore(
+      {
+        'dirty-local.md': { content: '# 含脏标签的桌面笔记', updatedAt: '2027-01-01T08:00:00.000+08:00' },
+        'incoming-tags.md': { content: '# 测试传入标签规范化', updatedAt: '2027-01-01T08:00:00.000+08:00' },
+      },
+      {
+        'dirty-local.md': { tags: [' 期末 ', '重点', '   ', '期末', ''], starred: true },
+      },
+    );
+
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r7-tags',
+      deviceName: 'R7 标签规范化主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '707004' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r7-tags',
+          mobileDeviceName: 'R7 标签测试手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    const cDirty = '# 复活脏标签';
+    const cBlankUnstarred = '# 复活仅空白未星标';
+    const cBlankStarred = '# 复活仅空白但已星标';
+
+    const syncRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({
+        clientManifest: [],
+        pushFiles: [
+          {
+            path: 'resurrect-dirty.md',
+            content: cDirty,
+            sha256: sha256(cDirty),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: [' 复习 ', '   ', '复习', '\t重点\n', ''], starred: false },
+          },
+          {
+            path: 'resurrect-blank-unstarred.md',
+            content: cBlankUnstarred,
+            sha256: sha256(cBlankUnstarred),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['   ', '', '\t'], starred: false },
+          },
+          {
+            path: 'resurrect-blank-starred.md',
+            content: cBlankStarred,
+            sha256: sha256(cBlankStarred),
+            updatedAt: '2027-01-01T12:00:00.000+08:00',
+            resurrectMeta: { tags: ['   ', ''], starred: true },
+          },
+        ],
+        noteMeta: {
+          'incoming-tags.md': { tags: [' 标签A ', '  ', '标签A', '标签B ', ''], starred: true },
+        },
+        noteMetaRemovedTags: {
+          'dirty-local.md': ['期末'],
+          'resurrect-dirty.md': [' 复习 ', '  '],
+        },
+      }),
+    });
+    expect(syncRes.status).toBe(200);
+    const syncJson = (await syncRes.json()) as {
+      ok: boolean;
+      mergedMeta: Record<string, LanSyncNoteMetaEntry>;
+    };
+    expect(syncJson.ok).toBe(true);
+
+    // localMeta 中的 ' 期末 ' 经裁剪后可被 '期末' 精准移除，空白项被丢弃
+    expect(syncJson.mergedMeta['dirty-local.md']).toEqual({
+      tags: ['重点'],
+      starred: true,
+    });
+    expect(notesStore.meta['dirty-local.md']).toEqual({
+      tags: ['重点'],
+      starred: true,
+    });
+
+    // noteMeta 标签裁剪、去空、去重并保持原顺序
+    expect(syncJson.mergedMeta['incoming-tags.md']).toEqual({
+      tags: ['标签A', '标签B'],
+      starred: true,
+    });
+
+    // resurrectMeta 与 noteMetaRemovedTags 双向裁剪后精准匹配移除
+    expect(syncJson.mergedMeta['resurrect-dirty.md']).toEqual({
+      tags: ['重点'],
+      starred: false,
+    });
+
+    // 纯空白 tags 且 starred: false 的 resurrectMeta 绝不合成幽灵条目
+    expect(syncJson.mergedMeta['resurrect-blank-unstarred.md']).toBeUndefined();
+    expect(notesStore.meta['resurrect-blank-unstarred.md']).toBeUndefined();
+
+    // 纯空白 tags 但 starred: true 的 resurrectMeta 保留星标且标签为空数组
+    expect(syncJson.mergedMeta['resurrect-blank-starred.md']).toEqual({
+      tags: [],
+      starred: true,
+    });
+  });
+
+  it('R7-M5-A #5: normalizeLanNotePosixPath 与 /notes/sync 拦截 CLOCK$、COM0、LPT0 保留设备名并放行合法相似文件名', async () => {
+    for (const reservedPath of [
+      'CLOCK$.md',
+      'CLOCK$/a.md',
+      'clock$.md',
+      'dir/CLOCK$ .md',
+      'COM0.md',
+      'com0/note.md',
+      'COM0 .md',
+      'LPT0.md',
+      'lpt0/note.md',
+      'LPT0 .md',
+    ]) {
+      expect(() => normalizeLanNotePosixPath(reservedPath)).toThrow('笔记路径包含系统保留文件名');
+    }
+
+    expect(normalizeLanNotePosixPath('CLOCK_notes.md')).toBe('CLOCK_notes.md');
+    expect(normalizeLanNotePosixPath('COM10.md')).toBe('COM10.md');
+    expect(normalizeLanNotePosixPath('LPT10.md')).toBe('LPT10.md');
+    expect(normalizeLanNotePosixPath('COM0 notes.md')).toBe('COM0 notes.md');
+
+    const notesStore = createMemoryNotesStore();
+    const svc = createMobileLanSyncService({
+      deviceId: 'desktop-r7-reserved',
+      deviceName: 'R7 保留名校验主机',
+      getSnapshot: () => createEmptyDbSnapshot(),
+      applyMergedSnapshot: () => {},
+      notesStore,
+      now: () => ANCHOR_MS,
+      nowIso: () => '2027-01-01T12:00:00.000+08:00',
+    });
+    activeServices.push(svc);
+    const { hostUrl } = await svc.start();
+    const session = svc.createPairingSession({ pairingCode: '707005' });
+    const { sessionToken } = (await (
+      await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.pair}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pairingCode: session.pairingCode,
+          mobileDeviceId: 'phone-r7-reserved',
+          mobileDeviceName: 'R7 保留名手机',
+        }),
+      })
+    ).json()) as { sessionToken: string };
+
+    for (const badPath of ['CLOCK$.md', 'CLOCK$/a.md', 'COM0.md', 'LPT0.md']) {
+      const badRes = await fetch(`${hostUrl}${MOBILE_LAN_SYNC_ENDPOINTS.notesSync}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          clientManifest: [],
+          pushFiles: [
+            {
+              path: badPath,
+              content: '# reserved',
+              sha256: sha256('# reserved'),
+              updatedAt: '2027-01-01T12:00:00.000+08:00',
+            },
+          ],
+        }),
+      });
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toMatchObject({ ok: false, error: 'INVALID_NOTE_PATH' });
+    }
+    expect(notesStore.files.size).toBe(0);
   });
 });
