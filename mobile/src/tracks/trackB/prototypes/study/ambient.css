@@ -1,0 +1,177 @@
+/* The sky is the clock face. The coast sits below the ring, above the controls. */
+[data-study] .phone[data-scene] {
+  --sky-veil:linear-gradient(180deg,#080f2957 0%,#131d4156 35%,#29203557 46%,#2920350d 59%,transparent 67%,#090c238c 84%,#080e23ed 100%);
+  --view:url('./images/coast.webp');
+}
+[data-study] .phone[data-scene='雾林'] {
+  --view:url('./images/forest.webp');
+  --sky-veil:linear-gradient(180deg,#041f2b83,#062b3b74 38%,#102a337f 46%,#102a3315 56%,transparent 66%,#03191fa8 90%);
+}
+[data-study] .phone[data-scene='翻页钟'] { --view:linear-gradient(#0f1115,#08090b); --sky-veil:none }
+[data-study] .phone[data-scene] .screen { position:relative; isolation:isolate; background:#132039 }
+[data-study] .phone[data-scene] .screen::before {
+  content:''; position:absolute; inset:0 0 var(--nav); z-index:-1; background:var(--sky-veil),var(--view) center / cover;
+}
+[data-study] .phone[data-full] .screen::before { inset:0 }
+[data-study] .phone[data-scene] .status { color:white; background:transparent }
+.ambient { position:relative; flex:1; color:#fff; text-align:center; text-shadow:0 1px 6px #10223e4a; container:canvas / size }
+.ambient button { min-width:46px; min-height:46px; color:inherit; text-shadow:inherit; touch-action:manipulation; border-radius:var(--radius-button) }
+.ambient button:focus-visible { outline:2px solid white; outline-offset:2px }
+.ambient button:active { background:#ffffff28 }
+.ambient > header { position:absolute; display:flex; justify-content:space-between; align-items:center; inset:7px 13px auto 18px; z-index:1 }
+.ambient .study-history { font-size:14px; font-weight:550; padding:0 5px; gap:7px }
+.study-expand { width:46px; height:46px; background:#0d18364f; box-shadow:0 1px #ffffff24 inset }
+.ambient-face { position:absolute; top:32%; left:50%; transform:translate(-50%,-50%); width:min(79cqw,43cqh); aspect-ratio:1; display:flex; flex-direction:column; align-items:center; justify-content:center; isolation:isolate }
+.ambient-face[data-flip=false]::before {
+  content:''; position:absolute; z-index:-2; inset:-4%; pointer-events:none;
+  background:radial-gradient(closest-side,#07142c38 0%,#08132b38 69%,transparent 100%);
+}
+.ambient-ring { position:absolute; inset:0; width:100%; height:100%; z-index:-1; filter:drop-shadow(0 2px 7px #0b0c3533) }
+.face-mode,.face-state,.face-task { display:flex; align-items:center; justify-content:center; font-size:clamp(14px,4.1cqw,18px); letter-spacing:.04em; line-height:1.4; min-height:46px; font-weight:550; gap:3px }
+.face-task { position:absolute; margin-top:43%; max-width:70%; font-size:clamp(14px,3.8cqw,16px) }
+.face-task b { white-space:nowrap; font-weight:550; overflow:hidden; text-overflow:ellipsis }
+.face-state,.face-mode { position:absolute; margin-bottom:44% }
+.face-time { font:500 min(18.4cqw,9.64cqh)/1 var(--digits); letter-spacing:-.018em; font-variant-numeric:tabular-nums; text-shadow:0 3px 20px #1b1d492e; padding:0 .04em .08em 0 }
+.face-time[data-long=true] { font-size:min(15.3cqw,8.26cqh) }
+.clock-controls { position:absolute; inset:auto 6% max(7.2%,calc(15px + env(safe-area-inset-bottom))); display:flex; justify-content:space-between; align-items:center; gap:7px }
+.clock-main { display:flex; justify-content:center; align-items:center; gap:clamp(13px,5cqw,24px); flex:1 }
+.ambient .clock-toggle { background:#fffdf8; color:#1c2940; font-size:18px; font-weight:650; gap:8px; width:min(100%,182px); height:60px; white-space:nowrap; box-shadow:0 6px 24px #11152524; text-shadow:none }
+.ambient .clock-toggle:active { background:#dce6ef }
+.clock-toggle:has(+.clock-stop),.ambient .clock-stop { height:66px; width:66px }
+.ambient .clock-stop { background:#18203582; box-shadow:0 0 0 1.5px #ffffff80 inset }
+.ambient .ambient-tool { display:flex; flex-direction:column; gap:5px; min-width:52px; min-height:62px; font-size:13px; font-weight:520 }
+.ambient-tool svg { width:44px; height:44px; padding:8px; background:#ffffff17; border-radius:50%; stroke-width:1.8 }
+.ambient[data-flip=true] .study-expand { background:#ffffff12 }
+.ambient-face[data-flip=true] { width:91cqw; height:min(46cqh,91cqw); top:43% }
+[data-flip=true] .face-time { display:flex; width:100%; gap:2.6%; padding:0; font-size:min(32cqw,17.8cqh); line-height:1; font-weight:670; letter-spacing:-.055em }
+[data-flip=true] .face-time[data-long=true] { font-size:min(23cqw,14.5cqh) }
+[data-flip=true] .face-mode,[data-flip=true] .face-state { margin-bottom:min(71cqw,38cqh) }
+[data-flip=true] .face-task { margin-top:min(71cqw,38cqh); font-size:18px; max-width:96% }
+.flip-cell { --facet:linear-gradient(#292b30,#202226 50%,#27292d 50%,#25272b); flex:1; height:min(49cqw,27cqh); perspective:650px; position:relative; overflow:hidden; border-radius:5cqw }
+.flip-cell[data-three=true] { flex:1.38 }
+.flip-cell::after { content:''; position:absolute; top:calc(50% - 1px); height:2px; inset-inline:0; background:#090a0cd9; box-shadow:0 1px 1px #ffffff0d }
+.flip-leaf { position:absolute; inset:0; background:var(--facet); display:grid; place-items:center; color:#f5f3ed; padding:0 .045em .09em 0; box-shadow:inset 0 1px #ffffff15; text-shadow:0 2px 4px #1115 }
+.flip-leaf.previous { clip-path:inset(50% 0 0); animation:retire .43s linear both }
+.flip-leaf.falling { clip-path:inset(0 0 50%); animation:fall .21s ease-in both }
+.flip-leaf.arriving { clip-path:inset(50% 0 0); animation:land .22s .21s ease-out both }
+@keyframes fall { to {transform:rotateX(-90deg);filter:brightness(.5)} }
+@keyframes land { from {transform:rotateX(90deg);filter:brightness(.5)} }
+@keyframes retire { 0%,96% { opacity:1 } to {opacity:0} }
+@media (prefers-reduced-motion:reduce) { .flip-sheets { display:none } }
+.study-picker { display:flex; flex-direction:column; gap:8px; padding-bottom:7px }
+.study-picker button:not(.primary,.tool) { justify-content:flex-start; padding:4px 20px; min-height:56px; font-size:16px; font-weight:600; border-radius:var(--radius-button); gap:12px; background:var(--wash) }
+.study-picker button:not(.primary,.tool)[aria-pressed=true] { background:var(--pressed); color:var(--accent) }
+.study-picker button > :last-child:not(:first-child) { margin-left:auto }
+.study-picker > label { display:flex; align-items:center; gap:12px; padding:12px; font-weight:550 }
+.study-picker input[type=range] { flex:1; height:40px; min-width:0 }
+.study-picker .primary { margin-top:12px }
+.study-length { display:flex; justify-content:space-evenly; align-items:center; gap:14px; margin:12px 0 }
+.study-length label { display:flex; align-items:center; gap:6px; white-space:nowrap; min-width:118px }
+.phone .study-length label input { width:76px; min-width:76px; text-align:center; font-size:24px; font-weight:600; padding-inline:4px }
+.study-length .tool { background:var(--pressed); color:var(--accent) }
+.study-themes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; padding-bottom:12px }
+.study-themes button { display:block; font-size:15px; font-weight:600; border-radius:14px }
+.study-themes button[aria-pressed=true] { color:var(--accent) }
+.study-themes button[aria-pressed=true] span { box-shadow:0 0 0 3px var(--paper),0 0 0 5px var(--accent) }
+.study-themes span { display:grid; place-items:center; width:100%; aspect-ratio:3/5; border-radius:14px; margin:6px 0 12px; background:#101214; color:white }
+.study-themes [data-swatch='海岸'] { background:url('./images/coast.webp') center / cover }
+.study-themes [data-swatch='雾林'] { background:url('./images/forest.webp') center / cover }
+@container canvas (max-height:570px) {
+  .ambient > header { top:0 }
+  .ambient-face { top:34% }
+  .face-task { margin-top:46% }
+  .clock-controls { bottom:max(4.5%,env(safe-area-inset-bottom)) }
+  .ambient .clock-toggle,.ambient .clock-stop { height:54px; font-size:16px }
+  .clock-toggle:has(+.clock-stop),.ambient .clock-stop { width:54px }
+}
+@container canvas (max-height:420px) {
+  .ambient-face,.ambient-face[data-flip=true] { top:46%; width:min(73cqh,55cqw) }
+  .ambient-ring { opacity:.7 }
+  .face-time { font-size:min(16cqh,12.8cqw) }
+  .clock-controls { bottom:4px; gap:8px }
+  .ambient .clock-toggle,.ambient .clock-stop { height:46px }
+  .clock-toggle:has(+.clock-stop),.ambient .clock-stop { width:46px }
+  .ambient .ambient-tool { flex-direction:row; min-height:46px }
+  [data-flip=true] .face-task { margin-top:43cqh }
+  [data-flip=true] .face-mode,[data-flip=true] .face-state { margin-bottom:43cqh }
+}
+
+
+/* Turning the device opens up a desk clock. Keep the middle for digits only. */
+@media(min-width:1041px), (min-width:621px) and (min-height:541px) {
+  [data-study] .stage[data-sideways] .phone { width:884px; height:402px; zoom:min(1,calc((100vw - 44px) / 884px),calc((100dvh - 94px) / 402px)) }
+  [data-study] .stage[data-sideways] .status { display:none }
+  [data-study] .stage[data-sideways] .phone[data-route] { --nav:56px }
+  [data-study] .stage[data-sideways] .tabbar { padding-block:3px }
+  [data-study] .stage[data-sideways] .tabbar::after { display:none }
+}
+@media(max-width:1300px) { [data-study] .tools:has(.rotate) a {display:none} }
+@media(max-width:1040px) { [data-study] button.rotate { min-width:42px } }
+@container (orientation:landscape) {
+  [data-study] .phone[data-scene] .screen::before { background:linear-gradient(90deg,#08162788,#0f18336b 67%,#08152783),var(--view) 50% 65% / cover }
+  [data-study] .phone[data-scene='雾林'] .screen::before { background-position:50% 56% }
+  [data-study] .phone[data-scene='翻页钟'] .screen::before { background:var(--view) }
+  [data-study] .phone .curtain { justify-content:center }
+  [data-study] .phone .sheet { width:min(96%,540px) }
+  .study-themes span { aspect-ratio:1 }
+}
+@container canvas (orientation:landscape) {
+  .ambient > header { top:4px; inset-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)); pointer-events:none }
+  .ambient > header button { pointer-events:auto }
+  .clock-controls { inset:auto max(2.3%,env(safe-area-inset-right)) max(4%,env(safe-area-inset-bottom)) max(2.3%,env(safe-area-inset-left)); pointer-events:none; align-items:flex-end }
+  .clock-controls button { pointer-events:auto }
+  .ambient .clock-controls .ambient-tool { flex-direction:row; min-height:48px; padding-inline:12px; gap:6px; background:#ffffff12; font-size:15px }
+  .ambient-tool svg { width:27px; height:27px; padding:0; background:none }
+  .ambient .clock-controls .clock-main { position:absolute; right:0; bottom:54px; flex-direction:column; gap:10px }
+  .ambient .clock-main .clock-toggle,.ambient .clock-main .clock-stop { width:min(16cqw,142px); height:53px; font-size:16px }
+  .ambient .clock-main .clock-toggle:has(+.clock-stop),.ambient .clock-main .clock-stop { width:54px; height:54px; margin-right:12px }
+  .ambient-face { width:min(90cqh,49cqw); top:50% }
+  .ambient-ring { opacity:1 }
+  .ambient-face:not([data-flip=true]) .face-time { font-size:min(22cqh,12cqw) }
+  .ambient-face:not([data-flip=true]) .face-time[data-long=true] { font-size:min(18cqh,10cqw) }
+  .ambient-face[data-flip=true] { width:min(58cqw,147cqh); height:100%; top:50% }
+  [data-flip=true] .face-time { font-size:min(19cqw,48cqh); gap:3% }
+  [data-flip=true] .face-time[data-long=true] { font-size:min(14.2cqw,34cqh) }
+  [data-flip=true] .flip-cell { height:min(30cqw,63cqh); border-radius:3cqw }
+  [data-flip=true] .ambient-face .face-mode,[data-flip=true] .ambient-face .face-state { margin-bottom:80cqh }
+  [data-flip=true] .ambient-face .face-task { margin-top:80cqh; font-size:17px }
+  .ambient .study-history { font-size:13px }
+}
+@container canvas (orientation:landscape) and (max-width:700px) {
+  .ambient .clock-main .clock-toggle { font-size:14px; gap:3px; width:100px }
+  .ambient .clock-main .clock-toggle .glyph { width:18px }
+  .ambient .study-history { gap:2px; padding-inline:1px; font-size:13px; line-height:1.4 }
+  .study-history .glyph { display:none }
+}
+@container canvas (orientation:landscape) and (max-height:285px) {
+  [data-flip=true] .flip-cell { height:58cqh }
+  [data-flip=true] .ambient-face .face-task { font-size:15px }
+  .ambient .clock-main .clock-toggle:has(+.clock-stop),.ambient .clock-main .clock-stop { width:46px; height:46px }
+}
+
+/* Tap a day to inspect the original sessions. A break is never included. */
+.study-log { padding:10px var(--edge) 24px }
+.study-week { padding:15px; border-radius:var(--radius-surface); background:var(--surface); box-shadow:var(--shadow) }
+.study-week header,.study-week footer { display:flex; justify-content:space-between; align-items:center; gap:6px; color:var(--muted); font-size:14px }
+.study-week header { padding:4px 5px 10px }
+.study-week header strong { display:block; font-size:clamp(24px,7.6cqw,36px); color:var(--ink); font-weight:650; line-height:1.3; margin-top:6px }
+.study-week .sample-object,.end-scene .sample-object { width:76px; height:76px }
+.study-chart { display:flex; gap:1px; margin:8px -7px }
+.study-chart button { display:flex; flex:1; flex-direction:column; padding:6px 0; justify-content:end; gap:6px; border-radius:12px; font-size:14px }
+.study-chart button[aria-pressed=true] { background:var(--pressed); color:var(--accent); font-weight:650 }
+.study-chart i { width:41%; background:var(--edge-ink); border-radius:5px }
+.study-chart button[aria-pressed=true] i { background:var(--accent) }
+.study-week footer button { width:44px; color:var(--accent); border-radius:var(--radius-button); background:var(--wash) }
+.study-intervals h2 { padding:27px 0 8px }
+.study-intervals p { color:var(--muted); margin-top:15px }
+.study-intervals button { display:grid; text-align:left; width:100%; grid-template-columns:auto 6px minmax(0,1fr) auto 15px; padding:10px 0; gap:12px; min-height:76px; border-radius:12px }
+.study-intervals button:hover { background:var(--wash) }
+.study-intervals button span { color:var(--accent); font-size:15px; font-weight:600 }
+.study-intervals time { display:block; color:var(--muted); font-size:14px; font-weight:500; line-height:1.55 }
+.study-intervals button i { align-self:stretch; border-radius:3px; background:var(--accent) }
+.study-intervals button:nth-of-type(3n+2) i { background:#f1a059 }
+.study-intervals button:nth-of-type(3n) i { background:#719ccc }
+.study-intervals b { font-size:16px; line-height:1.55 }
+[data-study] .finish-focus-sheet { text-align:center; gap:10px; overflow-wrap:anywhere }
+[data-study] .finish-focus-sheet .form-actions { margin-top:13px }
+.end-scene { display:flex; flex-direction:column; align-items:center; gap:8px; margin-bottom:7px; font:650 31px/1.2 var(--digits); color:var(--accent) }

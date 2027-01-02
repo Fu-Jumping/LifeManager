@@ -1,10 +1,13 @@
 /** @jsxImportSource react */
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useStudy } from './study/study'
+import { StartConversation } from './study/Samples'
+import { Glyph } from './study/Glyph'
 import { Still } from './Stills'
 import { MAX_WATER_AMOUNT_ML } from '@desktop-core/commands/waterModel'
 import { isValidCalendarDate } from '@desktop-core/utils/logicalDate'
 import { modes, type Message } from './assistant'
-import { anchor, day, formatDate } from './model'
+import { day, formatDate } from './model'
 import { Icon, Tool, usePreview, type IconName, type Page } from './ui'
 
 const symbols: Record<string, IconName> = {
@@ -13,16 +16,17 @@ const symbols: Record<string, IconName> = {
 type InputRef = RefObject<HTMLTextAreaElement | null>
 
 export function Sessions() {
-  const { chat, open } = usePreview()
+    const { chat, open } = usePreview()
   const [filter, setFilter] = useState('')
   const list = chat.threads.filter(thread => thread.title.includes(filter.trim()) || thread.messages.some(m => m.text.includes(filter.trim())))
     .sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned))
-  return <div className="entry sessions">
-    <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={filter} onChange={e => setFilter(e.target.value)}/>
+    return <div className="entry sessions">
+    <label className="session-search"><Icon name="search" size={20}/><input type="search" aria-label="搜索对话" value={filter} onChange={e => setFilter(e.target.value)}/></label>
     <button className="outlined" disabled={chat.busy} onClick={() => { chat.create(); open(null) }}><Icon name="plus"/>新对话</button>
     <div>{list.map(thread => <div className="session-row" key={thread.id}>
       <button aria-pressed={thread.id === chat.current.id} disabled={chat.busy} onClick={() => { chat.choose(thread.id); open(null) }}>
-        <b>{thread.title}</b><small>{thread.draft ? '草稿 · ' + thread.draft : thread.messages.at(-1)?.stopped ? '已停止生成' : thread.messages.at(-1)?.text || '尚未发送消息'}</small></button>
+        <b>{thread.title}</b>{(thread.draft || thread.messages.length > 0) &&
+          <small>{thread.draft ? '草稿 · ' + thread.draft : thread.messages.at(-1)?.stopped ? '已停止生成' : thread.messages.at(-1)?.text}</small>}</button>
       <Tool label={thread.pinned ? '取消置顶' : '置顶'} className={thread.pinned ? 'pinned' : ''} icon="star" onClick={() => chat.pin(thread.id)}/>
     </div>)}{!list.length && <p className="empty">没有匹配的对话</p>}</div>
   </div>
@@ -39,10 +43,6 @@ const paths = {
   刻度: ['quick-capture','local-recall','weekly-reflection','daily-checkin'],
   拾光: ['daily-checkin','local-recall'],
 } as const
-const modeHints = {
-  'quick-capture': '添加任务或记录饮水', 'local-recall':'查找过去的记录',
-  'weekly-reflection':'回顾近 7 天', 'daily-checkin':'汇总一天的进展',
-}
 function Start({ input }: { input:InputRef }) {
   const { chat, route, d } = usePreview()
   const recent = chat.threads.filter(t => t.messages.length && t.id !== chat.current.id).slice(0,2)
@@ -50,10 +50,7 @@ function Start({ input }: { input:InputRef }) {
   return <div className="chat-start">
     <div className="welcome">
       {route !== '拾光' && <div className="welcome-art"><Still kind={meter ? 'focus' : 'window'}/></div>}
-      <h2>{{ 竹笺:'想翻翻哪天的记录？', 刻度:'想先做哪件事？', 拾光:d.date > anchor ? '想提前安排什么？' : d.date === anchor ? '今天过得怎么样？' : '这一天过得怎么样？' }[route]}</h2>
-      {route === '竹笺' && <p>能查日记，也能回看任务和专注时间。</p>}
-      {meter && <p>直接输入，或选一种快捷模式。</p>}
-      {route === '拾光' && <p>{formatDate(d.date)} · {d.dietRecords.length} 餐 · {d.water} mL 饮水 · {d.minutes} 分钟专注</p>}
+      {route === '拾光' && <p>{d.dietRecords.length} 餐 · {d.water} mL 饮水 · {d.minutes} 分钟专注</p>}
     </div>
     <div className="mode-shortcuts">{paths[route].map(id => {
       const item = modes.find(m => m.id === id)!
@@ -62,7 +59,7 @@ function Start({ input }: { input:InputRef }) {
         chat.setMode(selected ? undefined : item.id)
         input.current?.focus({ preventScroll:true })
       }}><Icon name={symbols[id]} size={meter ? 22 : 18}/>{item.label}
-        {meter && <><small>{modeHints[id]}</small><Icon name={selected ? 'check' : 'chevron-right'} size={16}/></>}</button>
+        {meter && <Icon name={selected ? 'check' : 'chevron-right'} size={18}/>}</button>
     })}</div>
     {route === '拾光' && recent.length > 0 && <div className="resume-chats"><h3>继续上次的对话</h3>
       {recent.map(t => <button key={t.id} onClick={() => chat.choose(t.id)}><Icon name="history" size={17}/><span>{t.title}</span><Icon name="chevron-right" size={16}/></button>)}
@@ -100,7 +97,7 @@ function Action({ message }: { message: Message }) {
   const exceeds = water && total + Number(value) > MAX_WATER_AMOUNT_ML
   return <div className="action-card" data-action={state} data-water={water}>
     <div><Icon name={water ? 'drop' : 'checklist'} size={19}/><b>{water ? '记录饮水' : '新建任务'}</b>
-      <small>{pending ? '待确认' : state === 'saved' ? '已记入演示数据' : state === 'undone' ? '已撤销' : '已取消'}</small></div>
+      <small>{pending ? '待确认' : state === 'saved' ? '已保存' : state === 'undone' ? '已撤销' : '已取消'}</small></div>
     {pending ? <form onSubmit={e => {
       e.preventDefault()
       if (!validValue || !valid || exceeds) return
@@ -156,7 +153,6 @@ function MessageRow({ message, input, index }: { message: Message; input: InputR
   }
   return <article className={mine ? 'outgoing' : 'incoming'} data-message-index={index + 1}>
     {message.quickMode && <small>{message.quickMode.label}</small>}
-    {!mine && <b className="byline"><span className="brand-logo"/>本地模拟回复</b>}
     <p dir="auto" className="message-text">{message.sessions ? message.text.split('\n',1)[0] : message.text}{loading && <span className="writing">•••</span>}</p>
     {!loading && (message.sessions || message.focusDays) && <FocusBreakdown message={message}/>}
     {message.stopped && <small>已停止生成</small>}
@@ -170,6 +166,7 @@ function MessageRow({ message, input, index }: { message: Message; input: InputR
   </article>
 }
 export function AssistantView() {
+  const sample = Boolean(useStudy())
   const { chat, open, d, panel, route } = usePreview()
   const input = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -186,7 +183,16 @@ export function AssistantView() {
     if (el.selectionEnd === el.value.length) el.scrollTop = el.scrollHeight
   }, [current.draft, route, above])
   useLayoutEffect(() => {
-    if (mode && mode.id !== previousMode.current && panel === null && document.activeElement?.closest('.phone')?.getAttribute('data-route') === route) {
+    const field = input.current
+    if (!field || !sample) return
+    const resize = new ResizeObserver(() => {
+      if (field.selectionStart === field.value.length) field.scrollTop = field.scrollHeight
+    })
+    resize.observe(field)
+    return () => resize.disconnect()
+  }, [sample])
+  useLayoutEffect(() => {
+    if (mode && mode.id !== previousMode.current && panel === null && document.activeElement?.closest('.phone') === input.current?.closest('.phone')) {
       input.current?.focus({ preventScroll: true })
     }
     previousMode.current = mode?.id
@@ -204,31 +210,31 @@ export function AssistantView() {
     if (!follow.current || !node || !last || node.contains(document.activeElement)) return
     node.scrollTop = node.scrollHeight
   }, [last, current.messages, current.draft, mode])
-  const placeholders: Record<string,string> = { 'quick-capture':'说说要加的任务或喝水量…', 'local-recall':'回看近 7 天，或输入问题…',
-    'weekly-reflection':'回顾这 7 天，或直接发送…', 'daily-checkin':'查看这一天的记录…' }
-  return <div className={'assistant assistant-' + route} data-empty={!current.messages.length}>
+  return <div className={'assistant assistant-' + (sample ? 'sample' : route)} data-empty={!current.messages.length}>
     <header className="chat-header">
-      <Tool icon="history" label="对话列表" disabled={busy} onClick={() => open('sessions')}/>
+      {sample ? <button className="tool" aria-label="对话列表" disabled={busy} onClick={() => open('sessions')}><Glyph name="quiet"/></button> :
+        <Tool icon="history" label="对话列表" disabled={busy} onClick={() => open('sessions')}/>}
       <h1>{current.messages.length ? current.title : 'AI 助手'}</h1>
       <Tool icon="file-plus" label="新对话" disabled={busy} onClick={() => { chat.create(); input.current?.focus() }}/>
     </header>
     <div className="chat-info"><button aria-label="选择日期" onClick={() => open('date')}><Icon name="calendar" size={15}/>{formatDate(d.date)}<Icon name="chevron-down" size={14}/></button>
-      <button onClick={() => open('info')}><Icon name="info" size={15}/>本地演示 · 未连接模型</button></div>
+      <small>本地模拟</small></div>
     <div className="chat-log" ref={log} role="log" aria-label="对话消息" onScroll={event => {
       const node = event.currentTarget
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36
       setAbove(!follow.current)
     }}>
-      {!current.messages.length ? <Start input={input}/> : current.messages.map((message, index) =>
+      {!current.messages.length ? (sample ? <StartConversation input={input}/> : <Start input={input}/>) : current.messages.map((message, index) =>
         <MessageRow key={message.id} message={message} input={input} index={index}/>
       )}
     </div>
     <form className="compose" onSubmit={event => { event.preventDefault(); chat.send() }}>
       {mode && <button type="button" className="mode-chip" onClick={() => chat.setMode()} aria-label={'取消' + mode.label}>{mode.label}<Icon name="close" size={14}/></button>}
       <div className="compose-line">
-        <Tool icon="plus" label="快捷模式" onClick={() => open('modes')}>快捷模式</Tool>
+        {sample ? <button type="button" className="tool" aria-label="快捷模式" onClick={() => open('modes')}><Glyph name="add"/></button> :
+          <Tool icon="plus" label="快捷模式" onClick={() => open('modes')}/>}
         <textarea ref={input} aria-label="消息输入框" rows={1} enterKeyHint="send" value={current.draft}
-          onChange={e => chat.setDraft(e.target.value)} placeholder={mode ? placeholders[mode.id] : '发消息给青竹…'}
+          onChange={e => chat.setDraft(e.target.value)}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Backspace' && !current.draft) chat.setMode()
@@ -240,7 +246,7 @@ export function AssistantView() {
           if (node) { follow.current = true; node.scrollTop = node.scrollHeight; setAbove(false) }
         }}/>}
         {busy ? <Tool icon="stop" className="send" label="停止生成" onClick={chat.stop}/> :
-          <button type="submit" className="send" aria-label="发送" disabled={!chat.canSend} onMouseDown={e => e.preventDefault()}><Icon name="arrow-up" size={22}/></button>}
+          <button type="submit" className="send" aria-label="发送" disabled={!chat.canSend} onMouseDown={e => e.preventDefault()}>{sample ? <Glyph name="send"/> : <Icon name="arrow-up" size={22}/>}</button>}
       </div>
     </form>
   </div>

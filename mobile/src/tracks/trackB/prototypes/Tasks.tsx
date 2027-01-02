@@ -51,7 +51,7 @@ export function TasksPage() {
   return <><SubHeader title="任务管理"/><div className={'content tasks tasks-' + route}>
     <div className="segment view-switch"><button aria-pressed={!matrix} onClick={() => switchMatrix(false)}><Icon name="checklist"/>清单</button>
       <button aria-pressed={matrix} onClick={() => switchMatrix(true)}><Icon name="grid" size={18}/>四象限</button></div>
-    <div className="line-title"><h2>{d.date === anchor ? '今日任务' : '当日任务'} <small>{d.stats.completion}</small></h2>
+    <div className="line-title"><h2>{d.date === anchor ? '今日任务' : '当日任务'}{d.tasks.length > 0 && <small>{d.stats.completion}</small>}</h2>
       <button className="filter" aria-pressed={pending} onClick={() => setPending(!pending)}><Icon name="filter" size={15}/>{pending ? '未完成' : '全部'}</button>
       <Tool className="solid-small" icon="plus" label="新建任务" onClick={() => open('task')}>新建</Tool>
     </div>
@@ -62,7 +62,7 @@ export function TasksPage() {
           return <button key={q} className="matrix-sector" data-q={q} aria-pressed={activeQuadrant === q}
             onClick={() => selectQuadrant(q)}>
             <span>{getQuadrantLabel(q)}</span><strong>{rows.length}</strong>
-            <small>{rows[0]?.title ?? '暂无任务'}</small>
+            {rows.length > 0 && <small>{rows[0].title}</small>}
           </button>
         })}
       </div>
@@ -90,25 +90,27 @@ export function TaskForm() {
     e.preventDefault()
     if (!invalid && task.title.trim()) edit({ type: 'saveTask', task })
   }}>
-    <label>任务名称<input required aria-label="任务名称" placeholder="要做什么？" value={task.title} maxLength={160}
-      onChange={e => update({ title: e.target.value })}/></label>
-    {task.description && <p className="field-note">{task.description}</p>}
-    {task.occurrenceMeta && <p className="field-note"><Icon name="repeat" size={16}/>只调整这一天的安排</p>}
-    <div className="field-pair">
-      <label>开始时间<input type="time" value={task.startTime ?? ''} onChange={e => update({ startTime: e.target.value || undefined })}/></label>
-      <label>结束时间<input type="time" value={task.endTime ?? ''} onChange={e => update({ endTime: e.target.value || undefined })}/></label>
+    <div className="entry-fields">
+      <label>任务名称<input required aria-label="任务名称" value={task.title} maxLength={160}
+        onChange={e => update({ title: e.target.value })}/></label>
+      {task.description && <p className="field-note">{task.description}</p>}
+      {task.occurrenceMeta && <p className="field-note"><Icon name="repeat" size={16}/>只调整这一天的安排</p>}
+      <div className="field-pair">
+        <label>开始时间<input type="time" value={task.startTime ?? ''} onChange={e => update({ startTime: e.target.value || undefined })}/></label>
+        <label>结束时间<input type="time" value={task.endTime ?? ''} onChange={e => update({ endTime: e.target.value || undefined })}/></label>
+      </div>
+      {invalid && <p role="alert">结束时间需晚于开始时间</p>}
+      <div className="field-pair">
+        <label>状态<select value={task.status} onChange={e => update({ status: e.target.value as TaskStatus })}>
+          {Object.entries(TASK_STATUSES).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}</select></label>
+        <label>场景<select value={task.scene ?? 'life'} onChange={e => update({ scene: e.target.value as TaskScene })}>
+          {Object.entries(TASK_SCENES).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}</select></label>
+      </div>
+      <fieldset><legend>四象限</legend><div className="choice-grid">{quadrants.map(q =>
+        <button type="button" key={q} data-q={q} aria-pressed={task.quadrant === q} onClick={() => update({ quadrant: q })}>
+          <i/>{getQuadrantLabel(q)}{task.quadrant === q && <Icon name="check" size={16}/>}
+        </button>)}</div></fieldset>
     </div>
-    {invalid && <p role="alert">结束时间需晚于开始时间</p>}
-    <div className="field-pair">
-      <label>状态<select value={task.status} onChange={e => update({ status: e.target.value as TaskStatus })}>
-        {Object.entries(TASK_STATUSES).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}</select></label>
-      <label>场景<select value={task.scene ?? 'life'} onChange={e => update({ scene: e.target.value as TaskScene })}>
-        {Object.entries(TASK_SCENES).map(([id, value]) => <option key={id} value={id}>{value.label}</option>)}</select></label>
-    </div>
-    <fieldset><legend>四象限</legend><div className="choice-grid">{quadrants.map(q =>
-      <button type="button" key={q} data-q={q} aria-pressed={task.quadrant === q} onClick={() => update({ quadrant: q })}>
-        <i/>{getQuadrantLabel(q)}{task.quadrant === q && <Icon name="check" size={16}/>}
-      </button>)}</div></fieldset>
     <div className="form-actions">
       {existing && d.date === anchor && <Tool icon="play" className="outlined" label="开始专注" onClick={() => focus({ title: existing.title, taskId: existing.id })}>专注</Tool>}
       <button disabled={!task.title.trim() || invalid} className="primary" type="submit"><Icon name="check"/>保存任务</button>

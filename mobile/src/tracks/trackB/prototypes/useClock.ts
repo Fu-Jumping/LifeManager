@@ -7,7 +7,7 @@ export type Subject = { title: string; taskId?: string; habitId?: string }
 export const modeNames = { stopwatch:'正计时', pomodoro:'番茄钟', custom:'自定义倒计时' }
 export type FocusMode = keyof typeof modeNames
 export type Clock = ReturnType<typeof useClock>
-const initial: Subject = { title:'自由专注' }
+const initial: Subject = { title:'' }
 const origin = parseHourMinute(demoTime)!.totalMinutes
 
 // One in-memory timer follows the preview across tabs. The demo's wall clock starts at 13:30.
@@ -54,11 +54,14 @@ export function useClock() {
     setElapsed(Math.min(length ? length * 60 : Infinity,Math.floor(total / 1000)))
     setStarted(null)
   }
-  function toggle() {
-    if (!valid || complete) return
+  function toggle(selection: Subject = subject) {
+    if (!valid || complete || !selection.title.trim()) return
     if (running) pause()
     else {
-      if (!active) setStartMinute(cursor)
+      if (!active) {
+        setSubject(selection)
+        setStartMinute(cursor)
+      }
       setStarted(performance.now())
     }
   }

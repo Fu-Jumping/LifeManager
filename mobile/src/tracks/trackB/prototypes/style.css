@@ -34,7 +34,7 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
   --wash:#f0f1eb; --accent:#265d49; --on:#fff; --pressed:#e2eee4; --bar:#fbfbf9;
   --chip:#ebece8; --edge:22px; --warn:#934620; --water:#337486; --edge-ink:#949e95;
   --mask:rgba(21,25,22,.25); --surface:#fff; --bark:#253a32; --timer:#e9f1dc;
-  height:100vh; height:var(--visible-height,100dvh); display:grid; grid-template-rows:auto minmax(0,1fr);
+  height:100vh; height:min(100dvh,var(--visible-height,100dvh)); display:grid; grid-template-rows:auto minmax(0,1fr);
   background:var(--ground); color:var(--ink); font-size:15px; font-variant-numeric:tabular-nums;
 }
 .studio[data-dark=true] {
@@ -51,7 +51,6 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
 .brand,.tools,.switcher { display:flex; align-items:center }
 .brand { font-size:20px; font-weight:650; letter-spacing:.032em; gap:8px }
 .brand-logo { display:inline-block; flex:none; width:32px; height:32px; background:url('../../../../../src/assets/logo-128.webp') center / contain no-repeat }
-.brand span:last-child { font-weight:450; font-size:14px; padding-left:16px; margin-left:7px; border-left:1px solid var(--line); color:var(--muted) }
 .switcher { background:var(--chip); border-radius:12px; padding:3px; gap:2px }
 .switcher button { font-size:14px; font-weight:550; min-width:99px; border-radius:9px; gap:9px; color:var(--muted); min-height:38px }
 .switcher b,.caption span { font:600 12px var(--digits); display:grid; place-items:center; width:19px; height:19px; border-radius:5px; background:var(--bar); color:var(--ink) }
@@ -62,16 +61,20 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
 .tools .tool { font-size:14px; gap:7px; border:1px solid var(--line); border-radius:11px; padding:0 14px; min-height:38px }
 .tools .tool .icon { width:18px; height:18px }
 .tools .restore { border-color:transparent; color:var(--muted); padding-inline:6px }
+.studio-reset { margin:auto; width:min(340px,90vw); padding:24px; border:0; border-radius:24px; background:var(--surface); color:var(--ink) }
+.studio-reset::backdrop { background:var(--mask) }
+.studio-reset p { color:var(--muted); line-height:1.65; margin:10px 0 24px }
+.studio-reset button { border-radius:100px }
 .stage {
   display:flex; justify-content:center; align-items:center; gap:clamp(23px,3.3vw,82px); padding:16px 0;
-  --frame-h:min(858px,calc(var(--visible-height,100dvh) - 100px));
+  --frame-h:min(884px,calc(var(--visible-height,100dvh) - 100px));
 }
-.stage.together { --frame-h:min(858px,calc(var(--visible-height,100dvh) - 138px)) }
+.stage.together { --frame-h:min(884px,calc(var(--visible-height,100dvh) - 138px)) }
 .device { display:flex; flex-direction:column; align-items:center; gap:8px }
 .caption { gap:9px; border-radius:10px; padding:0 14px; font-size:14px; font-weight:600; min-height:34px }
 .caption .icon { width:14px; height:14px; color:var(--muted) }
 .phone {
-  --frame-w:clamp(353px,calc(var(--frame-h) * .51),402px); --status:36px; --nav:72px;
+  --frame-w:clamp(320px,calc(var(--frame-h) * .455),402px); --status:36px; --nav:72px;
   width:var(--frame-w); height:var(--frame-h); flex:none; display:flex; isolation:isolate; position:relative; container-type:size;
   overflow:hidden; background:var(--paper); border-radius:45px; border:6px solid #222524;
   box-shadow:0 0 0 1px #747977,0 0 0 2px #b8bab5,0 0 0 3px #828582,0 19px 35px -13px #151c1a32,0 4px 10px #171f191a;
@@ -88,12 +91,17 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
 .scroller { flex:1; scroll-padding-block:60px 88px; overflow-x:hidden }
 .tabbar {
   display:flex; align-items:stretch; flex:none; position:relative; z-index:2; padding:4px 8px 15px;
-  background:var(--paper); border-top:1px solid var(--line); min-height:var(--nav);
+  background:var(--paper); min-height:var(--nav); box-shadow:0 -7px 22px -18px color-mix(in srgb,var(--ink) 32%,transparent);
 }
-.tabbar button { flex:1; font-size:11.5px; color:var(--muted); font-weight:500; flex-direction:column; gap:2px; border-radius:11px; min-height:48px }
-.tabbar button span { display:grid; place-items:center; min-height:26px; width:44px; border-radius:16px }
+.tabbar button { flex:1; font-size:11px; color:var(--muted); font-weight:500; flex-direction:column; gap:2px; border-radius:14px; min-height:48px; position:relative; transition:transform .14s ease,color .18s ease }
+.tabbar button span { display:grid; place-items:center; min-height:30px; width:48px; border-radius:18px; transition:background .18s ease,box-shadow .18s ease,transform .14s ease }
 .tabbar [aria-current] { color:var(--accent); font-weight:700 }
 .tabbar [aria-current] span { background:var(--pressed) }
+.tabbar .tab-ai { z-index:1; gap:0; overflow:visible; }
+.tabbar .tab-ai span { width:52px; min-height:52px; margin-top:-13px; border-radius:50%; color:var(--accent); background:var(--surface); box-shadow:0 7px 17px -10px color-mix(in srgb,var(--ink) 58%,transparent),inset 0 0 0 1px color-mix(in srgb,var(--accent) 18%,transparent) }
+.tabbar .tab-ai[aria-current] span { color:var(--on); background:var(--accent); box-shadow:0 8px 17px -9px color-mix(in srgb,var(--accent) 68%,transparent),inset 0 1px color-mix(in srgb,var(--paper) 36%,transparent); transform:translateY(-2px) }
+.tabbar button:active { transform:scale(.94) }
+.tabbar .tab-ai:active { transform:translateY(-10px) scale(.94) }
 .tabbar::after { content:''; position:absolute; width:30%; bottom:6px; height:4px; left:35%; background:var(--ink); border-radius:5px; opacity:.83 }
 .content { padding:16px var(--edge) 30px }
 .simple-title,.hero-title,.subhead,.sheet-title,.line-title,.history-heading { display:flex; align-items:center; gap:8px }
@@ -139,6 +147,9 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
 @container (max-height:680px) {
   .status { height:30px; padding-top:4px }
   .tabbar { min-height:64px; padding-block:2px 12px }
+  .tabbar .tab-ai span { width:44px; min-height:44px; margin-top:-8px }
+  .tabbar .tab-ai[aria-current] span { transform:translateY(-1px) }
+  .tabbar .tab-ai:active { transform:translateY(-7px) scale(.94) }
   .tabbar::after { bottom:4px }
 }
 @container (max-width:355px) {
@@ -147,7 +158,7 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
   .subhead h1 { font-size:19px }
 }
 @media (max-width:900px) {
-  .brand span:last-child,.tools .tool span { display:none }
+  .tools .tool span { display:none }
   .tools .tool { padding:0; border:0 }
 }
 @media (max-width:620px) {
@@ -166,11 +177,31 @@ h2 small { margin-left:5px; font-family:var(--sans); letter-spacing:0 }
   [data-keyboard] .toolbar,[data-keyboard] .tabbar { display:none }
   [data-keyboard] .stage { grid-row:1/-1 }
 }
+@media (max-width:620px), (max-width:1040px) and (max-height:540px) {
+  .studio[data-direct] .toolbar { display:none }
+  .studio[data-direct] .stage { grid-row:1/-1; padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left) }
+}
 @media (max-height:540px) and (min-width:621px) {
   .status { display:none }
   .stage { padding:4px 0; --frame-h:calc(var(--visible-height,100dvh) - 76px) }
   .stage.together { --frame-h:calc(var(--visible-height,100dvh) - 114px) }
   .phone { --frame-w:405px; border-radius:22px }
+}
+/* Keep a 390 × 872 screen inside the 6px rim, even on short desktop windows. */
+@media (min-width:621px) {
+  @supports (zoom:calc(1px / 1px)) {
+    .stage.together { --frame-h:min(884px,calc(100dvh - 138px),calc((100vw - 130px) * 884 / 1206)) }
+    .studio { height:100dvh }
+    .stage { --frame-h:min(884px,calc(100dvh - 100px)) }
+    .stage .phone { width:402px; height:884px; zoom:calc(var(--frame-h) / 884px) }
+    /* Preserve a usable primary action when three tall phones are scaled down. */
+    @media (min-width:1041px), (min-height:541px) {
+      .stage:not([data-sideways]) .phone :is(.timer-actions,.clock-main) button {
+        --preview-target:clamp(52px,calc(45px * (884px / var(--frame-h))),74px);
+        min-height:var(--preview-target); min-width:var(--preview-target);
+      }
+    }
+  }
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important }

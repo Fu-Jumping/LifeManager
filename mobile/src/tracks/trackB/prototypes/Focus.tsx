@@ -2,6 +2,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { anchor, day, duration, formatDate } from './model'
 import { Icon, Tool, usePreview } from './ui'
+import { useStudy } from './study/study'
+import { ObjectIcon } from './study/Samples'
 import { modeNames, type FocusMode, type Subject } from './useClock'
 
 export function FocusHistory() {
@@ -52,7 +54,7 @@ function Timer() {
       {active && <b>{subject.title}</b>}
     </div>
     <div className="timer-actions">
-      {!complete && <button className="primary" disabled={!valid} onClick={clock.toggle}>
+      {!complete && <button className="primary" disabled={!valid} onClick={() => subject.title ? clock.toggle() : open('subject')}>
         <Icon name={running ? 'pause' : 'play'} size={19}/>{running ? '暂停' : active ? '继续专注' : '开始专注'}</button>}
       {active && <button className={complete ? 'primary' : 'finish'} onClick={() => { clock.pause(); open('finish') }}>
         <Icon name="stop" size={18}/>{complete ? '结束并核对' : '结束本次'}</button>}
@@ -65,7 +67,7 @@ function SubjectPicker() {
   const { subject } = clock
   return <button className="choose-subject" aria-label="选择专注内容" onClick={() => open('subject')}>
     <Icon name={subject.taskId ? 'checklist' : subject.habitId ? 'leaf' : 'focus-indicator'}/>
-    <span><small>专注内容</small><b>{subject.title}</b></span><Icon name="chevron-down" size={17}/>
+    <span>{subject.title && <small>专注内容</small>}<b>{subject.title || '选择专注内容'}</b></span><Icon name="chevron-down" size={17}/>
   </button>
 }
 export function FocusPage() {
@@ -92,24 +94,37 @@ export function FocusPage() {
 export function SubjectList() {
   const { db, clock, open } = usePreview()
   const d = day(db,anchor)
-  const [title, setTitle] = useState(clock.subject.taskId || clock.subject.habitId || clock.subject.title === '自由专注' ? '' : clock.subject.title)
+  const [title, setTitle] = useState('')
+  const query = title.trim()
   function choose(item:Subject) { clock.setSubject(item); open(null) }
-  const items:Subject[] = [{title:'自由专注'}, ...d.pending.map(task => ({title:task.title,taskId:task.id})),
+  const items:Subject[] = [...d.pending.map(task => ({title:task.title,taskId:task.id})),
     ...d.habits.map(habit => ({title:habit.title,habitId:habit.id}))]
-  return <div className="entry subjects"><form onSubmit={e => { e.preventDefault(); if (title.trim()) choose({title:title.trim()}) }}>
-    <input placeholder="自定义专注内容" aria-label="自定义专注内容" value={title} maxLength={100} onChange={e => setTitle(e.target.value)}/>
-    <button className="solid-small" disabled={!title.trim()}><Icon name="check"/>选用</button></form>
-    <div className="menu-list">{items.map(item => <button key={item.habitId ?? item.taskId ?? 'free'}
-      aria-pressed={item.title === clock.subject.title && item.taskId === clock.subject.taskId && item.habitId === clock.subject.habitId} onClick={() => choose(item)}>
-      <Icon name={item.taskId ? 'checklist' : item.habitId ? 'leaf' : 'focus-indicator'}/>{item.title}
-      <small>{item.taskId ? '任务' : item.habitId ? '习惯' : '自定义'}</small><Icon name="chevron-right"/>
+  const matches = items.filter(item => item.title.toLowerCase().includes(query.toLowerCase()))
+  const tasks = matches.filter(item=>!!item.taskId)
+  const habits = matches.filter(item=>!!item.habitId)
+  const selected = (item:Subject) => item.title === clock.subject.title && item.taskId === clock.subject.taskId && item.habitId === clock.subject.habitId
+  const rows = (group:Subject[], kind:'任务'|'习惯') => <div className="subject-group">
+    <h3><Icon name={kind==='任务'?'checklist':'leaf'}/>{kind}<small>{group.length}</small></h3>
+    <div className="subject-list">{group.map(item=><button key={item.habitId ?? item.taskId} className="subject-choice"
+      aria-pressed={selected(item)} onClick={()=>choose(item)}>
+      <Icon name={kind==='任务'?'checklist':'leaf'}/><span>{item.title}</span><small>{kind}</small>
+      {selected(item)?<Icon name="check"/>:<Icon name="chevron-right"/>}
     </button>)}</div></div>
+  return <div className="entry subjects"><form onSubmit={e => {
+    e.preventDefault()
+    if (query) choose(items.find(item => item.title === query) ?? {title:query})
+  }}>
+    <label>任务、习惯或自定义主题<input aria-label="自定义专注内容" value={title} maxLength={120} onChange={e => setTitle(e.target.value)}/></label>
+    <button className="solid-small" disabled={!query}><Icon name="check"/>选用</button></form>
+    {tasks.length>0&&rows(tasks,'任务')}{habits.length>0&&rows(habits,'习惯')}</div>
 }
 export function FinishFocus() {
   const { clock, edit, open } = usePreview()
+  const study = useStudy()
   return <div className="entry finish-focus-sheet">
+    {study && <div className="end-scene"><ObjectIcon kind="focus"/><strong>{clock.minutes ? clock.minutes+' 分钟' : clock.elapsed+' 秒'}</strong></div>}
     <h3>{clock.subject.title}</h3>
-    <p>{clock.minutes ? formatDate(anchor) + ' · ' + clock.startTime + ' – ' + clock.endTime + ' · ' + clock.minutes + ' 分钟' : '还未满 1 分钟，结束后不会新增专注记录。'}</p>
+    <p>{clock.minutes ? formatDate(anchor) + ' · ' + clock.startTime + ' – ' + clock.endTime + (study ? '' : ' · ' + clock.minutes + ' 分钟') : '还未满 1 分钟，结束后不会新增专注记录。'}</p>
     <div className="form-actions">
       <Tool icon="arrow-left" className="outlined" label="返回时钟" onClick={() => open(null)}>返回时钟</Tool>
       <button className="primary" onClick={() => {

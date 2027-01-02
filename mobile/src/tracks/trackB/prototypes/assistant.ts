@@ -74,25 +74,26 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
   const readOnly = mode === 'local-recall' || mode === 'weekly-reflection' || mode === 'daily-checkin'
   const water = /[喝饮补].{0,12}水|水量|饮水|水喝/.test(text.replace(/\s+/g,''))
   const amount = text.normalize('NFKC').match(/(?<![-−.\d])(\d{1,6})\s*(?:毫升|ml)/i)
+    ?? (last === 'askAmount' ? text.normalize('NFKC').match(/^(\d{1,6})$/) : null)
   const follow = /^(那|再看|换成|然后|还有|前天|昨天|昨日|明天|今日|今天|明日|这天|上[一周]|比|\d+月)/.test(text)
   const reply = (topic: Topic, value: string, source: string): Reply => ({ date, topic, text: value, evidence: label + ' · ' + source })
   if (/没喝|并未|不想|不打算|不添加|不记录|删除|清空|移除|重置|(?:帮我)?撤[销回]|改成|修改|批量|取消任务|改期|不要|不用|不需要|别记|别加|别创/.test(text)) {
-    return { date, text: '这次演示不会按文字改动已有记录。可以打开对应记录编辑，或在已完成的操作下点“撤销”。' }
+    return { date, text: '未修改任何记录。' }
   }
   if (!readOnly && !question) {
     const task = text.match(/(?:新建|创建|添加|新增|加一个|加个|记一?个?|安排)(?:一[个项条]|个)?(?:待办|任务|计划)[\s：:，,为]*([\s\S]*)/)
       ?? text.match(/^(?:待办|任务)[：:\s]+(.+)/)
     if (task || (last === 'askTask' && !water && !amount)) {
       const title = (task?.[1] ?? text).trim().replace(/^(?:明天|今天|后天|昨天)[，,\s]*/, '')
-      if (!title) return { date, topic: 'askTask', text: '这项任务叫什么？发来标题后，我会留给你确认。' }
-      return { date, text: '准备加到' + label + '的任务清单。确认前可以改标题和日期。',
+      if (!title) return { date, topic: 'askTask', text: '这项任务叫什么？' }
+      return { date, text: '要把这项任务加到' + label + '吗？',
         proposal: { type: 'task', date, title } }
     }
     if ((water && /喝了|喝过|记|加|补|\+|饮水|毫升|ml/i.test(text)) || (last === 'askAmount' && amount)) {
-      if (!amount) return { date, topic: 'askAmount', text: '这次喝了多少毫升？可以直接回“350 mL”。' }
+      if (!amount) return { date, topic: 'askAmount', text: '这次喝了多少毫升？' }
       const n = Number(amount[1])
       if (!n || n + d.water > MAX_WATER_AMOUNT_ML) return { date, text: '请核对这一笔的毫升数，单日总量不能超过 20,000 mL。' }
-      return { date, text: label + '已有 ' + d.water + ' mL 饮水记录。请核对这次要加的量。',
+      return { date, text: '要把这笔饮水记在' + label + '吗？',
         evidence: label + ' · 饮食与饮水', proposal: { type: 'water', date, amount: n } }
     }
   }
@@ -139,12 +140,24 @@ export function answer(db: DBData, selected: string, input: string, last?: Topic
       d.habits.map(h => '\n' + (d.checked(h) ? '已完成' : '未完成') + ' · ' + h.title).join(''), '习惯打卡')
     case 'course': return reply(topic, d.courses.length ? label + '的课表\n' + d.courses.map(c => c.startTime + '  ' + c.course.name + ' · ' + c.location).join('\n')
       : label + '没有课表安排。', '周历与课表')
-    case 'summary': return reply(topic, label + '完成了 ' + d.stats.completion + ' 项计划，专注 ' + d.minutes + ' 分钟。' +
-      '\n习惯打卡 ' + d.doneHabits + '/' + d.habits.length + '，' + (d.water ? '喝水 ' + d.water + ' mL。' : '还没有饮水记录。') +
-      (d.pending[0] ? '\n还没完成的有“' + d.pending[0].title + '”' + (d.pending.length > 1 ? '等 ' + d.pending.length + ' 项。' : '。') : ''), '每日总结')
+    case 'summary': {
+      const facts = [
+        d.tasks.length && '完成计划 ' + d.stats.completion,
+        d.minutes && '专注 ' + d.minutes + ' 分钟',
+        d.habits.length && '习惯打卡 ' + d.doneHabits + '/' + d.habits.length,
+        d.water && '喝水 ' + d.water + ' mL',
+        d.dietRecords.length && '记录了 ' + d.dietRecords.length + ' 餐',
+        d.sleepMinutes && '夜间睡眠 ' + duration(d.sleepMinutes),
+        d.napMinutes && '午睡 ' + duration(d.napMinutes),
+        d.stats.words && '日记 ' + d.stats.words + ' 字',
+      ].filter(Boolean)
+      if (!facts.length) return reply(topic, label + '没有可汇总的记录。', '每日总结')
+      return reply(topic, label + '，' + facts.join('，') + '。' +
+        (d.pending[0] ? '\n还没完成的有“' + d.pending[0].title + '”' + (d.pending.length > 1 ? '等 ' + d.pending.length + ' 项。' : '。') : ''), '每日总结')
+    }
     default: return { date, text: /^(你好|嗨|哈[啰喽]|hi|hello)/i.test(text) ?
-      '你好。想翻哪天的记录？可以问我任务、专注或睡眠，也可以告诉我刚喝了多少水。' :
-      '本地演示只会查这份样本里的记录，或帮你准备一笔饮水、一项任务。这个问题暂时答不了。' }
+      '你好！' :
+      '根据现有记录，我无法回答这个问题。' }
   }
 }
 

@@ -1,35 +1,31 @@
 /* One continuous transcript. Only the sender and an editable proposal need a separate surface. */
 .assistant { flex:1; min-height:0; display:flex; flex-direction:column; position:relative; isolation:isolate }
-.chat-header,.chat-info,.mode-shortcuts,.byline,.evidence,.msg-tools,.action-card > div:first-child,.session-row,.compose-line { display:flex; align-items:center }
+.chat-header,.chat-info,.mode-shortcuts,.evidence,.msg-tools,.action-card > div:first-child,.session-row,.compose-line { display:flex; align-items:center }
 .chat-header,.chat-info,.compose { flex:none }
 .chat-header { padding:7px 14px 0; gap:13px }
 .chat-header h1 { flex:1; text-align:center; font-size:19px; font-weight:600; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .chat-header .tool { color:var(--accent); background:var(--surface); box-shadow:var(--depth) }
 .chat-info { justify-content:center; gap:14px; margin:0 var(--edge) 3px }
 .chat-info button { font-size:13px; color:var(--muted); gap:5px; border-radius:10px }
-.chat-info button:last-child { color:var(--accent) }
+.chat-info small { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:var(--muted) }
+.chat-info small::before { content:''; width:5px; height:5px; border-radius:50%; background:var(--accent) }
 .chat-log { flex:1; padding:8px var(--edge) 24px; scroll-padding:15px; overflow-anchor:none }
 .chat-start { min-height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; padding:10px 0 34px; text-align:center; position:relative }
 .welcome { width:100% }
 .welcome-art { width:100%; display:flex; justify-content:center; flex:none; position:relative; margin-bottom:17px }
 .welcome-art .still { height:clamp(110px,22cqh,187px); width:auto; filter:drop-shadow(0 11px 10px #52402318) }
-.phone .chat-start h2 { font-size:clamp(21px,6cqw,26px); line-height:1.5 }
 .chat-start p { color:var(--muted); font-size:14px; line-height:1.75; margin:7px 0 23px }
 .mode-shortcuts { justify-content:center; gap:10px; flex-wrap:wrap }
 .mode-shortcuts button { background:var(--surface); color:var(--accent); border-radius:22px; padding:0 14px; font-size:14px; font-weight:550; box-shadow:var(--depth) }
 .mode-shortcuts [aria-pressed=true] { background:var(--accent); color:var(--on) }
 .assistant-竹笺[data-empty=true]::before { content:""; position:absolute; inset:0; z-index:-1; background:url('./assets/landscape.jpg') center 82% / 100% auto no-repeat; mix-blend-mode:multiply; opacity:.19; mask-image:linear-gradient(0deg,#000,transparent 55%) }
 [data-dark=true] .assistant-竹笺[data-empty=true]::before { mix-blend-mode:luminosity; opacity:.12 }
-.phone .assistant-竹笺 .chat-start h2 { font-size:26px }
 .assistant-刻度 .chat-start { align-items:stretch; text-align:left; padding:8px 2px 20px }
-.assistant-刻度 .welcome { display:grid; grid-template-columns:1fr 28%; align-items:end; column-gap:6px; margin-bottom:16px }
-.assistant-刻度 .welcome p { align-self:start; margin-bottom:0; font-size:13px }
-.assistant-刻度 .welcome-art { grid-area:1/2/3/3; margin:0; align-self:center }
-.assistant-刻度 .welcome-art .still { width:100%; height:auto }
+.assistant-刻度 .welcome-art .still { max-height:138px }
 .assistant-刻度 .mode-shortcuts { display:grid; grid-template-columns:minmax(0,1fr); gap:4px }
 .assistant-刻度 .mode-shortcuts button { background:none; box-shadow:none; border-radius:13px; min-height:64px; padding:0 6px; justify-content:start; text-align:left; gap:10px; font-size:16px; color:var(--ink) }
 .assistant-刻度 .mode-shortcuts button .icon:first-child { height:40px; width:40px; padding:9px; border-radius:50%; color:var(--accent); background:var(--pressed) }
-.assistant-刻度 .mode-shortcuts button small { margin-left:auto; text-align:right }
+.assistant-刻度 .mode-shortcuts button .icon:last-child { margin-left:auto; color:var(--muted) }
 .assistant-刻度 .mode-shortcuts [aria-pressed=true] { color:var(--accent); background:var(--pressed) }
 .assistant-刻度 .mode-shortcuts [aria-pressed=true] .icon:first-child { color:var(--on); background:var(--accent) }
 .assistant-拾光[data-empty=true] .chat-log { padding-top:0 }
@@ -53,8 +49,6 @@
 .outgoing .message-text { grid-column:2; background:var(--pressed); color:var(--ink); padding:11px 16px; border-radius:20px 20px 5px 20px }
 .assistant-刻度 .outgoing .message-text { color:var(--on); background:var(--accent); border-radius:16px 16px 4px 16px }
 .assistant-竹笺 .message-text { line-height:1.9 }
-.byline { color:var(--muted); font-size:13px; margin-bottom:8px; gap:7px; font-weight:550 }
-.byline .brand-logo { width:21px; height:21px }
 .incoming:has(.reply-sessions) .message-text { font:600 18px/1.6 var(--title); margin-bottom:7px }
 .reply-sessions button { display:grid; grid-template-columns:auto 1fr auto; width:100%; gap:5px 12px; min-height:46px; text-align:left; padding-block:6px; border-radius:8px }
 .reply-time,.reply-duration { display:flex; align-items:center; gap:3px; font:500 14px/1.45 var(--numbers); color:var(--muted) }
@@ -99,10 +93,9 @@
 .compose { position:relative; margin:0 13px 13px; padding:10px 9px 9px; background:var(--surface); border-radius:24px; box-shadow:0 0 0 1px #776c5317,0 7px 26px -8px #33281d2a }
 [data-dark=true] .compose { box-shadow:0 0 0 1px var(--line),0 7px 25px -8px #0d0c0b80 }
 .compose:focus-within { box-shadow:0 0 0 1.5px var(--edge-ink),0 8px 16px -8px #2418082a }
-.compose-line { display:grid; grid-template-columns:1fr auto; align-items:end; gap:4px }
-.compose-line textarea { order:-1; grid-column:1/-1; padding:5px 10px; line-height:1.5; width:100%; resize:none; min-height:39px; max-height:110px; outline:none; color:var(--ink) }
-.compose-line textarea::placeholder { color:var(--muted) }
-.compose-line > .tool:first-child { justify-self:start; border-radius:20px; padding:0 12px; background:var(--wash); color:var(--ink); font-size:14px }
+.compose-line { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:4px }
+.compose-line textarea { padding:10px 5px; font-size:16px; line-height:1.5; width:100%; resize:none; min-height:44px; max-height:110px; outline:none; color:var(--ink) }
+.compose-line > .tool:first-child { width:44px; padding:0; background:var(--wash); color:var(--ink) }
 .compose-line .icon { width:19px }
 .compose-line .send { border-radius:50%; background:var(--accent); color:var(--on); width:45px; height:45px; box-shadow:inset 0 1px #ffffff30 }
 .compose-line .send .icon { width:22px }
@@ -118,13 +111,13 @@
 .action-card form > :not(label) { grid-column:1/-1 }
 .action-card[data-water=true] form > label input { padding-inline:8px }
 .action-card form p {margin:0}
-.assistant[data-empty=false] .compose-line { grid-template-columns:auto minmax(0,1fr) auto; align-items:center }
-.assistant[data-empty=false] .compose textarea { grid-column:auto; order:0; padding:7px 4px }
-.assistant[data-empty=false] .compose-line > .tool:first-child { width:44px; font-size:0; gap:0 }
 .action-card p { line-height:1.55; margin:9px 0 }
 .action-card .form-actions .primary,.action-card .form-actions .outlined { padding-inline:8px; font-size:14px }
 .action-card[data-action=undone],.action-card[data-action=cancelled] { background:var(--wash); box-shadow:none }
 .action-card[data-action=undone] p,.action-card[data-action=cancelled] p { color:var(--muted); text-decoration:line-through }
+.session-search { position:relative }
+.session-search .icon { position:absolute; color:var(--muted); left:15px; top:50%; transform:translateY(-50%); pointer-events:none }
+.sheet .session-search input[type=search] { padding-left:44px; border-radius:30px }
 .session-row { gap:6px; margin-bottom:6px }
 .session-row > button:first-child { display:grid; flex:1; text-align:left; grid-template-columns:minmax(0,1fr); gap:5px; padding:13px 11px; border-radius:12px }
 .session-row > button:first-child > * { text-overflow:ellipsis; white-space:nowrap; overflow:hidden }
@@ -137,9 +130,6 @@
   .chat-start { padding-block:4px }
   .welcome-art .still {height:105px}
   .compose { margin-bottom:8px; padding:6px }
-  .compose-line { grid-template-columns:auto minmax(0,1fr) auto }
-  .compose-line textarea { order:0; grid-column:auto; padding-inline:4px }
-  .compose-line > .tool:first-child { width:44px; font-size:0; gap:0 }
   .mode-shortcuts { gap:6px }
   .assistant-刻度 .mode-shortcuts button {min-height:49px}
   .chat-start .welcome-art .still {height:88px}
@@ -148,7 +138,6 @@
 }
 @container(max-width:355px) {
   .assistant-刻度 .mode-shortcuts button { font-size:14px; gap:6px }
-  .assistant-刻度 .mode-shortcuts button small { font-size:12px }
   .action-card { padding-inline:10px }
   .action-card[data-water=true] form { grid-template-columns:1fr 1.6fr }
   .mode-shortcuts button { padding:0 10px; font-size:13px }

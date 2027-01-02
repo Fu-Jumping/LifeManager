@@ -12,4 +12,7 @@ import './health.css'
 import './assistant.css'
 import './poster.css'
 
+import './study/study.css'
+import './study/ambient.css'
+
 createRoot(document.getElementById('root')).render(<App />)

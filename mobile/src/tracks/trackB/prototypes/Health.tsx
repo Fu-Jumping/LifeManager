@@ -24,21 +24,24 @@ export function Meal() {
     event.preventDefault()
     if (name.trim() && time) edit({ type:'meal', name, meal, time, id:existing?.id, tags, feeling:feeling ?? null, cost:cost ? Number(cost) : null })
   }}>
-    <div className="meal-types" role="group" aria-label="餐次">{(Object.keys(meals) as MealType[]).map(key =>
-      <button type="button" key={key} aria-pressed={meal === key} onClick={() => setMeal(key)}><Still kind={key}/>{meals[key]}</button>)}</div>
-    <label>食物名称<input placeholder="吃了什么？" aria-label="食物名称" required maxLength={100}
-      value={name} onChange={e => setName(e.target.value)}/></label>
-    <fieldset><legend>常吃列表</legend><div className="pills favorites">{db.dietFavorites?.filter(f => !f.deletedAt).map(f =>
-      <button type="button" key={f.id} aria-pressed={name === f.name} aria-label={'填入 ' + f.name}
-        onClick={() => { setName(f.name); feel(f.feeling); setTags(f.tags) }}><Icon name="star" size={15}/>{f.name}</button>)}</div></fieldset>
-    <div className="field-pair"><label>用餐时间<input type="time" required value={time} onChange={e => setTime(e.target.value)}/></label>
-      <label>花费（元）<input type="number" min="0" step="0.01" inputMode="decimal" value={cost} placeholder="选填" onChange={e => setCost(e.target.value)}/></label></div>
-    <label>餐后感受<select value={feeling ?? ''} onChange={e => feel(e.target.value as DietFeeling || undefined)}>
-      <option value="">未选择</option>{(['hungry','perfect','full','stuffed','greasy','light'] as const).map(key =>
-        <option key={key} value={key}>{FEELING_LABELS[key]}</option>)}</select></label>
-    <details><summary>饮食标签 <small>{tags.map(key => TAG_LABELS[key]).join('、') || '选填'}</small></summary>
-      <div className="pills">{(Object.keys(TAG_LABELS) as FoodSource[]).map(key => <button type="button" key={key} aria-pressed={tags.includes(key)}
-        onClick={() => setTags(tags.includes(key) ? tags.filter(t => t !== key) : [...tags,key])}>{TAG_LABELS[key]}</button>)}</div></details>
+    <div className="entry-fields">
+      <div className="meal-types" role="group" aria-label="餐次">{(Object.keys(meals) as MealType[]).map(key =>
+        <button type="button" key={key} aria-pressed={meal === key} onClick={() => setMeal(key)}><Still kind={key}/>{meals[key]}</button>)}</div>
+      <label>食物名称<input aria-label="食物名称" required maxLength={100}
+        value={name} onChange={e => setName(e.target.value)}/></label>
+      <fieldset><legend>常吃列表</legend><div className="pills favorites">{db.dietFavorites?.filter(f => !f.deletedAt).map(f =>
+        <button type="button" key={f.id} aria-pressed={name === f.name} aria-label={'填入 ' + f.name}
+          onClick={() => { setName(f.name); feel(f.feeling); setTags(f.tags) }}><Icon name="star" size={15}/>{f.name}</button>)}</div></fieldset>
+      <div className="field-pair"><label>用餐时间<input type="time" required value={time} onChange={e => setTime(e.target.value)}/></label>
+        <label>花费（元）<input type="number" min="0" step="0.01" inputMode="decimal" value={cost} onChange={e => setCost(e.target.value)}/></label></div>
+      <fieldset><legend>餐后感受</legend><div className="pills feelings">
+        {(['hungry','perfect','full','stuffed','greasy','light'] as const).map(key =>
+          <button type="button" key={key} aria-pressed={feeling === key} onClick={() => feel(feeling === key ? undefined : key)}>{FEELING_LABELS[key]}</button>)}
+      </div></fieldset>
+      <details><summary>饮食标签 {tags.length > 0 && <small>{tags.map(key => TAG_LABELS[key]).join('、')}</small>}</summary>
+        <div className="pills">{(Object.keys(TAG_LABELS) as FoodSource[]).map(key => <button type="button" key={key} aria-pressed={tags.includes(key)}
+          onClick={() => setTags(tags.includes(key) ? tags.filter(t => t !== key) : [...tags,key])}>{TAG_LABELS[key]}</button>)}</div></details>
+    </div>
     <button type="submit" className="primary" disabled={!name.trim() || !time}><Icon name="check"/>{existing ? '保存修改' : '记录一餐'}</button>
   </form>
 }
@@ -75,8 +78,8 @@ export function Water({ inline = false }: { inline?:boolean }) {
       <button disabled={!d.intakes.length} aria-label="撤回上一笔饮水" onClick={() => edit({type:'undoWater'})}><Icon name="undo" size={16}/>撤回</button></div>
     {inline ? <button className="intake-link" onClick={() => open('water')}>{d.intakes.length} 笔饮水 · 明细与目标<Icon name="chevron-right" size={15}/></button> : <>
       <form className="custom-amount" onSubmit={event => { event.preventDefault(); if (valid) edit({type:'water', amount:+amount}) }}>
-        <input type="number" required placeholder="自填饮水量（mL）" inputMode="numeric" min="1" max={MAX_WATER_AMOUNT_ML-d.water}
-          aria-label="饮水量" value={amount} onChange={e => change(e.target.value)}/>
+        <label>饮水量（mL）<input type="number" required inputMode="numeric" min="1" max={MAX_WATER_AMOUNT_ML-d.water}
+          aria-label="饮水量" value={amount} onChange={e => change(e.target.value)}/></label>
         <button className="solid-small" type="submit" disabled={!valid}><Icon name="plus"/>记一笔</button>
       </form>
       {amount && !valid && <p role="alert">请填正整数，单日累计最多 20,000 mL</p>}
@@ -128,42 +131,44 @@ export function Sleep() {
   const common = ['exercise','reading','caffeine','late_screen','late_snack','stress']
   const choices = SLEEP_TAGS.filter(t => all || common.includes(t.value) || tags.includes(t.value))
   return <div className="entry sleep-form">
-    <div className="sleep-stats"><div><span>{napOnly ? '午睡' : '净睡眠'} · {formatDate(d.date)}醒来</span>
-      <b>{napOnly ? duration(naps.reduce((sum,n) => sum+n.duration,0)) : net ? duration(net) : '请检查时间'}</b>
-      {!napOnly && <small>在床 {duration(minutes)}</small>}</div><Still kind="sleep"/></div>
-    {(!d.sleep || !d.sleepMinutes) && <div className="segment"><button aria-pressed={!napOnly} onClick={() => onlyNap(false)}>夜间睡眠</button>
-      <button aria-pressed={napOnly} onClick={() => onlyNap(true)}>只记午睡</button></div>}
-    {!napOnly && <>
-    <TimePicker label="入睡" value={bed} onChange={setBed}/><TimePicker label="醒来" value={wake} onChange={setWake}/></>}
-    <fieldset><legend>睡眠质量</legend><div className="segment quality-row">{QUALITY_OPTIONS.map(option =>
-      <button key={option.value} aria-pressed={quality === option.value} onClick={() => rate(option.value)}>{option.label}</button>)}</div></fieldset>
-    <fieldset><legend>起床精力</legend><div className="segment quality-row">{WAKE_ENERGY_OPTIONS.map(option =>
-      <button key={option.value} type="button" aria-pressed={wakeEnergy === option.value} onClick={() => setWakeEnergy(wakeEnergy === option.value ? undefined : option.value)}>{option.label}</button>)}</div></fieldset>
-    {!napOnly && <details><summary>入睡耗时与夜醒 <small>{latency && latency+' 分钟'} {awakenings && awakenings+' 次'}</small></summary>
-    <div className="field-pair">
-      <label>入睡耗时（分钟）<input type="number" aria-label="入睡耗时" min="0" max="360" step="1" inputMode="numeric" value={latency}
-        placeholder="选填" onChange={event => setLatency(event.target.value)}/></label>
-      <label>夜醒次数<input type="number" aria-label="夜醒次数" placeholder="选填" min="0" max="20" step="1" inputMode="numeric" value={awakenings}
-        onChange={event => setAwakenings(event.target.value)}/></label>
-    </div></details>}
-    <details><summary>影响因素 <small>{tags.map(v => SLEEP_TAGS.find(t => t.value === v)?.label ?? v).join('、') || '选填'}</small></summary><div className="pills">
-      {[...choices, ...tags.filter(v => !SLEEP_TAGS.some(t => t.value === v)).map(v => ({ label:v, value:v }))].map(({value,label}) =>
-        <button key={value} aria-pressed={tags.includes(value)} onClick={() => tag(tags.includes(value) ? tags.filter(t => t !== value) : [...tags, value])}>{label}</button>)}
-      <button onClick={() => expand(!all)}>{all ? '收起' : '更多'}<Icon name={all ? 'chevron-up' : 'chevron-down'} size={14}/></button>
-    </div></details>
-    <details className="nap-list" key={String(napOnly)} open={napOnly}><summary>午睡 <small>{naps.length ? naps.length + ' 段' : '选填'}</small></summary>
-      {naps.map((nap,index) => <div className="nap-item" key={nap.id}><div className="nap-row">
-        <label>开始<input type="time" aria-label={'午睡' + (index+1) + '开始时间'} value={nap.startTime}
-          onChange={event => setNaps(items => items.map(item => item.id === nap.id ? { ...item, startTime:event.target.value, duration:calculateDuration(event.target.value,item.endTime) } : item))}/></label>
-        <label>结束<input type="time" aria-label={'午睡' + (index+1) + '结束时间'} value={nap.endTime}
-          onChange={event => setNaps(items => items.map(item => item.id === nap.id ? { ...item, endTime:event.target.value, duration:calculateDuration(item.startTime,event.target.value) } : item))}/></label>
-        <Tool icon="close" label={'删除第' + (index+1) + '段午睡'} onClick={() => setNaps(items => items.filter(item => item.id !== nap.id))}/>
-      </div><label>午睡备注<input placeholder="选填" value={nap.note ?? ''} onChange={e => setNaps(items => items.map(item => item.id === nap.id ? {...item,note:e.target.value} : item))}/></label></div>)}
-      <Tool className="outlined" icon="plus" label="添加午睡" onClick={() => setNaps(items => [...items, {
-        id:'nap-' + crypto.randomUUID(), startTime:'13:00', endTime:'13:30', duration:30, source:'manual',
-      }])}>添加午睡</Tool>
-    </details>
-    <details><summary>备注 <small>{memo || '选填'}</small></summary><label><textarea aria-label="备注" maxLength={400} rows={3} value={memo} placeholder="选填" onChange={event => write(event.target.value)}/></label></details>
+    <div className="entry-fields">
+      <div className="sleep-stats"><div><span>{napOnly ? '午睡' : '净睡眠'}</span>
+        <b>{napOnly ? duration(naps.reduce((sum,n) => sum+n.duration,0)) : net ? duration(net) : '请检查时间'}</b>
+        {!napOnly && net !== minutes && <small>在床 {duration(minutes)}</small>}</div><Still kind="sleep"/></div>
+      {(!d.sleep || !d.sleepMinutes) && <div className="segment"><button aria-pressed={!napOnly} onClick={() => onlyNap(false)}>夜间睡眠</button>
+        <button aria-pressed={napOnly} onClick={() => onlyNap(true)}>只记午睡</button></div>}
+      {!napOnly && <>
+      <TimePicker label="入睡" value={bed} onChange={setBed}/><TimePicker label="醒来" value={wake} onChange={setWake}/></>}
+      <fieldset><legend>睡眠质量</legend><div className="segment quality-row">{QUALITY_OPTIONS.map(option =>
+        <button key={option.value} aria-pressed={quality === option.value} onClick={() => rate(option.value)}>{option.label}</button>)}</div></fieldset>
+      <fieldset><legend>起床精力</legend><div className="segment quality-row">{WAKE_ENERGY_OPTIONS.map(option =>
+        <button key={option.value} type="button" aria-pressed={wakeEnergy === option.value} onClick={() => setWakeEnergy(wakeEnergy === option.value ? undefined : option.value)}>{option.label}</button>)}</div></fieldset>
+      {!napOnly && <details><summary>入睡耗时与夜醒 <small>{latency && latency+' 分钟'} {awakenings && awakenings+' 次'}</small></summary>
+      <div className="field-pair">
+        <label>入睡耗时（分钟）<input type="number" aria-label="入睡耗时" min="0" max="360" step="1" inputMode="numeric" value={latency}
+          onChange={event => setLatency(event.target.value)}/></label>
+        <label>夜醒次数<input type="number" aria-label="夜醒次数" min="0" max="20" step="1" inputMode="numeric" value={awakenings}
+          onChange={event => setAwakenings(event.target.value)}/></label>
+      </div></details>}
+      <details><summary>影响因素 {tags.length > 0 && <small>{tags.map(v => SLEEP_TAGS.find(t => t.value === v)?.label ?? v).join('、')}</small>}</summary><div className="pills">
+        {[...choices, ...tags.filter(v => !SLEEP_TAGS.some(t => t.value === v)).map(v => ({ label:v, value:v }))].map(({value,label}) =>
+          <button key={value} aria-pressed={tags.includes(value)} onClick={() => tag(tags.includes(value) ? tags.filter(t => t !== value) : [...tags, value])}>{label}</button>)}
+        <button onClick={() => expand(!all)}>{all ? '收起' : '更多'}<Icon name={all ? 'chevron-up' : 'chevron-down'} size={14}/></button>
+      </div></details>
+      <details className="nap-list" key={String(napOnly)} open={napOnly}><summary>午睡 {naps.length > 0 && <small>{naps.length} 段</small>}</summary>
+        {naps.map((nap,index) => <div className="nap-item" key={nap.id}><div className="nap-row">
+          <label>开始<input type="time" aria-label={'午睡' + (index+1) + '开始时间'} value={nap.startTime}
+            onChange={event => setNaps(items => items.map(item => item.id === nap.id ? { ...item, startTime:event.target.value, duration:calculateDuration(event.target.value,item.endTime) } : item))}/></label>
+          <label>结束<input type="time" aria-label={'午睡' + (index+1) + '结束时间'} value={nap.endTime}
+            onChange={event => setNaps(items => items.map(item => item.id === nap.id ? { ...item, endTime:event.target.value, duration:calculateDuration(item.startTime,event.target.value) } : item))}/></label>
+          <Tool icon="close" label={'删除第' + (index+1) + '段午睡'} onClick={() => setNaps(items => items.filter(item => item.id !== nap.id))}/>
+        </div><label>午睡备注<input value={nap.note ?? ''} onChange={e => setNaps(items => items.map(item => item.id === nap.id ? {...item,note:e.target.value} : item))}/></label></div>)}
+        <Tool className="outlined" icon="plus" label="添加午睡" onClick={() => setNaps(items => [...items, {
+          id:'nap-' + crypto.randomUUID(), startTime:'13:00', endTime:'13:30', duration:30, source:'manual',
+        }])}>添加午睡</Tool>
+      </details>
+      <details><summary>备注 {memo && <small>{memo}</small>}</summary><label><textarea aria-label="备注" maxLength={400} rows={3} value={memo} onChange={event => write(event.target.value)}/></label></details>
+    </div>
     <div className="sleep-save">{error && <p role="alert">{error}</p>}
     <button disabled={!!error} className="primary" onClick={() => edit({
       type:'sleep',bed:napOnly ? '' : bed,wake:napOnly ? '' : wake,quality,wakeEnergy,sleepLatencyMinutes:lag,
@@ -221,6 +226,11 @@ export function HealthPage() {
   const { d, open, route } = usePreview()
   const [sleeping, setSleeping] = useState(false)
   const sleep = d.sleep
+  const energy = WAKE_ENERGY_OPTIONS.find(option => option.value === sleep?.wakeEnergy)?.label
+  const details = [
+    sleep?.sleepLatencyMinutes !== undefined && '入睡耗时 ' + sleep.sleepLatencyMinutes + ' 分钟',
+    sleep?.nightAwakenings !== undefined && '夜醒 ' + sleep.nightAwakenings + ' 次',
+  ].filter(Boolean).join(' · ')
   return <><SubHeader title="健康记录"/><div className={'content health health-' + route}>
     <div className="segment view-switch"><button onClick={() => setSleeping(false)} aria-pressed={!sleeping}><Icon name="utensils"/>饮食与饮水</button>
       <button onClick={() => setSleeping(true)} aria-pressed={sleeping}><Icon name="moon"/>睡眠记录</button></div>
@@ -228,9 +238,8 @@ export function HealthPage() {
       <Heading>{sleep && !d.sleepMinutes ? '午睡' : '昨夜睡眠'}</Heading>
       {sleep && <><strong>{duration(d.sleepMinutes ?? d.napMinutes)}</strong>{d.sleepMinutes !== undefined && <div className="sleep-track"><Icon name="moon"/><b>{sleep.bedTime}</b>
         <i/><b>{sleep.wakeTime}</b><Icon name="sun"/></div>}
-        <p>睡眠质量 {qualityText(sleep.quality)} · 起床精力 {WAKE_ENERGY_OPTIONS.find(option => option.value === sleep.wakeEnergy)?.label ?? '未记录'}</p>
-        {(sleep.sleepLatencyMinutes !== undefined || sleep.nightAwakenings !== undefined) &&
-          <p>入睡耗时 {sleep.sleepLatencyMinutes !== undefined ? sleep.sleepLatencyMinutes + ' 分钟' : '未记录'} · 夜醒 {sleep.nightAwakenings !== undefined ? sleep.nightAwakenings + ' 次' : '未记录'}</p>}
+        <p>睡眠质量 {qualityText(sleep.quality)}{energy && ' · 起床精力 ' + energy}</p>
+        {details && <p>{details}</p>}
         {!!sleep.naps?.length && <p>午睡 {sleep.naps.map(nap => nap.startTime + '–' + nap.endTime).join('、')}</p>}
         {!!sleep.tags.length && <p>影响因素：{sleep.tags.map(v => SLEEP_TAGS.find(t => t.value === v)?.label ?? v).join('、')}</p>}
         {!!sleep.memo && <p>备注：{sleep.memo}</p>}</>}

@@ -1,0 +1,185 @@
+/* A separate art direction, intentionally outside the three original routes. */
+.studio[data-study] { --ground:#e9edeb; --accent:#036650; --pressed:#d3eee0; --line:#dfe6e3; --radius-button:999px }
+.studio[data-study][data-dark=true] { --ground:#0d1715; --accent:#93e6c8; --line:#354641 }
+[data-study] .brand-logo { background-image:url('./images/companion.png'); width:37px; height:37px }
+[data-study] .tools a { display:flex; align-items:center; gap:6px; padding:0 6px; font-size:14px; text-decoration:none; color:var(--muted); min-height:44px }
+[data-study] .tools a:hover { color:var(--accent); text-decoration:underline }
+[data-study] :is(.switcher,.switcher button,.tools .tool,.caption) { border-radius:var(--radius-button) }
+[data-study] .caption { color:var(--muted); font-size:15px }
+[data-study] .phone[data-route] {
+  --paper:#f5f7f4; --surface:#fff; --ink:#172b28; --muted:#566762; --line:#d6e1dd; --edge-ink:#417667;
+  --chip:#e7eeea; --wash:#eaf0ed; --accent:#006954; --pressed:#d9f2e9; --on:#fff;
+  --title:var(--sans); --book:#f4f0e4; --mint:#d8ede5; --shadow:0 8px 35px -15px #17342925,0 1px 4px #15372608;
+  --radius-surface:22px; --nav:78px;
+  --fresh-top:#d0f1eb; --fresh-bottom:#f9f6ef; --shortcut:#fff;
+  --jade:#06775d; --warm:#fff9eb; --glass:#fafcfacc;
+}
+[data-study][data-dark=true] .phone[data-route] {
+  --paper:#14211f; --surface:#20312e; --ink:#fafbf6; --muted:#b4c7c0; --line:#405551; --edge-ink:#79b7a8;
+  --chip:#2a3a36; --wash:#253a34; --accent:#8ce9c6; --pressed:#214c42; --on:#092720;
+  --mint:#193c34; --book:#212f2a; --shadow:0 10px 24px -6px #02110d66;
+  --fresh-top:#184e45; --fresh-bottom:#191f22; --warm:#39342c; --glass:#324c45e3; --shortcut:#293d39;
+}
+/* Only discrete actions use full ends. Text areas, chart columns and rows keep their own geometry. */
+[data-study] .phone :is(.primary,.solid-small,.outlined,.tool,.segment,.segment button,.manual-date,.form-actions button,
+  .date-tag,.sample-days button,.water-actions button,.cups button,.pills button,.favorites button,.choice-grid button,
+  .mode-chip,.chat-info button,.toast button) { border-radius:var(--radius-button) }
+[data-study] .phone :is(.choice-grid button,.solid-small,.segment button,.manual-date,.mode-chip,.pills button,.favorites button) { min-height:44px }
+[data-study] .phone :is(.custom-amount,.subjects) .solid-small { min-height:47px }
+[data-study] .phone :is(.primary,.solid-small,.study-action,.send,.study-welcome button):focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+[data-study] .phone :is(.solid-small,.primary):disabled { background:var(--wash); color:var(--muted); opacity:1 }
+[data-study] .journal-entry textarea { font:400 17px/1.86 var(--sans); border-radius:15px; box-shadow:var(--shadow) }
+[data-study] .phone .status { background:transparent; color:var(--ink) }
+[data-study] .phone .tabbar { min-height:var(--nav); padding-top:6px; background:var(--surface); box-shadow:0 -2px 18px #16372207 }
+[data-study] .phone .tabbar button { display:flex; font-size:12px; align-items:center; justify-content:center; gap:4px; font-weight:550; border-radius:16px }
+[data-study] .phone .tabbar button[aria-current] { color:var(--accent); font-weight:700; --glyph-fill:currentColor; --glyph-cut:var(--on) }
+[data-study] .phone .tabbar button span { background:none; color:inherit; padding:0 }
+[data-study] .phone .tabbar button[aria-current]::before { content:none }
+[data-study] .phone .tabbar .timer-indicator { display:block; line-height:1; margin:2px 0 0; font-size:11px }
+[data-study] .phone .tabbar::after { height:4px; width:29%; left:35.5% }
+.glyph { flex:none; vertical-align:middle }
+.sample-object { display:block; position:relative; object-fit:contain; overflow:visible; pointer-events:none; flex:none; filter:drop-shadow(0 6px 4px #27372b15) }
+/* The date is outside the writing surface. The tray below it can collapse completely. */
+[data-study] .phone[data-page=home] .screen { background:linear-gradient(162deg,var(--mint),var(--paper) 53%) }
+.sample-quick { display:flex; flex-direction:column; min-height:100% }
+.sample-diary { padding:clamp(8px,2.4cqh,24px) var(--edge) 0 }
+.sample-diary header,.sample-diary footer,.sample-diary footer span,.sample-days { display:flex; align-items:center; justify-content:space-between }
+.sample-diary > header { margin:0 3px clamp(16px,3.1cqh,29px) }
+.study-date { text-align:left; color:var(--ink); gap:15px; border-radius:16px }
+.study-date strong { font:580 clamp(54px,17.5cqw,78px)/1 var(--digits); letter-spacing:-.04em; padding-bottom:.1em }
+.study-date span { font-size:15px; line-height:1.65; font-weight:550 }
+.study-date .glyph { color:var(--accent) }
+.sample-days { gap:8px }
+.sample-days button { width:46px; height:46px; color:var(--accent); background:var(--glass) }
+.sample-days .icon { width:24px; height:24px; stroke-width:1.9 }
+.sample-diary article { border-radius:var(--radius-surface); box-shadow:var(--shadow); background:var(--surface); padding:clamp(13px,4.5cqw,20px) 5.1cqw 5cqw }
+.sample-diary article header button,.sample-diary .study-write { color:var(--accent); background:var(--wash); font-size:15px; font-weight:600; padding:0 16px; border-radius:var(--radius-button) }
+.sample-diary .study-write { min-height:48px }
+.sample-diary header + footer { margin-top:24px }
+.sample-diary article header h2 { font:660 21px/1.3 var(--title); letter-spacing:.02em }
+.sample-diary .sample-excerpt { display:block; width:100%; text-align:left; padding:6px 0; margin:1px 0 14px; line-height:1.86; font-size:17px; letter-spacing:.03em; white-space:pre-line; border-radius:9px }
+.sample-excerpt span { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden }
+.sample-diary footer span { font-size:14px; color:var(--muted); gap:7px }
+.sample-diary footer span span { margin-left:6px }
+.study-action { background:var(--accent); color:var(--on); border-radius:var(--radius-button); padding:0 21px; min-height:48px; font-size:16px; font-weight:600 }
+.study-grid { display:grid; gap:12px; align-items:stretch }
+.study-grid button { position:relative; display:flex; flex-direction:column; font-weight:600; font-size:16px; gap:9px; line-height:1.35; border-radius:var(--radius-surface) }
+.study-grid button:active .sample-object { transform:translateY(2px) }
+.sample-quick .study-grid { flex:1; align-content:space-evenly; grid-template-columns:repeat(3,minmax(0,1fr)); padding:clamp(16px,3.5cqh,34px) var(--edge); gap:clamp(10px,3.2cqh,32px) 6px; animation:open-tray .23s ease-out }
+@keyframes open-tray { from { transform:translateY(-10px); opacity:0 } }
+.sample-quick .study-grid button { padding:6px 0 }
+.sample-quick .sample-object { width:min(19cqw,9.5cqh); height:min(19cqw,9.5cqh); min-width:50px; min-height:50px }
+@media(hover:hover) {
+  .sample-quick button:not(.study-action):hover,.sample-days button:hover { background:var(--pressed) }
+  .study-grid button:hover .sample-object { transform:translateY(-3px) }
+}
+/* A two-column menu around one focal point. During a conversation only the composer stays. */
+[data-study] .phone[data-page=ai] .screen { background:var(--paper) }
+[data-study] .phone[data-page=ai] .screen:has(.assistant[data-empty=true]) { background:radial-gradient(ellipse 85% 46% at 51% 21%,var(--fresh-top),transparent),linear-gradient(160deg,var(--paper) 28%,var(--fresh-bottom) 77%,var(--paper)) }
+.assistant-sample .chat-header { padding-inline:var(--edge); padding-top:8px }
+.assistant-sample .chat-header h1 { font:650 19px/1.4 var(--sans); letter-spacing:0 }
+.assistant-sample .chat-header .tool { width:46px; height:46px; background:var(--glass); color:var(--ink); box-shadow:none }
+.assistant-sample .chat-header .tool .icon { width:23px; height:23px }
+.assistant-sample .chat-info { gap:10px; margin-block:0 }
+.assistant-sample .chat-info button { font-size:13px; font-weight:500; color:var(--muted) }
+.assistant-sample[data-empty=true] .chat-log { padding-block:0 8px; container:welcome / size }
+.study-welcome { min-height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; gap:clamp(28px,9cqh,68px); padding-bottom:5cqh }
+.study-friend { position:relative; display:flex; justify-content:center; align-items:center; flex:none; width:clamp(126px,44cqw,176px); aspect-ratio:1; border:0; border-radius:50%; background:transparent; touch-action:manipulation }
+.study-friend::before { content:''; position:absolute; bottom:5%; left:18%; right:18%; height:6%; background:#0544352b; border-radius:50%; filter:blur(5px); animation:companion-shadow 4.6s ease-in-out infinite }
+.study-friend .sample-object { height:100%; width:100%; filter:drop-shadow(0 13px 14px #035f5021); transition:transform .15s ease; animation:companion-float 4.6s ease-in-out infinite }
+.study-friend:active .sample-object { transform:rotate(-2deg) scale(.98); animation-play-state:paused }
+.study-friend:focus-visible { outline:2px solid var(--accent); outline-offset:6px; border-radius:30px }
+@keyframes companion-float { 0%,100% { transform:translateY(0) rotate(0) } 50% { transform:translateY(-5px) rotate(.9deg) } }
+@keyframes companion-shadow { 0%,100% { transform:scaleX(1); opacity:.75 } 50% { transform:scaleX(.8); opacity:.5 } }
+/* The longer check-in label gets the wider column. Icons line up across rows. */
+.study-welcome .study-grid { width:min(100%,410px); grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr); gap:14px 10px }
+.study-welcome .study-grid button {
+  flex-direction:row; justify-content:flex-start; min-height:clamp(58px,19.5cqw,74px);
+  padding:5px 6px 5px clamp(10px,calc(10cqw - 18px),26px); gap:clamp(4px,1.5cqw,7px);
+  white-space:nowrap; font-size:clamp(14px,4.5cqw,16px); background:var(--shortcut); border-radius:var(--radius-button);
+  box-shadow:0 7px 18px -9px #12372923,0 2px 4px #12372906;
+}
+.study-welcome .study-grid .sample-object { width:clamp(38px,calc(16cqw - 8px),52px); aspect-ratio:1 }
+.study-welcome .study-grid button[aria-pressed=true] { background:var(--accent); color:var(--on) }
+.assistant-sample .compose { margin:4px 16px 17px; padding:8px; border-radius:31px; box-shadow:var(--shadow) }
+.assistant-sample .compose:focus-within { box-shadow:0 0 0 1.5px var(--edge-ink),var(--shadow) }
+.assistant-sample .compose .compose-line .tool:first-child { width:46px; height:46px; padding:0; color:var(--ink); background:var(--wash) }
+/* A transparent border keeps the full touch target outside the scrolling lines of text. */
+.assistant-sample .compose .compose-line textarea {
+  box-sizing:content-box; width:calc(100% - 10px); padding:0 5px; border-block:10px solid transparent;
+  line-height:1.5; min-height:1lh; max-height:4lh; scrollbar-width:none;
+}
+.assistant-sample .compose .compose-line .send { width:46px; height:46px; border-radius:var(--radius-button) }
+.assistant-sample .send:disabled { color:var(--muted); background:var(--wash); opacity:1 }
+.assistant-sample .outgoing .message-text { background:var(--accent); color:var(--on) }
+.assistant-sample .action-card { background:var(--surface); border-radius:var(--radius-surface); box-shadow:var(--shadow) }
+@container(max-height:690px) {
+  .sample-diary .sample-excerpt { font-size:16px; line-height:1.65 }
+  .sample-quick .study-grid { padding-block:15px; gap:10px }
+  .sample-quick .sample-object { height:54px; width:54px }
+}
+@container(max-width:350px) {
+  .study-date { gap:9px }
+  .sample-diary > header { margin-inline:0 }
+  .study-date span { font-size:13px }
+  .sample-days { gap:5px }
+  .assistant-sample .chat-info { gap:5px; margin-inline:8px }
+  .assistant-sample .chat-info button { font-size:12px }
+}
+@media(max-width:1200px) { [data-study] .tools a { display:none } }
+@media(max-width:620px) {
+  [data-study] .phone[data-route] { --nav:calc(66px + env(safe-area-inset-bottom)) }
+}
+@media(min-width:621px) and (max-width:1040px) and (max-height:540px) {
+  [data-study] .stage { padding:0; align-items:stretch }
+  [data-study] .device { height:100%; width:100% }
+  [data-study] .stage .phone { width:100%; height:100%; zoom:1; border:0; border-radius:0; box-shadow:none; --nav:58px }
+  [data-study] .phone .tabbar { padding-block:2px }
+  [data-study] .tabbar::after { display:none }
+}
+
+
+@container(max-height:730px) {
+  .sample-diary .sample-excerpt span { -webkit-line-clamp:4 }
+  .sample-quick .study-grid { padding-block:12px; gap:12px 6px }
+  .sample-quick .sample-object { width:16cqw; height:16cqw }
+}
+@container(max-height:600px) {
+  .sample-diary { padding-top:6px }
+  .sample-diary > header { margin-bottom:10px }
+  .sample-diary article { padding-block:8px 12px }
+  .sample-diary .sample-excerpt { margin:0; padding:4px 0 7px }
+  .sample-diary .sample-excerpt span { -webkit-line-clamp:3 }
+  .sample-quick .study-grid { padding-block:10px; gap:7px }
+  .sample-quick .study-grid button { padding-block:3px; gap:4px }
+}
+@container(max-height:490px) {
+  .assistant-sample .compose .compose-line textarea { max-height:2lh }
+  .assistant-sample .compose { margin-bottom:max(8px,env(safe-area-inset-bottom)) }
+}
+/* A single top row keeps both conversation actions accessible on short landscape screens. */
+@container (max-height:425px) and (min-width:450px) {
+  .assistant-sample .chat-header { display:flex; justify-content:space-between; padding-top:2px }
+  .assistant-sample .chat-header h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  .assistant-sample .chat-info { position:absolute; top:3px; align-self:center; margin:0 }
+}
+@container welcome (max-height:340px) {
+  .study-welcome { gap:18px; padding-bottom:0 }
+  .study-welcome .study-grid { gap:10px }
+  .study-welcome .study-grid button { min-height:54px; padding-block:4px }
+  .study-welcome .study-grid .sample-object { max-width:40px }
+}
+@container welcome (max-height:257px) { .study-welcome .study-friend { display:none } }
+@container welcome (max-height:208px) and (min-width:512px) {
+  .study-welcome .study-grid { width:min(100%,670px); grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.3fr); gap:6px }
+  .study-welcome .study-grid button { justify-content:center; font-size:14px; gap:4px; padding:4px; min-height:48px }
+  .study-welcome .study-grid .sample-object { width:36px }
+}
+@container (min-width:550px) {
+  .sample-diary,.study-log,.sample-quick .study-grid { width:540px; margin:auto; padding-inline:20px }
+  .sample-diary article { padding:14px 24px }
+  .sample-quick .sample-object { width:60px; height:60px }
+  .sample-quick .study-grid { grid-template-columns:repeat(6,minmax(0,1fr)) }
+}

@@ -12,10 +12,11 @@ function Journal() {
   return <section className="daily-note">
     <header><h2>日记</h2>
       <Tool icon="edit" label={text ? '编辑日记' : '写日记'} onClick={() => open('journal')}>{text ? '编辑' : '写日记'}</Tool></header>
-    <button className="daily-note-body" aria-label="打开日记" onClick={() => open('journal')}>
-      <span>{text || '写下这一天的第一句话…'}</span>
-    </button>
-    <footer>{d.mood && <span><Icon name="smile" size={17}/>{d.mood}</span>}<span>{d.stats.words} 字</span>{route === '竹笺' && <button className="book-quick" onClick={() => open('quick')}><Icon name="plus" size={17}/>快记</button>}</footer>
+    {text && <button className="daily-note-body" aria-label="打开日记" onClick={() => open('journal')}>
+      <span>{text}</span>
+    </button>}
+    {(text || d.mood || route === '竹笺') && <footer>{d.mood && <span><Icon name="smile" size={17}/>{d.mood}</span>}
+      {text && <span>{d.stats.words} 字</span>}{route === '竹笺' && <button className="book-quick" onClick={() => open('quick')}><Icon name="plus" size={17}/>快记</button>}</footer>}
   </section>
 }
 function SectionTitle({ title, jump, hint }: { title: string; jump: Page; hint: string }) {
@@ -25,7 +26,7 @@ function SectionTitle({ title, jump, hint }: { title: string; jump: Page; hint: 
 function TodayTasks() {
   const { d, navigate, open } = usePreview()
   return <section className="today-tasks">
-    <SectionTitle title={d.date === anchor ? '今日任务' : '当日任务'} jump="tasks" hint={'任务管理 · ' + d.stats.completion}/>
+    <SectionTitle title={d.date === anchor ? '今日任务' : '当日任务'} jump="tasks" hint={d.tasks.length ? '任务管理 · ' + d.stats.completion : '任务管理'}/>
     <TaskRows tasks={d.pending} compact empty={d.done ? '计划已全部完成' : '这一天还没有任务'}/>
     <div className="task-actions"><Tool icon="plus" label="添加今日计划" onClick={() => open('task')}>添加计划</Tool>
       <button onClick={() => navigate('tasks', offset(d.date, 1))}><Icon name="calendar" size={17}/>明日计划 {d.stats.tomorrow}</button></div>
@@ -33,7 +34,7 @@ function TodayTasks() {
 }
 function Habits() {
   const { d } = usePreview()
-  return <section><SectionTitle title="习惯打卡" jump="habits" hint={d.doneHabits + ' / ' + d.habits.length}/><HabitRows/></section>
+  return <section><SectionTitle title="习惯打卡" jump="habits" hint={d.habits.length ? d.doneHabits + ' / ' + d.habits.length : '查看详情'}/><HabitRows/></section>
 }
 function HealthSummary() {
   const { d, open } = usePreview()
@@ -48,8 +49,8 @@ function HealthSummary() {
 function Metrics() {
   const { d, navigate } = usePreview()
   return <div className="day-readings" aria-label="当日进度">
-    <button onClick={() => navigate('tasks')}><span>完成计划</span><strong>{d.done}<small> / {d.tasks.length}</small></strong></button>
-    <button onClick={() => navigate('habits')}><span>习惯打卡</span><strong>{d.doneHabits}<small> / {d.habits.length}</small></strong></button>
+    <button onClick={() => navigate('tasks')}><span>完成计划</span><strong>{d.done}<small>{d.tasks.length ? ' / ' + d.tasks.length : ' 项'}</small></strong></button>
+    <button onClick={() => navigate('habits')}><span>习惯打卡</span><strong>{d.doneHabits}<small>{d.habits.length ? ' / ' + d.habits.length : ' 项'}</small></strong></button>
     <button onClick={() => navigate(d.date === anchor ? 'focus' : 'logs')}><span>专注时长</span><strong>{d.minutes}<small> 分钟</small></strong></button>
   </div>
 }
@@ -69,8 +70,7 @@ function NextAction() {
   const label = clock.active ? clock.complete ? '核对时间' : clock.running ? '查看计时' : '继续专注' : meter ? '开始专注' : '进入专注'
   function enter() {
     if (!clock.active && !meter) { focus({ title, taskId:next.id }); return }
-    if (!clock.active) clock.setSubject({ title, taskId:next.id })
-    if (!clock.running && !clock.complete) clock.toggle()
+    if (!clock.running && !clock.complete) clock.toggle(clock.active ? undefined : { title, taskId:next.id })
     navigate('focus')
   }
   return <section className="next-work">
@@ -144,7 +144,7 @@ function ChronicleHome() {
       <div className="story-actions" aria-label="快记">{items.map(([panel,label]) => <button key={panel} onClick={() => open(panel)}>
         {panel === 'quick' ? <span><Icon name="plus"/></span> : <Still kind={panel as 'meal'|'sleep'|'water'}/>}{label}</button>)}</div>
       <div className="story-tabs" role="group" aria-label="每日总结内容">{sections.map((label,index) => <button key={label} aria-pressed={section === index} onClick={() => select(index)}>
-        {label}{index === 1 && <small>{d.pending.length}</small>}{index === 2 && <small>{d.doneHabits}/{d.habits.length}</small>}
+        {label}{index === 1 && <small>{d.pending.length}</small>}{index === 2 && d.habits.length > 0 && <small>{d.doneHabits}/{d.habits.length}</small>}
       </button>)}</div>
       {section === 0 && <><Timeline/><button className="story-health" onClick={() => navigate('health')}><Icon name="heart"/>健康记录<Icon name="chevron-right" size={16}/></button></>}
       {section === 1 && <TodayTasks/>}{section === 2 && <Habits/>}{section === 3 && <Journal/>}

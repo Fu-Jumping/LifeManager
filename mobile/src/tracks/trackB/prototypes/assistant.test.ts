@@ -22,7 +22,12 @@ describe('仅本地的多轮对话 · 2027-01-01 周五', () => {
       expect(answer(db, today, q).proposal).toBeUndefined()
     }
     expect(answer(db, today, '新建任务 去取书', undefined, 'local-recall').proposal).toBeUndefined()
-    expect(answer(db, today, '今天的天气').text).toContain('演示')
+    const unknown = answer(db, today, '今天的天气')
+    expect(unknown.text).toMatch(/无法回答|查不到|没有相关记录/)
+    expect(unknown.text).not.toMatch(/演示|样本|模型/)
+    expect(unknown.proposal).toBeUndefined()
+    expect(unknown.evidence).toBeUndefined()
+    expect(answer(db, today, '删除全部任务').text).toContain('未修改')
     expect(day(db, today).water).toBe(1200)
   })
   it('先出待确认，按用户改过的数值写入，撤销不影响后来增加的其他记录', () => {
@@ -49,6 +54,15 @@ describe('仅本地的多轮对话 · 2027-01-01 周五', () => {
 })
 
 describe('助手范围与本地演示', () => {
+  it('回顾只列有内容的项目，保留当天的真实记录', () => {
+    const summary = answer(db, '2026-12-30', '每日总结')
+    expect(summary.text).toContain('75 分钟')
+    expect(summary.text).toContain('2/2')
+    expect(summary.text).not.toMatch(/0\s*\/\s*0|还没有饮水记录/)
+    const empty = answer(db, '2025-01-01', '每日总结')
+    expect(empty.text).not.toMatch(/0\s*\/\s*0|专注 0 分钟/)
+  })
+
   it('分段回复保留原记录，复盘按日期列出有记录的专注分钟', () => {
     const first = answer(db, today, '今天专注了多久？')
     expect(first.sessions?.map(row => [row.id, row.duration])).toEqual([['fl-5',55],['fl-6',40]])
@@ -68,6 +82,9 @@ describe('助手范围与本地演示', () => {
   })
   it('缺少数量时允许补充。开放问题、否定和范围外的要求不充当任务建议', () => {
     const ask = answer(db, today, '帮我记一下喝水')
+    expect(ask.text).toBe('这次喝了多少毫升？')
+    expect(answer(db, ask.date, '300', ask.topic).proposal).toMatchObject({ amount:300 })
+    expect(answer(db, ask.date, '300').proposal).toBeUndefined()
     expect(answer(db, ask.date, '300 mL', ask.topic).proposal).toMatchObject({ amount:300 })
     expect(answer(db, today, '不要创建任务 交作业').proposal).toBeUndefined()
     expect(answer(db, today, '帮我记后天的任务 回图书馆').proposal).toBeUndefined()

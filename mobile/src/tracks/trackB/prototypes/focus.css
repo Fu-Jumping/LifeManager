@@ -37,8 +37,24 @@
 .focus-record b { font-size:16px; font-weight:550 }
 .focus-record strong { color:var(--accent); font-size:18px }
 .focus-record .icon { color:var(--muted) }
+.subjects form { align-items:flex-end; padding:0 1px 18px; margin-bottom:4px; box-shadow:0 1px 0 color-mix(in srgb,var(--edge-ink) 13%,transparent) }
+.subjects form label { flex:1 }
+.subjects form button { min-height:47px }
 .subjects form button,.subjects small { flex:none }
-.subjects .menu-list button { gap:7px; font-size:15px }
+.subject-group { margin-top:4px }
+.subject-group + .subject-group { margin-top:22px }
+.subject-group h3 { display:flex; align-items:center; gap:9px; margin:0 2px 8px; font-size:16px; font-weight:650 }
+.subject-group h3 .icon { width:22px; height:22px; color:var(--accent) }
+.subject-group h3 small { margin-left:auto; font:500 12px/1 var(--digits); color:var(--muted) }
+.subject-list { display:grid; grid-template-columns:minmax(0,1fr); gap:4px }
+.subjects .subject-choice { min-height:60px; gap:11px; padding:7px 10px; border-radius:16px; text-align:left; transition:background .15s ease,transform .15s ease }
+.subjects .subject-choice:active { transform:scale(.98) }
+.subject-choice[aria-pressed=true] { background:var(--pressed); color:var(--accent); box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 48%,transparent) }
+.subject-choice > .icon:first-child { width:42px; height:42px; padding:9px; flex:none; border-radius:50%; color:var(--accent); background:var(--wash) }
+.subject-choice[aria-pressed=true] > .icon:first-child { color:var(--on); background:var(--accent) }
+.subject-choice > span { min-width:0; flex:1; font-size:15px; line-height:1.45; font-weight:560 }
+.subject-choice > small { padding:5px 9px; border-radius:999px; background:var(--wash); color:var(--muted); font-size:12px }
+.subject-choice > .icon:last-child { width:17px; height:17px; color:var(--muted) }
 .go-today { margin:16px var(--edge); width:calc(100% - 2*var(--edge)); border-radius:12px; background:var(--pressed); color:var(--accent) }
 
 .focus-clock-竹笺 { margin-block:12px 19px; padding-block:clamp(28px,6cqh,62px); gap:38px; background:linear-gradient(170deg,var(--paper) 5%,var(--book) 90%) }

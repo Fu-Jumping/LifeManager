@@ -1,24 +1,36 @@
 /* Cross-day lookup. The controls and the result list occupy distinct surfaces. */
-.archive-top { padding:14px var(--edge) 7px; background:var(--wash); position:relative; isolation:isolate }
+.archive-top { padding:12px var(--edge) 10px; background:var(--wash); position:relative; isolation:isolate }
 .archive-top > div,.result-group header,.matrix-view header,.note b,.profile,.log,.menu-list button,.profile-summary button { display:flex; align-items:center; gap:10px }
 .archive-top > div,.result-group header,.matrix-view header,.note b,.profile-summary button { justify-content:space-between }
 .archive-top h1 { font-size:25px }
 [data-route=竹笺] .archive-top { background:linear-gradient(135deg,var(--paper),var(--book)) }
 [data-route=竹笺] .archive-top h1 { font-size:29px }
 [data-route=刻度][data-page=hub] .status,[data-route=刻度] .archive-top { background:var(--pine); color:white }
+[data-route=刻度] .archive-kinds button,[data-route=刻度] .narrow { color:#e8f0ed }
+[data-route=刻度] .archive-kinds .icon { color:#e8f0ed; background:#285b4b }
+[data-route=刻度] .narrow select { color:inherit }
 [data-route=拾光] .archive-top { background:var(--paper) }
 .archive-top .directory { font-size:14px; font-weight:600; border-radius:22px; background:var(--surface); color:var(--accent); padding:0 13px; box-shadow:var(--depth) }
 .directory .icon { width:18px }
-.lookup { background:var(--surface); color:var(--muted); border-radius:14px; padding:0 6px 0 15px; min-height:50px; margin:15px 0 5px; box-shadow:0 3px 10px -7px #352f203d }
+.archive-day-nav { justify-content:center; margin-top:6px; gap:7px!important }
+.archive-day-nav .tool { min-width:44px; min-height:44px; border-radius:50%; color:var(--accent); background:color-mix(in srgb,var(--surface) 77%,transparent) }
+.archive-date { flex:1; min-width:0; max-width:205px; min-height:44px; display:flex; justify-content:center; gap:6px; border-radius:999px; padding-inline:12px; font-size:15px; font-weight:650; color:var(--ink); background:color-mix(in srgb,var(--surface) 77%,transparent) }
+.lookup { background:var(--surface); color:var(--muted); border-radius:17px; padding:0 6px 0 15px; min-height:48px; margin:8px 0 6px; box-shadow:0 3px 10px -7px #352f203d }
 .lookup:focus-within { box-shadow:0 0 0 2px var(--edge-ink) }
 .lookup input { flex:1; min-height:46px; outline:none; color:var(--ink) }
-.lookup input::placeholder { color:var(--muted) }
 .lookup input::-webkit-search-cancel-button { appearance:none }
+.narrow { min-height:36px; justify-content:flex-start!important; gap:9px!important; color:var(--muted) }
 .narrow label { display:flex; align-items:center; gap:4px }
 .phone .narrow select { min-height:44px; font-size:14px; font-weight:550; cursor:pointer; background:transparent; border-radius:6px }
 .narrow option { background:var(--surface); color:var(--ink) }
 .narrow > span { margin-left:auto; font-size:14px }
-.archive-body { padding:5px var(--edge) 32px }
+.archive-kinds { display:grid!important; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px!important; margin-top:7px; }
+.archive-kinds button { min-height:44px; display:flex; justify-content:flex-start; align-items:center; gap:6px; padding:0 5px; border-radius:999px; color:var(--muted); font-size:13px; font-weight:560; white-space:nowrap }
+.archive-kinds .icon { width:26px; height:26px; flex:none; padding:4px; border-radius:50%; background:var(--wash); color:var(--accent) }
+.archive-kinds [aria-pressed=true] { color:var(--accent); background:var(--pressed) }
+.archive-kinds [aria-pressed=true] .icon { color:var(--on); background:var(--accent) }
+.archive-body { padding:2px var(--edge) 32px }
+.archive-day-results > header { padding-top:15px }
 .volumes h2 { margin:23px 0 6px; color:var(--accent); font-size:19px }
 .folio-day { margin-inline:-10px; padding:1px 10px; border-radius:4px 4px 13px 4px }
 .folio-day[data-open=true] { background:var(--surface); box-shadow:var(--depth); margin-block:7px; padding-bottom:10px }
@@ -32,7 +44,7 @@
 .result-group header { padding:18px 0 7px; color:var(--accent) }
 .result-group header h2 { font-size:17px }
 .found { min-height:69px; width:100%; gap:8px; text-align:left; border-radius:10px; padding-block:8px }
-.found .still { width:43px;height:43px }
+.found .sample-object { width:43px; height:43px }
 .found time,.found > .icon,.folio-index .icon { color:var(--muted); flex:none; font-size:13px }
 .kind-label { width:37px; font-weight:550; color:var(--accent); font-size:13px; flex:none }
 [data-kind=water] .kind-label { color:var(--water) }
@@ -45,6 +57,13 @@
 .archive mark { color:var(--on); background:var(--accent); padding:0 1px }
 .no-match { padding-block:50px; text-align:center; color:var(--muted) }
 .no-match button { margin-top:18px }
+.archive-kinds button:active,.archive-day-nav button:active { transform:scale(.96) }
+@media(max-width:350px) {
+  .archive-top { padding-inline:16px }
+  .archive-kinds { gap:3px!important }
+  .archive-kinds button { gap:4px; padding-inline:3px; font-size:12px }
+  .archive-kinds .icon { width:22px; height:22px; padding:3px }
+}
 .almanac { background:var(--surface); padding:8px 12px 16px; margin:0 -7px 8px; border-radius:20px; box-shadow:var(--depth) }
 .almanac h2 { font-size:18px }
 .almanac .calendar-grid button { position:relative; border-radius:12px; padding-bottom:5px }
@@ -110,7 +129,6 @@
 .note b { color:var(--accent); font-size:14px }
 .note p,.notes details p { white-space:pre-line; font:400 18px/1.75 var(--serif); padding-top:6px; -webkit-line-clamp:4 }
 .notes summary { padding:14px 4px; font-size:16px; color:var(--accent) }
-.notes .field-note { padding-top:14px }
 .statistics h2 { font-size:17px }
 .stat-chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); padding:20px 7px; margin:16px -6px; background:var(--surface); border-radius:15px }
 .stat-chart button { flex-direction:column; justify-content:flex-end; gap:10px; color:var(--muted); font-size:14px; min-height:200px }
@@ -121,7 +139,6 @@
 .profile { padding:32px 0; gap:18px }
 .profile > span { display:grid; place-items:center; flex:none; font:500 32px var(--serif); width:76px; height:76px; border-radius:50%; color:var(--on); background:var(--accent); box-shadow:var(--depth) }
 .profile h2 { font-size:23px }
-.profile p { color:var(--muted); margin-top:7px }
 .profile-summary { background:var(--wash); display:flex; margin:0 calc(-1 * var(--edge)) 20px; padding:22px var(--edge) }
 .profile-summary button { flex:1; position:relative; display:grid; justify-content:start; justify-items:start; gap:6px; padding-inline:8px; border-radius:8px; font-size:14px }
 .profile-summary strong { color:var(--accent); font-size:19px }

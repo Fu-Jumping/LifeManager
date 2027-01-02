@@ -6,19 +6,50 @@
 .sheet-title h2 { font-size:21px }
 .sheet-title small { font-size:14px }
 .sheet-title .tool { margin-left:auto; background:var(--wash); color:var(--ink) }
+/* Conversation history enters from the left and fills the phone height. Other sheets stay bottom-anchored. */
+.session-curtain { align-items:stretch; justify-content:flex-start; background:color-mix(in srgb,var(--ink) 34%,transparent) }
+.session-drawer { width:min(86%,370px); height:100%; max-height:100%; margin:0 auto 0 0; padding:max(12px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));
+  border-radius:0 25px 25px 0; box-shadow:14px 0 46px -18px #10191275; animation:drawer-enter .22s cubic-bezier(.18,.72,.18,1) }
+.session-drawer .sheet-title { padding:12px 0 14px; margin:0 0 12px; border-bottom:1px solid color-mix(in srgb,var(--edge-ink) 17%,transparent) }
+.session-drawer .sessions { gap:13px }
+.session-drawer .session-search input[type=search] { min-height:48px }
+.session-drawer .session-row > button:first-child { min-height:61px; border-radius:16px }
+.session-drawer .session-row > button:first-child[aria-pressed=true] { box-shadow:inset 3px 0 var(--accent); padding-left:14px }
+@keyframes drawer-enter { from { transform:translateX(-24px); opacity:.5 } }
+@media(max-width:350px) { .session-drawer { width:90%; padding-inline:14px } }
 .entry,.entry label:not(.manual-date),.action-card label,.sheet details[open] > .more-fields { display:flex; flex-direction:column; gap:16px }
 .entry p { line-height:1.75 }
 .entry label:not(.manual-date),.action-card label,.entry legend { gap:8px; font-size:14px; font-weight:550; color:var(--ink); line-height:1.5 }
 .entry legend { margin-bottom:9px }
 .sheet input:not([type=range],[type=checkbox]),.sheet textarea,.sheet select,.action-card input,.custom-amount input,.water-goal-form input { width:100%; padding:11px 12px; min-height:47px; border-radius:12px; background:var(--surface); color:var(--ink); font-size:16px; font-weight:450; line-height:1.5; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--edge-ink) 29%,transparent); display:block }
-.sheet textarea { resize:vertical }
-.sheet input::placeholder,.sheet textarea::placeholder,.custom-amount input::placeholder { color:var(--muted); font-weight:400 }
+.sheet textarea { resize:none }
 .phone :is(input,textarea,select):focus-visible:not(.lookup input,.compose-line textarea) { outline:2px solid var(--accent); outline-offset:-1px }
 .form-actions,.field-pair,.journal-meta,.month-title,.quick-menu,.pills { display:flex; align-items:center; gap:10px }
 .field-pair { align-items:flex-start }
 .field-pair > label,.form-actions > button { flex:1 }
-.entry > .primary:last-child,.entry > .form-actions:last-child,.sleep-save { position:sticky; bottom:0; z-index:1; box-shadow:0 0 0 8px var(--paper),0 max(20px,env(safe-area-inset-bottom)) 0 8px var(--paper); border-radius:14px }
+.entry:not(:has(> .entry-fields)) > :is(.primary,.form-actions):last-child { position:sticky; bottom:0; z-index:1; box-shadow:0 0 0 8px var(--paper),0 max(20px,env(safe-area-inset-bottom)) 0 8px var(--paper) }
 .entry > .form-actions:last-child { background:var(--paper) }
+/* A scrolling field group has real boundaries between the title and the save row. */
+.sheet:has(.entry-fields) { max-height:96%; display:flex; flex-direction:column; overflow:hidden }
+.sheet:has(.entry-fields) .sheet-title { flex:none; padding-block:10px 8px; margin-bottom:8px }
+.entry:has(> .entry-fields) { min-height:0; gap:12px; margin-inline:-4px }
+.entry-fields { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; gap:16px; overflow:auto; overscroll-behavior:contain; scrollbar-width:none; scroll-padding-block:9px; padding:2px 4px }
+.entry-fields + :last-child { flex:none; margin-inline:4px }
+@container (max-height:700px) {
+  .sheet:has(.entry-fields) { max-height:98%; padding-bottom:max(14px,env(safe-area-inset-bottom)) }
+  .sheet:has(.entry-fields) .sheet-title { padding-block:8px 4px; margin-bottom:6px }
+  .entry-fields { gap:12px }
+  .entry .entry-fields label:not(.manual-date) { gap:6px }
+  .entry-fields legend { margin-bottom:6px }
+}
+@container (max-height:600px) {
+  .sheet:has(.entry-fields) { max-height:100%; padding-bottom:max(10px,env(safe-area-inset-bottom)) }
+  .sheet:has(.entry-fields) .sheet-title { padding-block:4px 2px; margin-bottom:3px }
+  .entry-fields,.entry:has(> .entry-fields) { gap:8px }
+  .entry .entry-fields label:not(.manual-date) { gap:4px }
+  .entry-fields legend { margin-bottom:4px }
+  .entry-fields .choice-grid { gap:5px }
+}
 .sheet .entry > .primary:disabled { color:var(--muted); background:var(--wash); opacity:1 }
 .sheet details { padding-block:2px }
 .sheet details summary { display:flex; align-items:center; min-height:45px; font-size:15px; font-weight:550; list-style:none; gap:8px; color:var(--accent) }

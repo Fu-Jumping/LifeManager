@@ -21,7 +21,7 @@ function Projects() {
       <b>{item.title}</b><progress max={item.progressConfig.total} value={item.progressConfig.currentCount ?? 0}/>
       <small>{item.progressConfig.currentCount} / {item.progressConfig.total} {item.progressConfig.unit} · 截至{formatDate(anchor)}</small>
     </div>)}{!d.projects.length && <p className="empty">当天没有进度项目</p>}</>}
-    {section === 1 && <><WeekStrip/><Heading>习惯打卡 <small>{d.doneHabits} / {d.habits.length}</small></Heading><HabitRows/></>}
+    {section === 1 && <><WeekStrip/><Heading>习惯打卡{d.habits.length > 0 && <small>{d.doneHabits} / {d.habits.length}</small>}</Heading><HabitRows/></>}
     {section === 2 && <><h2>重要日子</h2>{db.countdowns.filter(c => !c.deletedAt).map(item => {
       const delta = diffCalendarDaysUtc(d.date, item.targetDate) ?? 0
       return <div className="log" key={item.id}><span><strong>{item.title}</strong><small>{item.targetDate}</small></span>
@@ -57,10 +57,9 @@ function Notes() {
     {tab === 0 ? <><Tool icon="edit" label="写日记" className="outlined" onClick={() => open('journal')}>{formatDate(d.date)} · 写日记</Tool>
       {Object.entries(db.journals).filter(([,j]) => j.lifeLog || j.showInLibrary).sort(([a],[b]) => b.localeCompare(a)).map(([date,j]) =>
         <button key={date} className="note" onClick={() => open('journal', date)}>
-          <b>{date} {weekday(date)}<Icon name="edit" size={17}/></b><p>{stripMarkdownToPlainText(j.lifeLog) || '空白日记'}</p>
-        </button>)}</> : <>{notes.map(n => <details key={n.path}><summary>{n.title}</summary>
+          <b>{date} {weekday(date)}<Icon name="edit" size={17}/></b>{j.lifeLog && <p>{stripMarkdownToPlainText(j.lifeLog)}</p>}
+        </button>)}</> : notes.map(n => <details key={n.path}><summary>{n.title}</summary>
         <p>{stripMarkdownToPlainText(n.content.replace(/^#.*\n/,'') , {preserveLineBreaks:true})}</p></details>)}
-      <p className="field-note">演示笔记仅供阅读</p></>}
   </div></>
 }
 function Statistics() {
@@ -81,16 +80,14 @@ function Statistics() {
   </div></>
 }
 function Mine() {
-  const { d, dark, open, theme, navigate } = usePreview()
+  const { d, dark, theme, navigate } = usePreview()
   return <div className="content mine"><h1>我的</h1>
-    <div className="profile"><span>{d.username[0]}</span><div><h2>{d.username}</h2><p>本地演示数据</p></div></div>
+    <div className="profile"><span>{d.username[0]}</span><h2>{d.username}</h2></div>
     <div className="profile-summary">
       <button onClick={() => navigate('notes')}><strong>{d.stats.words} 字</strong>当日日记<Icon name="chevron-right" size={14}/></button>
       <button onClick={() => navigate('statistics')}><strong>{duration(d.minutes)}</strong>当日专注<Icon name="chevron-right" size={14}/></button>
     </div>
     <div className="menu-list"><button onClick={theme}><Icon name={dark ? 'moon' : 'sun'}/>外观<small>{dark ? '深色' : '浅色'}</small><Icon name="swap-right"/></button>
-      <button onClick={() => open('info')}><Icon name="info"/>演示范围<Icon name="chevron-right"/></button>
-      <button onClick={() => open('reset')}><Icon name="refresh"/>重置演示记录<Icon name="chevron-right"/></button>
     </div>
   </div>
 }

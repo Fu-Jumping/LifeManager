@@ -10,14 +10,14 @@ export const routes = ['竹笺', '刻度', '拾光'] as const
 export type Route = typeof routes[number]
 export type Page = 'home' | 'ai' | 'hub' | 'focus' | 'mine' | 'tasks' | 'health' | 'habits' | 'poster' | 'projects' | 'calendar' | 'notes' | 'statistics' | 'logs'
 export type Entry = 'meal' | 'water' | 'sleep'
-export type Panel = Entry | 'quick' | 'date' | 'journal' | 'reset' | 'task' | 'sessions' | 'modes' | 'subject' | 'finish' | 'info' | 'catalog' | 'log'
+export type Panel = Entry | 'quick' | 'date' | 'journal' | 'task' | 'sessions' | 'modes' | 'subject' | 'finish' | 'catalog' | 'log' | 'scene' | 'sound' | 'count'
 export type IconName = keyof typeof FIGMA_ICON_REGISTRY | 'drop' | 'compare' | 'cup' | 'grid' | 'focus'
 export type View = {
   route: Route; page: Page; activeTab: Page; d: Day; db: DBData; dark: boolean; panel: Panel | null
   navigate: (page: Page, date?: string) => void; back: () => void
   archive: ArchiveState; updateArchive: (patch: Partial<ArchiveState>) => void
   open: (panel: Panel | null, target?: string, date?: string) => void; target?: string; setDate: (date: string) => void
-  edit: (action: Edit, date?: string) => void; reset: () => void; theme: () => void; tell: (message: string) => void
+  edit: (action: Edit, date?: string) => void; theme: () => void; tell: (message: string) => void
   storySection: number; selectStorySection: (value: number) => void
   matrix: boolean; switchMatrix: (enabled: boolean) => void
   chat: Conversation; clock: Clock; focus: (subject?: Subject) => void
