@@ -200,7 +200,7 @@ export const ShieldAlertIcon: React.FC<AIWorkbenchIconProps> = ({
 
 export const PinIcon: React.FC<AIWorkbenchIconProps> = ({
   size = 12,
-  strokeWidth = 1.7,
+  strokeWidth = 1.05,
   style,
   className,
 }) => (
@@ -224,7 +224,7 @@ export const PinIcon: React.FC<AIWorkbenchIconProps> = ({
 
 export const PinOffIcon: React.FC<AIWorkbenchIconProps> = ({
   size = 12,
-  strokeWidth = 1.7,
+  strokeWidth = 1.05,
   style,
   className,
 }) => (

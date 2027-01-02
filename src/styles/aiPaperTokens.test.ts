@@ -197,4 +197,42 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(aiPageCss).not.toContain('.aiwb-ctx-pop');
     expect(aiPageCss).toContain('.aiwb-inspector-ctx-list');
   });
+
+  it('2027-01-02 第二轮打磨合同：发光层置顶、圆形悬浮按钮、细线置顶图标、搜索去硬描边与原生叉号及全站输入框聚焦清理', () => {
+    const dsCss = nodeFs.readFileSync('src/components/design-system/design-system.css', 'utf8');
+    const healthCss = nodeFs.readFileSync('src/pages/HealthRecord/health-prototype.css', 'utf8');
+    const pcCss = nodeFs.readFileSync('src/pages/ProjectCompanion/pc-prototype.css', 'utf8');
+    const weeklyCss = nodeFs.readFileSync('src/components/reflection-letter/WeeklyReflectionScene.css', 'utf8');
+    const iconsSource = nodeFs.readFileSync('src/components/AIAssistant/aiWorkbenchIcons.tsx', 'utf8');
+    const sidebarSource = nodeFs.readFileSync('src/components/AIAssistant/ConversationSidebar.tsx', 'utf8');
+
+    // 发光层排在投影首位（避免深色模式黑影盖住底部发光）
+    expect(aiPageCss).toMatch(/\.aiwb-composer:focus-within\s*\{\s*box-shadow:\s*var\(--awb-composer-focus-glow\),/s);
+    expect(aiPageCss).toMatch(/html\[data-color-mode='dark'\]\s+\.aiwb-composer:focus-within\s*\{\s*box-shadow:\s*var\(--awb-composer-focus-glow\),/s);
+
+    // 会话列表悬浮操作钮：圆形底色 + 非透明 hover（浅/深双态）
+    expect(aiPageCss).toMatch(/\.aiwb-sidebar__action-btn\s*\{[^}]*border-radius:\s*9999px;/s);
+    expect(aiPageCss).toMatch(/\.aiwb-sidebar__action-btn--pin\[data-pinned="true"\]:not\(:disabled\):hover\s*\{[^}]*background:\s*color-mix\(/s);
+    expect(aiPageCss).toMatch(/\.aiwb-sidebar__action-btn--delete:not\(:disabled\):hover\s*\{[^}]*background:\s*color-mix\(/s);
+    expect(aiPageCss).toMatch(/html\[data-color-mode='dark'\]\s+\.aiwb-sidebar__action-btn--delete:not\(:disabled\):hover\s*\{[^}]*background:\s*color-mix\(/s);
+
+    // 搜索框去硬描边与原生搜索清空 ×（含 DSInput 公共保护）
+    expect(aiPageCss).toMatch(/\.aiwb-sidebar__search input:focus,\s*\.aiwb-sidebar__search input:focus-visible\s*\{\s*outline:\s*none;\s*\}/s);
+    expect(aiPageCss).toContain('.aiwb-sidebar__search input::-webkit-search-cancel-button');
+    expect(dsCss).toContain('.lm-ds-input-el::-webkit-search-cancel-button');
+
+    // 全站输入框硬聚焦框清理
+    expect(dockCss).not.toMatch(/\.aiwb-dock\s+(?:input|textarea):focus-visible/);
+    expect(healthCss).toContain(".health-shell input:where([type='checkbox'], [type='radio'], [type='range']):focus-visible");
+    expect(healthCss).not.toMatch(/\.health-shell input:focus-visible\s*\{/);
+    expect(pcCss).not.toMatch(/\.pc-shell\s+\.pc-note-bar__field:focus-within[^{]*\{[^}]*outline:\s*2px solid/s);
+    expect(weeklyCss).not.toMatch(/\.weekly-reflection-action-input:focus\s*\{[^}]*outline:\s*2px solid/s);
+
+    // PinIcon / PinOffIcon 线条收细至与 Figma 6/96 对齐，且调用方不再覆写粗线
+    const pinDefaultMatch = iconsSource.match(/export const PinIcon[\s\S]*?strokeWidth\s*=\s*([0-9.]+)/);
+    const pinOffDefaultMatch = iconsSource.match(/export const PinOffIcon[\s\S]*?strokeWidth\s*=\s*([0-9.]+)/);
+    expect(Number(pinDefaultMatch?.[1] ?? 99)).toBeLessThanOrEqual(1.2);
+    expect(Number(pinOffDefaultMatch?.[1] ?? 99)).toBeLessThanOrEqual(1.2);
+    expect(sidebarSource).not.toMatch(/<Pin(?:Off)?Icon[^>]*strokeWidth=\{(?:1\.9|2)\}/);
+  });
 });

@@ -217,18 +217,10 @@
 
 .weekly-reflection-action-input {
   width: 100%;
-  padding: 8px 12px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 8px;
   font-size: 14px;
   color: var(--lm-paper-text);
-  background: var(--lm-paper-surface);
   resize: vertical;
-}
-
-.weekly-reflection-action-input:focus {
-  outline: 2px solid var(--lm-paper-accent-line);
-  outline-offset: 1px;
+  outline: none;
 }
 
 .weekly-reflection-action-proposal {

@@ -287,7 +287,7 @@ export const ConversationSidebar = ({
                             >
                               {isPinned ? (
                                 <span className="aiwb-sidebar__item-pin" aria-hidden="true">
-                                  <PinIcon size={11} strokeWidth={2} />
+                                  <PinIcon size={11} />
                                 </span>
                               ) : null}
                               <span className="aiwb-sidebar__item-title">{displayTitle}</span>
@@ -345,9 +345,9 @@ export const ConversationSidebar = ({
                                     }}
                                   >
                                     {isPinned ? (
-                                      <PinOffIcon size={13} strokeWidth={1.9} />
+                                      <PinOffIcon size={13} />
                                     ) : (
-                                      <PinIcon size={13} strokeWidth={1.9} />
+                                      <PinIcon size={13} />
                                     )}
                                   </button>
                                 ) : null}

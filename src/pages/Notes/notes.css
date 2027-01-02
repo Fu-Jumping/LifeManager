@@ -2124,11 +2124,18 @@ html[data-color-mode='dark'] .notes-mdxeditor .mdxeditor-content-editable mark {
   border-radius: 8px;
   border: 1px solid var(--lm-paper-line-strong);
   background: var(--lm-paper-surface);
+  outline: none;
   color: var(--lm-paper-text);
   font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
   font-size: 12.5px;
   line-height: 1.5;
   resize: vertical;
+}
+
+.notes-frontmatter-banner__editor:focus {
+  outline: none;
+  border-color: var(--lm-paper-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 /* MD-02: 兜底代码块编辑器 */

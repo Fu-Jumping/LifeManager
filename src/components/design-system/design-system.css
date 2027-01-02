@@ -690,6 +690,15 @@
   font: inherit;
 }
 
+.lm-ds-input-el::-webkit-search-decoration,
+.lm-ds-input-el::-webkit-search-cancel-button,
+.lm-ds-input-el::-webkit-search-results-button,
+.lm-ds-input-el::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
 .lm-ds-input-el:disabled {
   cursor: not-allowed;
 }

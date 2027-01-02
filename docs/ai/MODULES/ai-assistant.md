@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2027-01-02（完成 AI 助手前端 8 项交互与视觉细节打磨：输入框底部微弱发光聚焦态、连续滚动驱动边缘渐隐消除高度跳变、回复底部快捷按钮纯图标化+悬浮提示、居中纯图标回到底部按钮、移除新对话常驻快捷键角标、将已查阅本机记录迁入右侧「依据」页签、清除折叠工作过程空块余隙、顶栏对话名称三列对称居中，详见文末；此前 2027-01-01 完成全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构：新增 `ui.ask_clarification` 使 Core 达 45 项、`AgentPendingRunStatus` 新增 `'superseded'`、落地 `cards/{cardStateTypes,AICardFrame}` 与 `aiActiveRunRegistry.ts`，退场 `dsPrimitives.tsx` / `ReasoningEffortSelect.tsx` / `ReplyLengthSelect.tsx` / 旧 `ExecutionCard`，并收口抽屉单顶栏、「存入笔记」二选一、`ClarificationDock` 交互、无痕历史传递、Mermaid 真实 SVG 缩放与 5 层 `z-index` 收束，详情见文末「2027-01-01 全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构」；此前基线：2026-12-29 完成总结图导出全链路 39 项修复与内外部 AI 安全导图能力落地：新增共享聚合层 `src/shared/summaryAggregation/*`、主进程导图引擎 `electron/export/*` 与 `summary-export=1` 隐藏窗、Core 44 工具 `summary.get_export_payload` / `summary.export_image`、`ExportArtifactCard.tsx` 与外部正交 `allowExport` 权限，并修复 `AI-03` 外部写自锁、`AI-02` 导图幻觉守卫与 `AI-09` 锁屏/内部工具治理；同日稍早完成 69 项 Agent 运行期报错与异常处理排查修复：Wave A 提交 `2b5e1b79`、Wave B 提交 `13ca5914`，及 70 项 API 接入问题与 66 项小宽度布局问题收口：提交 `408a4af1` 与 `a5804e0c`；历史基线说明保留如下：2026-12-28 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
+最后更新时间：2027-01-02（第二轮打磨：收紧并前置 AI 输入框聚焦底部发光、会话列表操作钮圆形底色与置顶图标细化、会话搜索框去硬描边与原生清空 `×`、全站文本输入框聚焦态清理及 `DSInput` 原生清空 `×` 防护、取消切入 AI 页自动折叠一级主侧栏；此前同日完成 AI 助手前端 8 项交互与视觉细节打磨：输入框底部微弱发光聚焦态、连续滚动驱动边缘渐隐消除高度跳变、回复底部快捷按钮纯图标化+悬浮提示、居中纯图标回到底部按钮、移除新对话常驻快捷键角标、将已查阅本机记录迁入右侧「依据」页签、清除折叠工作过程空块余隙、顶栏对话名称三列对称居中，详见文末；此前 2027-01-01 完成全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构：新增 `ui.ask_clarification` 使 Core 达 45 项、`AgentPendingRunStatus` 新增 `'superseded'`、落地 `cards/{cardStateTypes,AICardFrame}` 与 `aiActiveRunRegistry.ts`，退场 `dsPrimitives.tsx` / `ReasoningEffortSelect.tsx` / `ReplyLengthSelect.tsx` / 旧 `ExecutionCard`，并收口抽屉单顶栏、「存入笔记」二选一、`ClarificationDock` 交互、无痕历史传递、Mermaid 真实 SVG 缩放与 5 层 `z-index` 收束，详情见文末「2027-01-01 全站 97 项审计修复、主动需求澄清工具与统一卡片系统重构」；此前基线：2026-12-29 完成总结图导出全链路 39 项修复与内外部 AI 安全导图能力落地：新增共享聚合层 `src/shared/summaryAggregation/*`、主进程导图引擎 `electron/export/*` 与 `summary-export=1` 隐藏窗、Core 44 工具 `summary.get_export_payload` / `summary.export_image`、`ExportArtifactCard.tsx` 与外部正交 `allowExport` 权限，并修复 `AI-03` 外部写自锁、`AI-02` 导图幻觉守卫与 `AI-09` 锁屏/内部工具治理；同日稍早完成 69 项 Agent 运行期报错与异常处理排查修复：Wave A 提交 `2b5e1b79`、Wave B 提交 `13ca5914`，及 70 项 API 接入问题与 66 项小宽度布局问题收口：提交 `408a4af1` 与 `a5804e0c`；历史基线说明保留如下：2026-12-28 Batch 2 Group 2D 全部 11 项高危 P1 修复与验证：落实 Q1=1 将 4 个 `notes.*` 只读工具纳入 `LOCAL_RECORDS_READ_TOOLS`、落实 Q2=2 在关闭读取或 `local-only` 时前后端双端剥离 `@引用` 并提示、全链路保留失败/重试/引用 `@引用`、`confirmForceUndo` 落盘后代际复核与释放锁、执行记录按 `executedAt` 严格逆序撤销、`xmlReactFallback` 单遍线性扫描防 ReDoS、流式总期限尊重剩余预算、离线整固全来源屏蔽遗忘记忆、回顾信错误 API Key 脱敏、`countdown.upsert`/`dietFavorite.upsert` 覆写标记补齐及外部桥接精确白名单别名）
 
 ## 1. 模块边界
 
@@ -772,7 +772,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 实施计划：`docs/plans/2026-12-20-ai-assistant-ui-redesign-plan.md`。仅改动渲染层界面、组件、样式、对应测试与文档，未触及主进程 IPC、SQLite 存储、备份恢复或编排器消息协议。
 
 - **空间减压与四栏解死锁（P1 / P7 / P8）**：
-  - `src/App.tsx` 进入 AI 助手工作台（`key === '11'`）时自动折叠主侧栏为图标轨（约 `74px`），离开时恢复原状态（用户手动切换折叠按钮时清除恢复记忆）；精简 AI `<Drawer>` 头部高度（`padding: '10px 16px', minHeight: 48`），保留 `ai-drawer-settings-button` 与 `ai-drawer-close-button`。
+  - `src/App.tsx` 进入 AI 助手工作台（`key === '11'`）时保持用户当前主侧栏展开/折叠偏好（2027-01-02 已移除早期“自动折叠主侧栏为图标轨、离开恢复”机制，仅保留 `< 1024px` 窄窗口响应式折叠）；精简 AI `<Drawer>` 头部高度（`padding: '10px 16px', minHeight: 48`），保留 `ai-drawer-settings-button` 与 `ai-drawer-close-button`。
   - `src/pages/AIAssistant/index.tsx` 将 `defaultInspectorOpen` 改为 `false`（右侧工作台默认关闭，按需展开），默认宽与 `--awb-panel-width` 由 `340px` 提至 `400px`（`workbenchPaneResize.ts` 与 `ai-workbench-tokens.css` 同步）。
   - `ChatInfoBar.tsx` 移除冗余「模式 标准」文案并支持 `compact?: boolean`（抽屉态隐藏重复来源名称）；工作台非空会话顶栏居中显示 `activeSessionTitle`；抽屉态隐藏重复的 `ai-topbar-return-source-btn`。
   - `ConversationSidebar.tsx` 移除空底部 footer，新增会话标题实时搜索框（`data-testid="ai-chat-sidebar-search"`，`aria-label="搜索历史对话"`）与空匹配提示。
@@ -1661,3 +1661,13 @@ UI 实现注意：
 - **查阅本机记录迁入「依据」页签**：移除 `ChatInfoBar.tsx` 顶栏触发按钮与弹层，清理 `ChatShell.tsx` / `index.css` 残留选择器；由 `useAIAssistantInspectorContent` 在右侧「依据」页签「本地检索」上方展示「已查阅 N 项本机记录」嵌入式卡片（`ai-inspector-context-reads-card`）。
 - **折叠工作过程零余隙**：`ChatMessageList.tsx` 跳过 `renderBlock === null` 的空 `.aiwb-msg__block` 包装，`.aiwb-trace` 与 `.aiwb-trace__step` 折叠态清除多余 `row-gap` / `padding`。
 - **顶栏对话名称居中**：工作台 `.aiwb-header` 改为三列对称 Grid（`minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr)`），`.aiwb-header__title` 固定居中；抽屉模式显式保持 flex 布局使来源标签占满左侧宽度。
+
+### 2027-01-02 AI 助手前端第二轮打磨、全站输入框聚焦清理与取消自动折叠主侧栏
+
+实施计划见 `docs/plans/2027-01-02-ai-assistant-polish-round2-plan.md`，完成 5 项调整：
+
+- **输入框底部发光收敛与层级修正**：`src/styles/ai-workbench-tokens.css` 收紧浅/深双态 `--awb-composer-focus-glow` 羽化行程（`0 3px 7px -3px` / `0 6px 13px -6px`）并提升饱和度；`src/pages/AIAssistant/index.css` 浅/深 `.aiwb-composer:focus-within` 将 `var(--awb-composer-focus-glow)` 提到 `box-shadow` 首位，避免深色黑色投影盖住发光层。
+- **会话列表悬浮操作钮圆形底色与置顶图标细化**：`.aiwb-sidebar__action-btn` 改为 `border-radius: 9999px` 并在悬浮时展示柔和半透明圆形底色（浅/深双态，含已置顶按钮与删除危险色）；`PinIcon` / `PinOffIcon` 默认 `strokeWidth` 调为 `1.05`（对齐 Figma `6/96` 比例），移除 `ConversationSidebar.tsx` 的 `strokeWidth={1.9}` / `strokeWidth={2}` 覆写。
+- **会话搜索框去硬描边与原生清空 `×`**：`.aiwb-sidebar__search` 聚焦态改为浅底边框提亮，移除内层 `input:focus-visible` 的 `2px solid` 描边并隐藏 `::-webkit-search-cancel-button`；同时在 `src/components/design-system/design-system.css` 的 `.lm-ds-input-el` 添加全局 WebKit 原生清空 `×` 隐藏规则。
+- **全站残余输入框聚焦硬框清理**：清理 AI 内（`.aiwb-sidebar__rename-input`、`.aiwb-freeform input`、`.aiwb-model-menu__search`、`.aiwb-mem-search`、`.aiwb-mem-input`、`.aiwb-at-menu__search`、`aiAssistantClarificationDock.css`）及全站（`WeeklyReflectionScene.css`、`calendar-prototype.css`、`health-prototype.css`、`pc-prototype.css`、`TaskManagerScene.css`、`notes-prototype.css`、`notes.css`）文本输入框的硬 `2px solid` 内描边、双层聚焦框或原生蓝框，保留按钮/页签/单选复选框/滑块键盘轮廓与 `--awb-focus-ring` 令牌定义。
+- **取消切入 AI 助手页自动折叠主侧栏**：移除 `src/App.tsx` 中的 `prevCollapsedBeforeAIRef`、`restoreSidebarAfterAI` 及进入 `'11'` 时自动收窄 `collapsed` 的逻辑（保留 `< 1024px` 窄窗口响应式折叠），同步更新 `HS-10` 测试（`src/App.shellFixes.test.tsx`）。

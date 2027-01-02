@@ -2218,8 +2218,15 @@ body[data-color-mode='dark'] .notes-btn-danger:hover,
   border: 1px solid var(--n-accent-line) !important;
   border-radius: 6px;
   background: var(--n-bg);
+  outline: 0;
   color: var(--n-text);
   font-size: 11.5px;
+}
+
+#page-notes .notes-tag-input:focus {
+  outline: 0;
+  border-color: var(--n-accent) !important;
+  box-shadow: 0 0 0 2px var(--n-accent-soft);
 }
 
 #page-notes .notes-mood-btn {

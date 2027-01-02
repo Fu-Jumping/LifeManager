@@ -811,7 +811,7 @@ describe('App shell bug fixes', () => {
     expect(await screen.findByTestId('mock-user-options-modal')).toHaveTextContent('profile');
   });
 
-  it('HS-10: restores auto-collapsed sidebar when exiting AI Workbench via Return To Source, Journal Library (key 10), or onOpenPage', async () => {
+  it('HS-10: preserves primary sidebar expanded/collapsed state when entering and exiting AI Workbench via Return To Source, Journal Library (key 10), or onOpenPage', async () => {
     let openPageCb: ((page: 'daily-summary' | 'focus-timer') => void) | undefined;
     localStorage.setItem('sidebarCollapsed', 'false');
     const existingApi = (window as unknown as { electronAPI?: Record<string, unknown> }).electronAPI ?? {};
@@ -823,42 +823,61 @@ describe('App shell bug fixes', () => {
       }),
     };
 
-    render(<App />);
+    const { unmount } = render(<App />);
     await screen.findByTestId('daily-summary-page');
     await waitForSidebarMenuToSettle();
 
     const shell = screen.getByTestId('lm-app-shell');
     expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
 
-    // Path 1: Exit via handleReturnFromAIAssistant ("返回来源页")
+    // Path 1: Enter AI Workbench and exit via handleReturnFromAIAssistant ("返回来源页")
     fireEvent.click(screen.getByTestId('sidebar-nav-11'));
     await screen.findByTestId('ai-assistant-page');
-    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+    expect(localStorage.getItem('sidebarCollapsed')).toBe('false');
 
     fireEvent.click(screen.getByTestId('mock-ai-return-source'));
     await screen.findByTestId('daily-summary-page');
     expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
 
-    // Path 2: Exit via handleNavigate('10') (Journal Library)
+    // Path 2: Enter AI Workbench and exit via handleNavigate('10') (Journal Library)
     fireEvent.click(screen.getByTestId('sidebar-nav-11'));
     await screen.findByTestId('ai-assistant-page');
-    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
 
     fireEvent.click(screen.getByTestId('mock-ai-nav-journals'));
     await waitFor(() => {
       expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
     });
 
-    // Path 3: Exit via electronAPI.onOpenPage('daily-summary')
+    // Path 3: Enter AI Workbench and exit via electronAPI.onOpenPage('daily-summary')
     fireEvent.click(screen.getByTestId('sidebar-nav-11'));
     await screen.findByTestId('ai-assistant-page');
-    expect(shell).toHaveClass('lm-app-shell--sidebar-collapsed');
+    expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
 
     act(() => {
       openPageCb?.('daily-summary');
     });
     await screen.findByTestId('daily-summary-page');
     expect(shell).toHaveClass('lm-app-shell--sidebar-expanded');
+    unmount();
+
+    // Collapsed preference also stays collapsed across AI Workbench navigation
+    localStorage.setItem('sidebarCollapsed', 'true');
+    render(<App />);
+    await screen.findByTestId('daily-summary-page');
+    await waitForSidebarMenuToSettle();
+
+    const collapsedShell = screen.getByTestId('lm-app-shell');
+    expect(collapsedShell).toHaveClass('lm-app-shell--sidebar-collapsed');
+    fireEvent.click(screen.getByTestId('sidebar-nav-11'));
+    await screen.findByTestId('ai-assistant-page');
+    expect(collapsedShell).toHaveClass('lm-app-shell--sidebar-collapsed');
+    expect(localStorage.getItem('sidebarCollapsed')).toBe('true');
+
+    fireEvent.click(screen.getByTestId('mock-ai-return-source'));
+    await screen.findByTestId('daily-summary-page');
+    expect(collapsedShell).toHaveClass('lm-app-shell--sidebar-collapsed');
   });
 
   it('HS-11: stacks weekly-reflection-due-banner below SpectatorModeBanner when idle deferredFocusCount > 0 and updates on local lease flush', async () => {

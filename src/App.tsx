@@ -836,7 +836,6 @@ const AppInner: React.FC = () => {
     return saved === null ? true : saved === 'true'; // Default to true (collapsed)
   });
   const [manualNarrowExpand, setManualNarrowExpand] = useState(false);
-  const prevCollapsedBeforeAIRef = useRef<boolean | null>(null);
   const isNarrowShell = viewportWidth < NARROW_SHELL_SIDEBAR_BREAKPOINT;
   const prevNarrowShellRef = useRef(isNarrowShell);
   const isCompactAIDrawer = viewportWidth < COMPACT_AI_DRAWER_BREAKPOINT;
@@ -1770,7 +1769,6 @@ const AppInner: React.FC = () => {
   }, []);
 
   const handleCollapse = (value: boolean) => {
-      prevCollapsedBeforeAIRef.current = null;
       if (isNarrowShell) {
         // 窄视口临时展开/收起不覆盖大屏侧栏偏好
         setManualNarrowExpand(!value);
@@ -1813,13 +1811,6 @@ const AppInner: React.FC = () => {
     safeLocalStorageSetItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
   };
 
-  const restoreSidebarAfterAI = useCallback(() => {
-    if (prevCollapsedBeforeAIRef.current !== null) {
-      setCollapsed(prevCollapsedBeforeAIRef.current);
-      prevCollapsedBeforeAIRef.current = null;
-    }
-  }, []);
-
   const prevCurrentKeyRef = useRef(currentKey);
   useEffect(() => {
     const prevKey = prevCurrentKeyRef.current;
@@ -1828,7 +1819,6 @@ const AppInner: React.FC = () => {
       resetLazyRetries();
     }
     if (prevKey === '11' && currentKey !== '11') {
-      restoreSidebarAfterAI();
       setAiWorkbenchEntry(null);
     }
     if (currentKey !== '1') {
@@ -1843,7 +1833,7 @@ const AppInner: React.FC = () => {
     if (currentKey !== '8') {
       setHealthRecordAIContextState(null);
     }
-  }, [currentKey, restoreSidebarAfterAI]);
+  }, [currentKey]);
 
   const handleNavigate = (key: string) => {
     if (isOffscreenLockEnforcingRef.current && key !== '3') {
@@ -1858,7 +1848,6 @@ const AppInner: React.FC = () => {
         setManualNarrowExpand(false);
       }
       if (currentKey === '11') {
-        restoreSidebarAfterAI();
         setAiWorkbenchEntry(null);
       }
       setNotesEntryMode('journals');
@@ -1879,22 +1868,13 @@ const AppInner: React.FC = () => {
     }
 
     if (key === '11') {
-      if (isNarrowShell) {
-        setManualNarrowExpand(false);
-      }
       if (currentKey !== '11' || !aiWorkbenchEntry) {
         setAiWorkbenchEntry(buildAutomaticAIAssistantEntry());
       }
       aiDrawerTriggerRef.current = null;
       setIsAIDrawerOpen(false);
       setAiDrawerEntry(null);
-      // 进入 AI 工作台时自动收窄主导航为图标轨，把横向空间让给对话主舞台
-      if (currentKey !== '11' && !collapsed) {
-        prevCollapsedBeforeAIRef.current = false;
-        setCollapsed(true);
-      }
     } else if (currentKey === '11') {
-      restoreSidebarAfterAI();
       setAiWorkbenchEntry(null);
     }
 

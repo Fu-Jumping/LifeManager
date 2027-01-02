@@ -2229,6 +2229,15 @@ button.cal-prop:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+#page-calendar .cal-prop-edit__input:focus,
+#page-calendar .cal-prop-edit input[type="time"]:focus,
+#page-calendar .cal-prop-edit input[type="date"]:focus,
+#page-calendar .cal-prop-edit input[type="text"]:focus {
+  outline: none;
+  border-color: var(--cal-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
+}
+
 #page-calendar .cal-scene-chips {
   display: flex;
   gap: 5px;
@@ -2533,6 +2542,12 @@ button.cal-prop:disabled {
   border-radius: 7px;
   background: var(--cal-bg);
   overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.cal-stepper:focus-within {
+  border-color: var(--cal-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 .cal-stepper__btn {
@@ -2566,6 +2581,7 @@ button.cal-prop:disabled {
   border: 0;
   border-inline: 1px solid var(--lm-paper-line);
   background: transparent;
+  outline: none;
   text-align: center;
   font-size: 12.5px;
   font-weight: 600;
@@ -2902,19 +2918,14 @@ button.cal-prop:disabled {
 #page-calendar .cal-scene-chip:focus-visible,
 #page-calendar .cal-mini-btn:focus-visible,
 #page-calendar .cal-cta:focus-visible,
-#page-calendar .cal-insp-title-input:focus-visible,
-#page-calendar .cal-insp-field textarea:focus-visible,
-#page-calendar .cal-course-task-add select:focus-visible,
-#page-calendar .cal-course-task-add input:focus-visible,
-#page-calendar .cal-prop-edit input:focus-visible {
+#page-calendar .cal-course-task-add select:focus-visible {
   outline: 2px solid var(--cal-accent);
   outline-offset: 2px;
 }
 
 #page-calendar .cal-event-block:focus-visible,
 #page-calendar .cal-allpill:focus-visible,
-#page-calendar .cal-backlog-card:focus-visible,
-#page-calendar .cal-insp-title-input:focus-visible {
+#page-calendar .cal-backlog-card:focus-visible {
   outline-offset: -2px;
 }
 

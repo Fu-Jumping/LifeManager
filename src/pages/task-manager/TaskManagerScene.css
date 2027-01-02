@@ -763,6 +763,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.task-manager-inspector__control--date:focus,
+.task-manager-inspector__control--date:focus-visible {
+  outline: none;
+  background-color: var(--lm-paper-surface);
+  box-shadow: inset 0 0 0 1px var(--lm-paper-accent-line), 0 0 0 2px var(--lm-paper-accent-soft);
+}
+
 .task-manager-inspector__control--date::-webkit-calendar-picker-indicator {
   opacity: 0.56;
   cursor: pointer;
@@ -910,7 +917,8 @@
 
 .task-manager-inspector__focus-est:focus {
   background: var(--lm-paper-surface);
-  outline: 1px solid var(--lm-paper-accent-line);
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--lm-paper-accent-line), 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 .task-manager-inspector__focus-bar {

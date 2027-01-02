@@ -2775,3 +2775,13 @@
 - 落地动作：见 `docs/plans/2027-01-01-frontend-audit-remediation-and-ai-ux-refactor-plan.md` 与后续 Wave 1–3 验证记录。
 - 后续约束：任何滚动遮挡修复不得引入固定独立滚动槽或破坏暖白纸面一体感；AI 核心工具集保持 `<= 45` 且内部元工具对外 MCP 屏蔽。
 - 关联模块：全局悬浮滚动条 / 外壳与全站 9 页 / 专注悬浮窗 / `electron/ai/*` / `src/pages/AIAssistant/*` / `src/components/AIAssistant/*`
+
+- 日期：2027-01-02
+- 对话类型：关键偏好 / 关键修改（AI 助手第二轮视觉打磨、全站输入框聚焦清理与取消切页自动折叠主侧栏）
+- 对话摘要：用户反馈 AI 输入框底部发光范围过大且深色发灰、会话列表悬浮按钮缺少圆形底色且置顶图标过粗、会话搜索框聚焦有硬彩色描边和原生清空叉号，并要求全软件排查残余硬描边输入框以及取消切换到 AI 助手页自动折叠一级侧边栏的机制。
+- 落地动作与当前权威规范：
+  1. **取代 2026-12-20 第 1 条中“切入 AI 自动折叠主侧栏”规则**：进入或离开 AI 助手工作台（`key === '11'`）一律保持用户当前主侧栏展开/折叠偏好（不再使用 `prevCollapsedBeforeAIRef` / `restoreSidebarAfterAI`）；窄窗口（`< 1024px`）导航自动收起临时抽屉的响应逻辑保留不变。
+  2. **AI 输入框聚焦底部发光**：收敛 `--awb-composer-focus-glow` 的向下羽化行程并提升饱和度，且在浅/深双态 `.aiwb-composer:focus-within` 的 `box-shadow` 中将发光层排在首位，避免深色黑色阴影压暗发光层。
+  3. **会话列表悬浮操作钮**：`.aiwb-sidebar__action-btn` 改为 `border-radius: 9999px` 圆形并在悬浮时显示柔和半透明圆形底色（删除钮用危险色）；`PinIcon` / `PinOffIcon` 默认 `strokeWidth` 统一收细至 `1.05`（匹配 Figma `6/96` 比例），调用方不再覆写粗线。
+  4. **全站文本输入框聚焦与原生搜索 `×` 防护**：文本类 `<input>` / `<textarea>` 禁止直接套用生硬 `outline: 2px solid` 内描边或双层聚焦框，统一使用柔和外阴影或边界提亮（同时保留按钮、页签、单选/复选框与滑块的 `:focus-visible` 键盘轮廓，以及 `--awb-focus-ring` 令牌定义）；`design-system.css` 的 `.lm-ds-input-el` 与 `.aiwb-sidebar__search input` 统一隐藏 WebKit 原生 `::-webkit-search-cancel-button`。
+- 关联模块：`src/App.tsx` / `src/styles/ai-workbench-tokens.css` / `src/pages/AIAssistant/index.css` / `src/components/AIAssistant/{aiWorkbenchIcons.tsx,ConversationSidebar.tsx,aiAssistantClarificationDock.css}` / `src/components/design-system/design-system.css` / `src/components/reflection-letter/WeeklyReflectionScene.css` / `src/pages/{Calendar/calendar-prototype.css,HealthRecord/health-prototype.css,ProjectCompanion/pc-prototype.css,task-manager/TaskManagerScene.css,Notes/notes-prototype.css,Notes/notes.css}` / `docs/plans/2027-01-02-ai-assistant-polish-round2-plan.md`

@@ -62,7 +62,7 @@ html[data-color-mode='dark'] .health-shell {
 
 .health-shell button:focus-visible,
 .health-shell [tabindex]:focus-visible,
-.health-shell input:focus-visible,
+.health-shell input:where([type='checkbox'], [type='radio'], [type='range']):focus-visible,
 .health-shell select:focus-visible {
   outline: 2px solid var(--h-accent);
   outline-offset: 2px;
@@ -596,6 +596,7 @@ select.chip {
 input.chip:focus,
 select.chip:focus {
   border-color: var(--h-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 /* ===== 饮食与饮水：一体化主舞台（右饮水舱升顶平齐、左吃右喝） ===== */
@@ -1518,6 +1519,7 @@ select.chip:focus {
 
 .fav-add__form input:focus {
   border-color: var(--h-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 /* 饮食下半区：纯净主面上的横向一键快选常吃圆胶囊带 */
@@ -2127,6 +2129,7 @@ select.chip:focus {
 .sleep-note input:focus {
   border-color: var(--h-accent);
   background: var(--h-bg);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 /* 节律区间图（原型 15188-15391） */
