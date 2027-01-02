@@ -13,7 +13,10 @@ import type {
   TaskScene,
 } from '../../../../src/types';
 import { reconcileUpdatedTaskSideEffects } from './tasks';
-import { normalizeDayStartHour } from '../../../../src/utils/logicalDate';
+import {
+  isValidCalendarDate,
+  normalizeDayStartHour,
+} from '../../../../src/utils/logicalDate';
 import { sanitizeTaskTitle } from '../../../../src/shared/taskTitle';
 import type { ExpectedVersionRef } from '../hitlGate';
 import { resolveLogicalTodayDate } from '../readTools';
@@ -29,6 +32,7 @@ import {
   isValidIsoDate,
   normalizeClockTime,
   OCCURRENCE_SERIES_ONLY_FIELDS,
+  parseTaskOccurrenceId,
   resolveRecurringOccurrenceTarget,
   syncInitialProgressRecordIfNeeded,
   TASK_CHANGES_SCHEMA,
@@ -45,6 +49,59 @@ import type { DbWriteToolFactory } from '../toolMiddleware';
 import { serializeTypedUndoToken } from '../undoTypes';
 
 const MAX_BATCH_TASK_ITEMS = 100;
+
+const getRecurringUntilBlockReason = (
+  task: Task,
+  targetDate: string,
+  status: string | undefined,
+): 'corrupt' | 'exceeded' | null => {
+  const until = task.recurringRule?.until;
+  if (!until) {
+    return null;
+  }
+  if (!isValidCalendarDate(until)) {
+    return 'corrupt';
+  }
+  return status !== 'completed' && targetDate > until ? 'exceeded' : null;
+};
+
+const findCorruptRecurringUntilBaseTask = (
+  snapshot: DBData,
+  rawId: string,
+): Task | null => {
+  if ((snapshot.tasks ?? []).some((t) => t.id === rawId && !t.deletedAt)) {
+    return null;
+  }
+  const parsed = parseTaskOccurrenceId(rawId);
+  if (!parsed) {
+    return null;
+  }
+  const baseTask = (snapshot.tasks ?? []).find(
+    (t) => t.id === parsed.baseTaskId && !t.deletedAt && !t.archived && t.dateMode === 'recurring',
+  );
+  const until = baseTask?.recurringRule?.until;
+  return baseTask && until && !isValidCalendarDate(until) ? baseTask : null;
+};
+
+const buildBatchRescheduleTaskChanges = (
+  task: Task,
+  patch: { planDate: string; startTime?: string; endTime?: string },
+): Record<string, unknown> => {
+  const taskChanges: Record<string, unknown> = {
+    planDate: patch.planDate,
+    ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
+    ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
+  };
+  if (
+    task.dateMode === undefined
+    || task.dateMode === 'single'
+    || task.dateMode === 'range'
+    || task.dateMode === 'progress'
+  ) {
+    taskChanges.startDate = patch.planDate;
+  }
+  return taskChanges;
+};
 
 export const createTaskBatchWriteTools = (
   factory: DbWriteToolFactory,
@@ -153,11 +210,36 @@ export const createTaskBatchWriteTools = (
               ),
             };
           }
+          const effectiveOccStatus = occTarget.existingRecord?.statusOverride ?? occTarget.baseTask.status;
+          const untilBlock = getRecurringUntilBlockReason(occTarget.baseTask, item.planDate, effectiveOccStatus);
+          if (untilBlock) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                untilBlock === 'corrupt'
+                  ? `周期任务「${occTarget.baseTask.title}」的重复截止日期格式损坏，请先修复`
+                  : `周期任务「${occTarget.baseTask.title}」的重复截止日期为 ${occTarget.baseTask.recurringRule?.until}，未完成单日实例不能改期到 ${item.planDate}`,
+                true,
+              ),
+            };
+          }
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
           versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
           continue;
+        }
+        const corruptUntilBaseTask = findCorruptRecurringUntilBaseTask(snapshot, item.taskId);
+        if (corruptUntilBaseTask) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `周期任务「${corruptUntilBaseTask.title}」的重复截止日期格式损坏，请先修复`,
+              true,
+            ),
+          };
         }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
         if (!found) {
@@ -166,17 +248,17 @@ export const createTaskBatchWriteTools = (
             outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
           };
         }
-        const syncStartForValidation =
-          found.dateMode === undefined
-          || found.dateMode === 'single'
-          || found.dateMode === 'range'
-          || found.dateMode === 'progress';
-        const mergedCheck = validateMergedTaskUpdate(found, {
-          planDate: item.planDate,
-          ...(syncStartForValidation ? { startDate: item.planDate } : {}),
-          ...(item.startTime !== undefined ? { startTime: item.startTime } : {}),
-          ...(item.endTime !== undefined ? { endTime: item.endTime } : {}),
-        });
+        if (found.dateMode === 'recurring' && !found.occurrenceMeta) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `周期母任务「${found.title}」不支持直接批量改期；请改传单日实例 ID（${found.id}:YYYY-MM-DD）`,
+              true,
+            ),
+          };
+        }
+        const mergedCheck = validateMergedTaskUpdate(found, buildBatchRescheduleTaskChanges(found, item));
         if (!mergedCheck.ok) {
           return {
             ok: false,
@@ -271,14 +353,7 @@ export const createTaskBatchWriteTools = (
                   updatedAt: task.updatedAt,
                 });
 
-                const taskChanges: Record<string, unknown> = {
-                  planDate: patch.planDate,
-                  ...(task.dateMode === undefined || task.dateMode === 'single'
-                    ? { startDate: patch.planDate }
-                    : {}),
-                  ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
-                  ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
-                };
+                const taskChanges = buildBatchRescheduleTaskChanges(task, patch);
                 targetChanges.set(task.id, taskChanges);
                 const nextTask = applyTaskChangesToRecord(task, taskChanges, nowIso, dayStartHour, logicalToday);
                 updatedTasks.push(nextTask);
@@ -455,11 +530,43 @@ export const createTaskBatchWriteTools = (
               ),
             };
           }
+          const nextOccTargetDate = typeof item.changes.planDate === 'string'
+            ? item.changes.planDate
+            : (occTarget.existingRecord?.effectiveDate ?? occTarget.occurrenceDate);
+          const nextOccStatus = typeof item.changes.status === 'string'
+            ? item.changes.status
+            : (occTarget.existingRecord?.statusOverride ?? occTarget.baseTask.status);
+          if (item.changes.planDate !== undefined || item.changes.status !== undefined) {
+            const untilBlock = getRecurringUntilBlockReason(occTarget.baseTask, nextOccTargetDate, nextOccStatus);
+            if (untilBlock) {
+              return {
+                ok: false,
+                outcome: blockedOutcome(
+                  'invalid_args',
+                  untilBlock === 'corrupt'
+                    ? `周期任务「${occTarget.baseTask.title}」的重复截止日期格式损坏，请先修复`
+                    : `周期任务「${occTarget.baseTask.title}」的重复截止日期为 ${occTarget.baseTask.recurringRule?.until}，未完成单日实例不能放到 ${nextOccTargetDate}`,
+                  true,
+                ),
+              };
+            }
+          }
           resolvedOccMap.set(item.taskId, occTarget);
           summaryTitles.push(`${occTarget.baseTask.title}(${occTarget.occurrenceDate})`);
           versionRefs.push({ collection: 'tasks', entityId: occTarget.baseTask.id });
           versionRefs.push({ collection: 'taskOccurrences', entityId: occTarget.occurrenceId });
           continue;
+        }
+        const corruptUntilBaseTask = findCorruptRecurringUntilBaseTask(snapshot, item.taskId);
+        if (corruptUntilBaseTask) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `周期任务「${corruptUntilBaseTask.title}」的重复截止日期格式损坏，请先修复`,
+              true,
+            ),
+          };
         }
         const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
         if (!found) {
@@ -505,6 +612,37 @@ export const createTaskBatchWriteTools = (
               true,
             ),
           };
+        }
+        const effectiveNextMode =
+          (item.changes.dateMode as string | undefined)
+          ?? (item.changes.progressConfig !== undefined || item.changes.projectKind !== undefined
+            ? 'progress'
+            : found.dateMode);
+        if (
+          effectiveNextMode === 'progress'
+          && item.changes.status !== undefined
+          && item.changes.status !== 'completed'
+          && (found.progressConfig || item.changes.progressConfig !== undefined)
+        ) {
+          const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+          const logicalToday = resolveLogicalTodayDate(ctx.nowIso, ctx.nowIso, dayStartHour);
+          const simulated = applyTaskChangesToRecord(
+            found,
+            item.changes,
+            ctx.nowIso,
+            dayStartHour,
+            logicalToday,
+          );
+          if (simulated.status === 'completed') {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'conflict',
+                `进度任务「${found.title}」已达到目标（${simulated.progressConfig?.currentCount ?? 0}/${simulated.progressConfig?.total ?? 0}），无法直接改回未完成；如需重开请先调低当前进度或提高目标值`,
+                true,
+              ),
+            };
+          }
         }
         summaryTitles.push(found.title);
         versionRefs.push({ collection: 'tasks', entityId: item.taskId });
@@ -825,6 +963,17 @@ export const createTaskBatchWriteTools = (
       const effectiveDateForMatch = args.effectiveDate === null
         ? undefined
         : (typeof args.effectiveDate === 'string' ? args.effectiveDate : existing?.effectiveDate);
+      const isActiveOccurrenceWrite = args.deletedAt !== undefined ? args.deletedAt === null : !existing?.deletedAt;
+      if (isActiveOccurrenceWrite && baseTask.recurringRule?.until && !isValidCalendarDate(baseTask.recurringRule.until)) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `周期任务「${baseTask.title}」的重复截止日期格式损坏，请先修复`,
+            true,
+          ),
+        };
+      }
       if (!effectiveDateForMatch && !matchesRecurringTaskOnDate(baseTask, date, { startOfWeek })) {
         return {
           ok: false,
@@ -834,6 +983,29 @@ export const createTaskBatchWriteTools = (
             true,
           ),
         };
+      }
+      const nextOccStatus = args.status === null
+        ? baseTask.status
+        : (typeof args.status === 'string'
+            ? args.status
+            : (existing?.statusOverride ?? baseTask.status));
+      const targetOccDateForUntil = effectiveDateForMatch ?? date;
+      if (
+        args.deletedAt !== undefined ? args.deletedAt === null : !existing?.deletedAt
+      ) {
+        const untilBlock = getRecurringUntilBlockReason(baseTask, targetOccDateForUntil, nextOccStatus);
+        if (untilBlock) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              untilBlock === 'corrupt'
+                ? `周期任务「${baseTask.title}」的重复截止日期格式损坏，请先修复`
+                : `周期任务「${baseTask.title}」的重复截止日期为 ${baseTask.recurringRule?.until}，未完成单日实例不能放到 ${targetOccDateForUntil}`,
+              true,
+            ),
+          };
+        }
       }
       const mergedStart = args.startTime === null ? undefined : (args.startTime as string | undefined) ?? existing?.startTimeOverride ?? baseTask.startTime;
       const mergedEnd = args.endTime === null ? undefined : (args.endTime as string | undefined) ?? existing?.endTimeOverride ?? baseTask.endTime;

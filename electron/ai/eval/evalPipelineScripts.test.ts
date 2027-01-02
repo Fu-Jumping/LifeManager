@@ -162,6 +162,193 @@ describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format repo
     }
   });
 
+  it('prevents cross-provider or rewritten-baseUrl leakage of fileEnv.LM_EVAL_API_KEY while preserving process.env > .env precedence', async () => {
+    const { resolveLiveEvalConfig } = await import(
+      '../../../scripts/eval/eval-env-loader.mjs'
+    );
+    const tempEnvDir = mkdtempSync(path.join(tmpdir(), 'lm-eval-env-leak-test-'));
+    const envFile = path.join(tempEnvDir, '.env.eval.local');
+
+    try {
+      writeFileSync(
+        envFile,
+        [
+          'LM_EVAL_PROVIDER=siliconflow',
+          'LM_EVAL_BASE_URL=https://api.siliconflow.cn/v1',
+          'LM_EVAL_API_KEY=dummy-sf-generic-key',
+        ].join('\n'),
+        'utf8',
+      );
+
+      // Same provider and unchanged target URL may fall back to fileEnv.LM_EVAL_API_KEY.
+      const sameProvider = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: {},
+      });
+      expect(sameProvider.apiKey).toBe('dummy-sf-generic-key');
+
+      // Explicit process.env.LM_EVAL_API_KEY still takes precedence over .env file.
+      const procOverridesFile = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: { LM_EVAL_API_KEY: 'dummy-proc-key' },
+      });
+      expect(procOverridesFile.apiKey).toBe('dummy-proc-key');
+
+      // Cross-provider CLI or process.env override must not leak fileEnv.LM_EVAL_API_KEY.
+      const cliProviderSwitch = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        providerOverride: 'deepseek',
+        baseEnv: {},
+      });
+      expect(cliProviderSwitch.apiKey).toBe('');
+      expect(cliProviderSwitch.hasApiKey).toBe(false);
+
+      const envProviderSwitch = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: { LM_EVAL_PROVIDER: 'custom' },
+      });
+      expect(envProviderSwitch.apiKey).toBe('');
+
+      // Explicit baseUrl rewrite via CLI or process.env must not leak fileEnv.LM_EVAL_API_KEY.
+      const cliBaseUrlRewrite = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseUrlOverride: 'https://other.example.com/v1',
+        baseEnv: {},
+      });
+      expect(cliBaseUrlRewrite.apiKey).toBe('');
+
+      const envBaseUrlRewrite = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: { LM_EVAL_BASE_URL: 'https://other.example.com/v1' },
+      });
+      expect(envBaseUrlRewrite.apiKey).toBe('');
+
+      // Explicit process.env key still works even when switching provider/baseUrl.
+      const explicitProcKey = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        providerOverride: 'deepseek',
+        baseUrlOverride: 'https://api.deepseek.com/v1',
+        baseEnv: { LM_EVAL_API_KEY: 'dummy-explicit-ds-key' },
+      });
+      expect(explicitProcKey.apiKey).toBe('dummy-explicit-ds-key');
+    } finally {
+      rmSync(tempEnvDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prevents rewritten-baseUrl leakage of provider-specific fileEnv keys (DeepSeek and SiliconFlow) via CLI or process.env', async () => {
+    const { resolveLiveEvalConfig } = await import(
+      '../../../scripts/eval/eval-env-loader.mjs'
+    );
+    const tempEnvDir = mkdtempSync(path.join(tmpdir(), 'lm-eval-provider-key-leak-'));
+    const envFile = path.join(tempEnvDir, '.env.eval.local');
+
+    try {
+      writeFileSync(
+        envFile,
+        [
+          'LM_EVAL_PROVIDER=siliconflow',
+          'LM_EVAL_BASE_URL=https://api.siliconflow.cn/v1',
+          'LM_EVAL_SILICONFLOW_API_KEY=dummy-sf-specific-key',
+          'LM_EVAL_DEEPSEEK_BASE_URL=https://api.deepseek.com/v1',
+          'LM_EVAL_DEEPSEEK_API_KEY=dummy-ds-specific-key',
+        ].join('\n'),
+        'utf8',
+      );
+
+      // Unchanged base URLs (including trailing slash/case normalization) keep provider-specific keys.
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          baseUrlOverride: 'HTTPS://API.SILICONFLOW.CN/V1/',
+          baseEnv: {},
+        }).apiKey,
+      ).toBe('dummy-sf-specific-key');
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          providerOverride: 'deepseek',
+          baseUrlOverride: 'https://api.deepseek.com/v1/',
+          baseEnv: {},
+        }).apiKey,
+      ).toBe('dummy-ds-specific-key');
+
+      // SiliconFlow specific key blocked on CLI and procEnv baseUrl rewrite.
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          baseUrlOverride: 'https://evil.example.com/v1',
+          baseEnv: {},
+        }).apiKey,
+      ).toBe('');
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          baseEnv: { LM_EVAL_BASE_URL: 'https://evil.example.com/v1' },
+        }).apiKey,
+      ).toBe('');
+
+      // DeepSeek specific key blocked on CLI, procEnv LM_EVAL_DEEPSEEK_BASE_URL, and procEnv LM_EVAL_BASE_URL rewrite.
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          providerOverride: 'deepseek',
+          baseUrlOverride: 'https://evil.example.com/v1',
+          baseEnv: {},
+        }).apiKey,
+      ).toBe('');
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          providerOverride: 'deepseek',
+          baseEnv: { LM_EVAL_DEEPSEEK_BASE_URL: 'https://evil.example.com/v1' },
+        }).apiKey,
+      ).toBe('');
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          providerOverride: 'deepseek',
+          baseEnv: { LM_EVAL_BASE_URL: 'https://evil.example.com/v1' },
+        }).apiKey,
+      ).toBe('');
+
+      // Explicit process.env provider-specific keys still override when rewriting baseUrl.
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          providerOverride: 'deepseek',
+          baseUrlOverride: 'https://proxy.example.com/v1',
+          baseEnv: { LM_EVAL_DEEPSEEK_API_KEY: 'dummy-proc-ds-key' },
+        }).apiKey,
+      ).toBe('dummy-proc-ds-key');
+      expect(
+        resolveLiveEvalConfig({
+          repoRoot: tempEnvDir,
+          envFilePath: envFile,
+          baseUrlOverride: 'https://proxy.example.com/v1',
+          baseEnv: { LM_EVAL_SILICONFLOW_API_KEY: 'dummy-proc-sf-key' },
+        }).apiKey,
+      ).toBe('dummy-proc-sf-key');
+    } finally {
+      rmSync(tempEnvDir, { recursive: true, force: true });
+    }
+  });
+
   it('audits the active live eval suite and runs dry-run with --llm-judge dual reports', () => {
     const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-active-eval-test-'));
     try {

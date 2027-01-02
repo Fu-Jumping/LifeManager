@@ -4528,5 +4528,132 @@ describe('writeTools', () => {
         expect(liveDb.semesters?.some((s) => s.name === '2028春季' && s.isCurrent === false)).toBe(true);
       }
     });
+
+    it('R2-AI-07: distinguishes corrupt recurringRule.until (blocking completed occurrences too) from valid exceeded until', async () => {
+      const liveDb = createSeedSnapshot();
+      liveDb.tasks.push(
+        {
+          id: 'task-rec-corrupt',
+          title: '损坏截止周期',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2026-12-10',
+          recurringRule: { frequency: 'daily', interval: 1, until: '2026-02-30' },
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+        {
+          id: 'task-rec-valid-until',
+          title: '合法截止周期',
+          status: 'todo',
+          dateMode: 'recurring',
+          startDate: '2026-12-10',
+          recurringRule: { frequency: 'daily', interval: 1, until: '2026-12-15' },
+          isDailyPlan: true,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      );
+      liveDb.taskOccurrences = [
+        ...(liveDb.taskOccurrences ?? []),
+        {
+          id: 'task-rec-corrupt:2026-12-12',
+          taskId: 'task-rec-corrupt',
+          occurrenceDate: '2026-12-12',
+          statusOverride: 'completed',
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ];
+
+      const tools = createWriteTools({
+        getSnapshot: () => structuredClone(liveDb),
+        mutateDB: async (mutator) => {
+          const draft = structuredClone(liveDb);
+          const { changedKeys, result } = mutator(draft);
+          if (changedKeys.length > 0) Object.assign(liveDb, draft);
+          return result;
+        },
+        now: () => NOW_ISO,
+      });
+      const findTool = (name: string) => {
+        const found = tools.find((t) => t.definition.name === name);
+        if (!found) throw new Error(`Missing tool ${name}`);
+        return found;
+      };
+      const bypassCtx = createCtx({ bypassHitlWithSnapshot: true });
+      const expectedCorruptMsg = '周期任务「损坏截止周期」的重复截止日期格式损坏，请先修复';
+
+      // Completed occurrence is still blocked when recurringRule.until is corrupt across all 3 tools
+      const corruptReschedule = await findTool('tasks.batch_reschedule').execute(
+        { items: [{ taskId: 'task-rec-corrupt:2026-12-12', planDate: '2026-12-13' }] },
+        bypassCtx,
+      );
+      expect(corruptReschedule).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: expectedCorruptMsg,
+        recoverable: true,
+      });
+
+      const corruptUpdate = await findTool('tasks.batch_update').execute(
+        { items: [{ taskId: 'task-rec-corrupt:2026-12-12', changes: { planDate: '2026-12-13' } }] },
+        bypassCtx,
+      );
+      expect(corruptUpdate).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: expectedCorruptMsg,
+        recoverable: true,
+      });
+
+      const corruptUpsert = await findTool('taskOccurrence.upsert').execute(
+        { taskId: 'task-rec-corrupt', date: '2026-12-12', status: 'completed' },
+        bypassCtx,
+      );
+      expect(corruptUpsert).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: expectedCorruptMsg,
+        recoverable: true,
+      });
+
+      // Valid exceeded until preserves original messages
+      const exceededReschedule = await findTool('tasks.batch_reschedule').execute(
+        { items: [{ taskId: 'task-rec-valid-until:2026-12-12', planDate: '2026-12-20' }] },
+        bypassCtx,
+      );
+      expect(exceededReschedule).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: '周期任务「合法截止周期」的重复截止日期为 2026-12-15，未完成单日实例不能改期到 2026-12-20',
+        recoverable: true,
+      });
+
+      const exceededUpdate = await findTool('tasks.batch_update').execute(
+        { items: [{ taskId: 'task-rec-valid-until:2026-12-12', changes: { planDate: '2026-12-20' } }] },
+        bypassCtx,
+      );
+      expect(exceededUpdate).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: '周期任务「合法截止周期」的重复截止日期为 2026-12-15，未完成单日实例不能放到 2026-12-20',
+        recoverable: true,
+      });
+
+      const exceededUpsert = await findTool('taskOccurrence.upsert').execute(
+        { taskId: 'task-rec-valid-until', date: '2026-12-12', effectiveDate: '2026-12-20', status: 'todo' },
+        bypassCtx,
+      );
+      expect(exceededUpsert).toEqual({
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: '周期任务「合法截止周期」的重复截止日期为 2026-12-15，未完成单日实例不能放到 2026-12-20',
+        recoverable: true,
+      });
+    });
   });
 });

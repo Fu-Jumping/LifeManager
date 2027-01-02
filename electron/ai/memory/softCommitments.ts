@@ -258,8 +258,11 @@ const isWithinRecentWindow = (
   if (normalizedDate > todayDate) {
     return false;
   }
+  if (validFromDate && validFromDate > todayDate) {
+    return false;
+  }
   const oldestAllowed = addCalendarDays(todayDate, -RECENT_LOOKBACK_DAYS);
-  const floorDate = validFromDate && validFromDate <= todayDate && validFromDate > oldestAllowed
+  const floorDate = validFromDate && validFromDate > oldestAllowed
     ? validFromDate
     : oldestAllowed;
   return normalizedDate >= floorDate;
@@ -311,13 +314,61 @@ const normalizeEveningHour = (hour: number, localClause: string, fullText: strin
   return hour;
 };
 
+const extractWakeTimeTargetMinutes = (text: string): number | null => {
+  const colonMatch = text.match(
+    /(\d{1,2})[:：](\d{2})\s*(?:(?:前|之前|以前)\s*)?(?:起床|早起|起(?:床|来)|醒(?:来)?)/u,
+  ) ?? text.match(
+    /(?:早起|起床)\s*(?:时间|目标)?\s*(?:在|于|到)?\s*(\d{1,2})[:：](\d{2})/u,
+  );
+  if (colonMatch) {
+    const hour = Number.parseInt(colonMatch[1]!, 10);
+    const minute = Number.parseInt(colonMatch[2]!, 10);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return hour * 60 + minute;
+    }
+  }
+  const cnMatch = text.match(
+    /(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:(?:前|之前|以前)\s*)?(?:起床|早起|起(?:床|来)|醒(?:来)?)/u,
+  ) ?? text.match(
+    /(?:早起|起床)\s*(?:时间|目标)?\s*(?:在|于|到)?\s*(\d{1,2})\s*点\s*(半|[0-5]\d)?/u,
+  );
+  if (cnMatch) {
+    const hour = Number.parseInt(cnMatch[1]!, 10);
+    const minute = cnMatch[2] === '半'
+      ? 30
+      : cnMatch[2]
+        ? Number.parseInt(cnMatch[2], 10)
+        : 0;
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return hour * 60 + minute;
+    }
+  }
+  return null;
+};
+
+const toMorningMinutesOfDay = (clockTime: string): number | null => {
+  if (typeof clockTime !== 'string') {
+    return null;
+  }
+  const match = /^(\d{1,2}):(\d{2})$/.exec(clockTime.trim());
+  if (!match) {
+    return null;
+  }
+  const hour = Number.parseInt(match[1]!, 10);
+  const minute = Number.parseInt(match[2]!, 10);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null;
+  }
+  return hour * 60 + minute;
+};
+
 const extractBedtimeTargetMinutes = (text: string): number | null => {
   const explicitColonMatch = text.match(
-    /(\d{1,2})[:：](\d{2})\s*(?:(?:前|之前|以前)\s*(?:入睡|睡觉|睡|躺下|放下手机)?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
+    /(\d{1,2})[:：](\d{2})\s*(?:(?:前|之前|以前)(?!\s*(?:起床|早起|起|醒))\s*(?:入睡|睡觉|睡|躺下|放下手机)?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
   );
   const bareColonMatch = explicitColonMatch
     ? null
-    : text.match(/(\d{1,2})[:：](\d{2})(?!\s*(?:起床|起|醒))/u);
+    : text.match(/(\d{1,2})[:：](\d{2})(?!\s*(?:前|之前|以前)?\s*(?:起床|早起|起|醒))/u);
   const colonMatch = explicitColonMatch ?? bareColonMatch;
   if (colonMatch) {
     const rawHour = Number.parseInt(colonMatch[1]!, 10);
@@ -334,7 +385,7 @@ const extractBedtimeTargetMinutes = (text: string): number | null => {
   }
 
   const cnMatch = text.match(
-    /(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:(?:前|之前|以前)(?:\s*(?:入睡|睡觉|睡|躺下|放下手机))?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
+    /(\d{1,2})\s*点\s*(半|[0-5]\d)?\s*(?:(?:前|之前|以前)(?!\s*(?:起床|早起|起|醒))(?:\s*(?:入睡|睡觉|睡|躺下|放下手机))?|(?:入睡|睡觉|睡|躺下|放下手机))/u,
   );
   if (cnMatch) {
     const rawHour = Number.parseInt(cnMatch[1]!, 10);
@@ -487,6 +538,7 @@ const inspectDbDataForCommitment = (
       ? dbData.sleepRecords
       : [];
     const bedtimeTarget = extractBedtimeTargetMinutes(combinedText);
+    const wakeTarget = extractWakeTimeTargetMinutes(combinedText);
     const durationTarget = extractSleepDurationTargetMinutes(combinedText);
 
     for (const sleep of sleepRecords) {
@@ -508,6 +560,17 @@ const inspectDbDataForCommitment = (
         continue;
       }
 
+      if (wakeTarget !== null) {
+        const actualWake = toMorningMinutesOfDay(sleep.wakeTime);
+        if (actualWake !== null && actualWake <= wakeTarget) {
+          return {
+            recentlyMetHint: `最近在 ${sleep.wakeTime} 起床，早起节奏保持得很稳。`,
+            dueSoonFromTask,
+          };
+        }
+        continue;
+      }
+
       if (durationTarget !== null) {
         if (sleep.duration >= durationTarget) {
           return {
@@ -515,6 +578,10 @@ const inspectDbDataForCommitment = (
             dueSoonFromTask,
           };
         }
+        continue;
+      }
+
+      if (/(?:早起|起床)/u.test(combinedText)) {
         continue;
       }
 

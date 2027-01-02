@@ -48,6 +48,17 @@ export const INVALID_API_KEY_CHARS_MESSAGE =
   '当前保存的 API Key 包含非英文/非法字符，请在设置中重新填写。';
 
 const SURFACE_FALLBACK_STATUS_CODES = new Set([400, 403, 404, 405, 422, 500, 501, 502, 503]);
+const NON_FALLBACKABLE_VALIDATION_ERRORS = new WeakSet<ProviderValidationHttpError>();
+
+const createNonFallbackableValidationError = (
+  statusCode: number,
+  message: string,
+  surface: AIValidationSurface,
+): ProviderValidationHttpError => {
+  const err = new ProviderValidationHttpError(statusCode, message, surface);
+  NON_FALLBACKABLE_VALIDATION_ERRORS.add(err);
+  return err;
+};
 const RETRYABLE_HTTP_STATUS_CODES = new Set([429, 502, 503, 504]);
 export const MAX_TRANSIENT_HTTP_RETRIES = 2;
 export const MAX_RETRY_AFTER_MS = 5_000;
@@ -499,7 +510,7 @@ const resolveDnsAndProxyForRequest = async (
       if (dnsError instanceof Error && (dnsError.name === 'AbortError' || dnsError.name === 'TimeoutError')) {
         throw new Error('timeout');
       }
-      throw new ProviderValidationHttpError(
+      throw createNonFallbackableValidationError(
         403,
         dnsError instanceof Error ? dnsError.message : 'AI 服务域名解析不安全，已拦截请求。',
         surface,
@@ -540,7 +551,7 @@ export const postJson = async (
   try {
     validateAiProviderBaseUrl(url);
   } catch (urlError) {
-    throw new ProviderValidationHttpError(
+    throw createNonFallbackableValidationError(
       403,
       urlError instanceof Error ? urlError.message : 'AI 服务地址不安全或格式无效',
       surface,
@@ -661,7 +672,7 @@ export const getJson = async (
   try {
     validateAiProviderBaseUrl(url);
   } catch (urlError) {
-    throw new ProviderValidationHttpError(
+    throw createNonFallbackableValidationError(
       403,
       urlError instanceof Error ? urlError.message : 'AI 服务地址不安全或格式无效',
       surface,
@@ -881,24 +892,36 @@ export const readBoundedTextWithAbort = async (
     throw new Error('timeout');
   }
 
-  let raw: string;
-  let cleanupAbort = () => {};
-  try {
-    const readPromise = readBoundedText(response, maxBytes);
-    if (!signal && !externalSignal) {
-      raw = await readPromise;
-    } else {
+  const contentLengthHeader = response.headers?.get?.('content-length');
+  if (contentLengthHeader) {
+    const parsedLength = Number(contentLengthHeader);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      void response.body?.cancel?.().catch(() => undefined);
+      throw new Error(`服务端返回内容过大（超过 ${Math.round(maxBytes / 1024)} KB 上限）`);
+    }
+  }
+
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    let cleanupAbort = () => {};
+    try {
+      const readPromise = readBoundedText(response, maxBytes);
+      if (!signal && !externalSignal) {
+        const raw = await readPromise;
+        throwIfRunCancelled(externalSignal);
+        return raw;
+      }
       void readPromise.catch(() => undefined);
       const abortPromise = new Promise<never>((_resolve, reject) => {
         const onExternalAbort = () => {
           cleanupAbort();
-          void response.body?.cancel?.().catch(() => undefined);
           reject(new ProviderRunCancelledError());
+          void response.body?.cancel?.().catch(() => undefined);
         };
         const onSignalAbort = () => {
           cleanupAbort();
-          void response.body?.cancel?.().catch(() => undefined);
           reject(externalSignal?.aborted ? new ProviderRunCancelledError() : new Error('timeout'));
+          void response.body?.cancel?.().catch(() => undefined);
         };
         cleanupAbort = () => {
           externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -915,22 +938,113 @@ export const readBoundedTextWithAbort = async (
         externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
         signal?.addEventListener('abort', onSignalAbort, { once: true });
       });
-      raw = await Promise.race([readPromise, abortPromise]);
+      const raw = await Promise.race([readPromise, abortPromise]);
+      throwIfRunCancelled(externalSignal);
+      if (signal?.aborted) {
+        throw new Error('timeout');
+      }
+      return raw;
+    } catch (error) {
+      if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (
+        signal?.aborted
+        || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+      ) {
+        throw new Error('timeout');
+      }
+      throw error;
+    } finally {
+      cleanupAbort();
     }
+  }
+
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  let abortedError: Error | null = null;
+  let abortReject: ((err: Error) => void) | null = null;
+  const abortPromise = signal || externalSignal
+    ? new Promise<never>((_resolve, reject) => {
+        abortReject = reject;
+      })
+    : null;
+  if (abortPromise) {
+    void abortPromise.catch(() => undefined);
+  }
+  const triggerAbort = (err: Error) => {
+    if (abortedError) return;
+    abortedError = err;
+    abortReject?.(err);
+    void reader.cancel(err).catch(() => undefined);
+  };
+  const onExternalAbort = () => triggerAbort(new ProviderRunCancelledError());
+  const onSignalAbort = () =>
+    triggerAbort(externalSignal?.aborted ? new ProviderRunCancelledError() : new Error('timeout'));
+
+  if (externalSignal?.aborted) {
+    onExternalAbort();
+  } else if (signal?.aborted) {
+    onSignalAbort();
+  } else {
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+    signal?.addEventListener('abort', onSignalAbort, { once: true });
+  }
+
+  try {
+    while (true) {
+      if (abortedError) {
+        throw abortedError;
+      }
+      const next = abortPromise
+        ? await Promise.race([reader.read(), abortPromise])
+        : await reader.read();
+      if (abortedError) {
+        throw abortedError;
+      }
+      throwIfRunCancelled(externalSignal);
+      if (signal?.aborted) {
+        throw new Error('timeout');
+      }
+      if (next.done) {
+        break;
+      }
+      const chunk = Buffer.from(next.value);
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        void reader.cancel().catch(() => undefined);
+        throw new Error(`服务端返回内容过大（超过 ${Math.round(maxBytes / 1024)} KB 上限）`);
+      }
+      chunks.push(chunk);
+    }
+    if (abortedError) {
+      throw abortedError;
+    }
+    throwIfRunCancelled(externalSignal);
+    if (signal?.aborted) {
+      throw new Error('timeout');
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
   } catch (error) {
     if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
       throw new ProviderRunCancelledError();
     }
-    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    if (
+      signal?.aborted
+      || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
+    ) {
       throw new Error('timeout');
     }
     throw error;
   } finally {
-    cleanupAbort();
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+    signal?.removeEventListener('abort', onSignalAbort);
+    try {
+      reader.releaseLock?.();
+    } catch {
+      // Ignore releaseLock failure if stream is already errored/cancelled.
+    }
   }
-
-  throwIfRunCancelled(externalSignal);
-  return raw;
 };
 
 export const readBoundedBody = async (
@@ -1047,14 +1161,14 @@ export const consumeStreamingBody = async (
 
   const onExternalAbortRace = () => {
     const err = new ProviderRunCancelledError();
-    void reader.cancel(err).catch(() => undefined);
     rejectAbortWait?.(err);
+    void reader.cancel(err).catch(() => undefined);
   };
   const onTimeoutAbortRace = () => {
     const err = new Error('timeout');
     err.name = 'TimeoutError';
-    void reader.cancel(err).catch(() => undefined);
     rejectAbortWait?.(err);
+    void reader.cancel(err).catch(() => undefined);
   };
   deps.externalSignal?.addEventListener('abort', onExternalAbortRace, { once: true });
   deps.timeout.signal.addEventListener('abort', onTimeoutAbortRace, { once: true });
@@ -1333,6 +1447,7 @@ export const runWithSurfaceFallback = async <T>(
 
     const canFallback =
       primaryError instanceof ProviderValidationHttpError
+      && !NON_FALLBACKABLE_VALIDATION_ERRORS.has(primaryError)
       && Boolean(options.fallbackSurface)
       && SURFACE_FALLBACK_STATUS_CODES.has(primaryError.statusCode);
 

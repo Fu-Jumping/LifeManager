@@ -11,10 +11,7 @@ import type {
   AgentToolListOptions,
 } from './toolContract';
 
-const INTERNAL_ALLOWED_ARG_KEYS = new Set<string>(['expectedVersions']);
-
 const CREDENTIAL_GUARD_EXEMPT_ARG_KEYS = new Set<string>([
-  'expectedVersions',
   'expectedContentHash',
   'oldText',
   'taskId',
@@ -28,49 +25,10 @@ const CREDENTIAL_GUARD_EXEMPT_ARG_KEYS = new Set<string>([
   'trashId',
   'intakeId',
   'id',
-  'fieldKey',
 ]);
 
 export const SENSITIVE_CREDENTIAL_BLOCK_MESSAGE =
   '出于隐私安全考虑，系统已拦截疑似密码、密钥或银行卡号等敏感凭证，不会保存到本地记录。';
-
-const isValidExpectedVersionsArg = (value: unknown): boolean => {
-  if (!Array.isArray(value)) {
-    return false;
-  }
-  return value.every((item) => {
-    if (!isPlainObject(item)) {
-      return false;
-    }
-    if (typeof item.collection !== 'string' || item.collection.trim().length === 0) {
-      return false;
-    }
-    if (typeof item.entityId !== 'string') {
-      return false;
-    }
-    if (
-      item.expectedUpdatedAt !== undefined
-      && item.expectedUpdatedAt !== null
-      && typeof item.expectedUpdatedAt !== 'string'
-    ) {
-      return false;
-    }
-    if (
-      item.expectedContentHash !== undefined
-      && item.expectedContentHash !== null
-      && typeof item.expectedContentHash !== 'string'
-    ) {
-      return false;
-    }
-    if (item.notePath !== undefined && typeof item.notePath !== 'string') {
-      return false;
-    }
-    if (item.role !== undefined && item.role !== 'primary' && item.role !== 'side_effect') {
-      return false;
-    }
-    return true;
-  });
-};
 
 const MAX_CREDENTIAL_SCAN_DEPTH = 12;
 
@@ -85,6 +43,14 @@ export const findSensitiveCredentialInArgs = (
   if (typeof value === 'string') {
     return containsSensitiveCredential(value);
   }
+  if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+    const view = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const decoded = Buffer.from(view).toString('utf8');
+    return containsSensitiveCredential(decoded);
+  }
+  if (value instanceof ArrayBuffer) {
+    return containsSensitiveCredential(Buffer.from(value).toString('utf8'));
+  }
   if (Array.isArray(value)) {
     if (seen.has(value)) {
       return { matched: false };
@@ -98,12 +64,65 @@ export const findSensitiveCredentialInArgs = (
     }
     return { matched: false };
   }
+  if (value instanceof Map) {
+    if (seen.has(value)) {
+      return { matched: false };
+    }
+    seen.add(value);
+    for (const [entryKey, entryValue] of value.entries()) {
+      const keyHit = findSensitiveCredentialInArgs(entryKey, seen, depth + 1);
+      if (keyHit.matched) return keyHit;
+      const valHit = findSensitiveCredentialInArgs(entryValue, seen, depth + 1);
+      if (valHit.matched) return valHit;
+    }
+    return { matched: false };
+  }
+  if (value instanceof Set) {
+    if (seen.has(value)) {
+      return { matched: false };
+    }
+    seen.add(value);
+    for (const item of value.values()) {
+      const hit = findSensitiveCredentialInArgs(item, seen, depth + 1);
+      if (hit.matched) return hit;
+    }
+    return { matched: false };
+  }
   if (typeof value === 'object' && value !== null) {
     if (seen.has(value)) {
       return { matched: false };
     }
     seen.add(value);
     for (const [key, entryValue] of Object.entries(value)) {
+      const keyHit = containsSensitiveCredential(key);
+      if (keyHit.matched) {
+        return keyHit;
+      }
+      if (key === 'expectedVersions' && Array.isArray(entryValue)) {
+        if (depth + 1 > MAX_CREDENTIAL_SCAN_DEPTH) {
+          continue;
+        }
+        for (const evItem of entryValue) {
+          if (isPlainObject(evItem)) {
+            if (depth + 2 > MAX_CREDENTIAL_SCAN_DEPTH) {
+              continue;
+            }
+            for (const [evKey, evVal] of Object.entries(evItem)) {
+              const evKeyHit = containsSensitiveCredential(evKey);
+              if (evKeyHit.matched) return evKeyHit;
+              if (evKey === 'expectedContentHash' || evKey === 'entityId') {
+                continue;
+              }
+              const evValHit = findSensitiveCredentialInArgs(evVal, seen, depth + 2);
+              if (evValHit.matched) return evValHit;
+            }
+          } else {
+            const evHit = findSensitiveCredentialInArgs(evItem, seen, depth + 1);
+            if (evHit.matched) return evHit;
+          }
+        }
+        continue;
+      }
       if (CREDENTIAL_GUARD_EXEMPT_ARG_KEYS.has(key)) {
         continue;
       }
@@ -128,9 +147,6 @@ const findUnknownTopLevelArgKeys = (
 
   const supportedKeys = Object.keys(params.properties);
   const allowedKeys = new Set<string>(supportedKeys);
-  for (const internalKey of INTERNAL_ALLOWED_ARG_KEYS) {
-    allowedKeys.add(internalKey);
-  }
   if (acceptedArgAliases) {
     for (const alias of acceptedArgAliases) {
       allowedKeys.add(alias);
@@ -282,15 +298,6 @@ export const createAgentToolRegistry = (
         };
       }
 
-      if (rawArgs.expectedVersions !== undefined && !isValidExpectedVersionsArg(rawArgs.expectedVersions)) {
-        return {
-          kind: 'blocked',
-          code: 'invalid_args',
-          message: '操作参数 expectedVersions 格式有误，必须为包含 collection 和 entityId 的数组',
-          recoverable: true,
-        };
-      }
-
       const { unknownKeys, supportedKeys } = findUnknownTopLevelArgKeys(
         tool.definition,
         rawArgs,
@@ -323,16 +330,6 @@ export const createAgentToolRegistry = (
           code: 'invalid_args',
           message,
           recoverable: true,
-        };
-      }
-
-      if (
-        rawArgs.expectedVersions !== undefined
-        && normalizedArgs.expectedVersions === undefined
-      ) {
-        normalizedArgs = {
-          ...normalizedArgs,
-          expectedVersions: rawArgs.expectedVersions,
         };
       }
 

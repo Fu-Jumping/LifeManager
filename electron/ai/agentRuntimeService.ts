@@ -240,6 +240,7 @@ interface ActiveRunState {
   explicitWrite: boolean;
   skillState: RunSkillState;
   extraToolDomains: Set<ExtraToolDomainId>;
+  webSearchEnabled?: boolean;
   cancelReg?: AIRunRegistration;
 }
 
@@ -473,6 +474,7 @@ export const wrapToolWithPermissionPolicy = (
   tool: AgentRegisteredTool,
   getSnapshot: () => DBData,
   getWebSearchService?: () => AIWebSearchService | null | undefined,
+  getRunWebSearchEnabled?: (runId: string) => boolean | undefined,
 ): AgentRegisteredTool => ({
   ...tool,
   execute: async (args, ctx) => {
@@ -507,9 +509,12 @@ export const wrapToolWithPermissionPolicy = (
           recoverable: false,
         };
       }
-      const webSearchBlockedByToggle = getWebSearchService
-        ? !isEffectiveWebSearchEnabled(aiSettings, getWebSearchService())
-        : aiSettings?.enableWebSearch === false;
+      const turnWebSearchEnabled = getRunWebSearchEnabled?.(ctx.runId);
+      const webSearchBlockedByToggle =
+        turnWebSearchEnabled === false
+        || (getWebSearchService
+          ? !isEffectiveWebSearchEnabled(aiSettings, getWebSearchService(), turnWebSearchEnabled)
+          : aiSettings?.enableWebSearch === false);
       if (webSearchBlockedByToggle) {
         return {
           kind: 'blocked',
@@ -785,6 +790,35 @@ export const createAIAgentService = (
         getLiveFocusSnapshot:
           deps.getLiveFocusSnapshot
           ?? (deps.focusRuntime ? () => deps.focusRuntime!.getSnapshot() : undefined),
+        getSnapshotGeneration: deps.getSnapshot
+          ? undefined
+          : () => {
+              if (
+                lastSyncedFtsSqliteDb !== sqliteDb
+                || (sqliteDb !== null && hasFtsRecordsRebuildPending(sqliteDb))
+              ) {
+                return null;
+              }
+              return getDBGenerationSnapshot().mainDBGeneration;
+            },
+        getDirtyFtsCollections: deps.getSnapshot
+          ? undefined
+          : () => {
+              if (
+                lastSyncedFtsSqliteDb !== sqliteDb
+                || (sqliteDb !== null && hasFtsRecordsRebuildPending(sqliteDb))
+              ) {
+                return null;
+              }
+              const genSnap = getDBGenerationSnapshot();
+              const dirty = new Set<keyof DBData>();
+              for (const col of FTS_RECORD_COLLECTIONS) {
+                if (genSnap.collectionGenerations[col] !== lastSyncedCollectionGens[col]) {
+                  dirty.add(col);
+                }
+              }
+              return dirty;
+            },
         now,
       });
 
@@ -946,7 +980,14 @@ export const createAIAgentService = (
               }
         ));
 
-      const wrappedReadTools = readTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot, () => webSearchService));
+      const wrappedReadTools = readTools.map((tool) =>
+        wrapToolWithPermissionPolicy(
+          tool,
+          getSnapshot,
+          () => webSearchService,
+          (activeRunId) => activeRuns.get(activeRunId)?.webSearchEnabled,
+        ),
+      );
       const wrappedSignatureTools = signatureTools.map((tool) => wrapToolWithPermissionPolicy(tool, getSnapshot));
       const wrappedSummaryTools = wrapWithPersistentIdempotency(summaryTools).map((tool) =>
         wrapToolWithPermissionPolicy(tool, getSnapshot),
@@ -1128,7 +1169,6 @@ export const createAIAgentService = (
     const existingState = activeRuns.get(existingRunId);
     if (existingState?.cancelReg?.signal?.aborted) {
       activeRunBySessionId.delete(sessionLockKey);
-      activeRuns.delete(existingRunId);
     }
   };
 
@@ -1350,6 +1390,7 @@ export const createAIAgentService = (
         bundle.webSearchService,
         input.webSearchEnabled,
       );
+      runState.webSearchEnabled = effectiveWebSearchEnabled;
 
       const result = await runAgentLoop(
         {
@@ -1529,10 +1570,21 @@ export const createAIAgentService = (
       const resumeSnapshot = getSnapshot();
       const resumeAiSettings = resumeSnapshot.settings?.ai;
       const resumeScheduleSettings = resumeSnapshot.settings?.schedule;
+      let checkpointDisabledWebSearch = false;
+      if (pending?.stateJson) {
+        try {
+          const parsedState = JSON.parse(pending.stateJson) as {
+            inputContext?: { webSearchEnabled?: unknown };
+          };
+          checkpointDisabledWebSearch = parsedState?.inputContext?.webSearchEnabled === false;
+        } catch {
+          checkpointDisabledWebSearch = false;
+        }
+      }
       const effectiveWebSearchEnabled = isEffectiveWebSearchEnabled(
         resumeAiSettings,
         bundle.webSearchService,
-        input.webSearchEnabled,
+        checkpointDisabledWebSearch ? false : input.webSearchEnabled,
       );
 
       return await resumeAgentLoop(
@@ -1557,6 +1609,7 @@ export const createAIAgentService = (
             runState.incognito = resumeCtx.incognito || isEphemeral;
             runState.explicitWrite = hasExplicitWriteRequest(resumeCtx.userInput);
             runState.skillState.emotionLevel = resumeCtx.emotionLevel;
+            runState.webSearchEnabled = effectiveWebSearchEnabled;
             if (!runState.cancelReg) {
               runState.cancelReg = registerAIRun(activeRunId);
             }

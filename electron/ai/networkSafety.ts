@@ -2,7 +2,8 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
+import zlib from 'node:zlib';
 
 const DEFAULT_MAX_ERROR_TEXT = 200;
 
@@ -373,7 +374,7 @@ export const redactSecretFromError = (
       result = result.split(trimmed).join('[REDACTED]');
     }
   }
-  result = result.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]');
+  result = result.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [REDACTED]');
   result = result.replace(/([?&](?:api[_-]?key|key|token)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
   return result;
 };
@@ -632,12 +633,20 @@ export const hasEnvironmentProxyForUrl = (
   return Boolean((protocolProxy && protocolProxy.trim()) || (allProxy && allProxy.trim()));
 };
 
-const isNonDirectPacProxy = (pacResult: string): boolean => {
-  const directives = pacResult
+const parsePacDirectives = (pacResult: string): string[] =>
+  pacResult
     .split(';')
     .map((part) => part.trim().toUpperCase())
     .filter(Boolean);
+
+const isNonDirectPacProxy = (pacResult: string): boolean => {
+  const directives = parsePacDirectives(pacResult);
   return directives.some((part) => part !== 'DIRECT' && !part.startsWith('DIRECT '));
+};
+
+const isExplicitDirectPac = (pacResult: string): boolean => {
+  const directives = parsePacDirectives(pacResult);
+  return directives.length > 0 && directives.every((part) => part === 'DIRECT' || part.startsWith('DIRECT '));
 };
 
 export interface ProxyResolutionResult {
@@ -665,6 +674,9 @@ export const resolveProxyConfigForUrl = async (
       if (typeof pac === 'string' && isNonDirectPacProxy(pac)) {
         return { useProxy: true, ...(options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
       }
+      if (typeof pac === 'string' && isExplicitDirectPac(pac)) {
+        return { useProxy: false };
+      }
       return { useProxy: envHasProxy, ...(envHasProxy && options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
     } catch {
       return { useProxy: envHasProxy, ...(envHasProxy && options.electronNetFetch ? { netFetch: options.electronNetFetch } : {}) };
@@ -685,6 +697,9 @@ export const resolveProxyConfigForUrl = async (
         );
         if (typeof pac === 'string' && isNonDirectPacProxy(pac)) {
           return { useProxy: true, ...(netFetchFn ? { netFetch: netFetchFn } : {}) };
+        }
+        if (typeof pac === 'string' && isExplicitDirectPac(pac)) {
+          return { useProxy: false };
         }
       }
       return { useProxy: envHasProxy, ...(envHasProxy && netFetchFn ? { netFetch: netFetchFn } : {}) };
@@ -914,7 +929,42 @@ export const fetchWithPinnedDns = (
               resolve(new Response(null, { status, statusText, headers: responseHeaders }));
               return;
             }
-            const webStream = Readable.toWeb(res) as ReadableStream<Uint8Array>;
+            let responseStream: NodeJS.ReadableStream = res;
+            const rawContentEncoding = responseHeaders.get('content-encoding');
+            if (rawContentEncoding) {
+              const encodings = rawContentEncoding
+                .split(',')
+                .map((item) => item.trim().toLowerCase())
+                .filter((item) => item.length > 0 && item !== 'identity');
+              let supported = true;
+              const transforms: NodeJS.ReadWriteStream[] = [];
+              for (const encoding of [...encodings].reverse()) {
+                if (encoding === 'gzip' || encoding === 'x-gzip') {
+                  transforms.push(zlib.createGunzip());
+                } else if (encoding === 'deflate') {
+                  transforms.push(zlib.createInflate());
+                } else if (encoding === 'br') {
+                  transforms.push(zlib.createBrotliDecompress());
+                } else {
+                  supported = false;
+                  break;
+                }
+              }
+              if (supported && transforms.length > 0) {
+                const lastTransform = transforms[transforms.length - 1]!;
+                pipeline([res, ...transforms], () => {
+                  // Bidirectional error/close teardown is handled by node:stream pipeline.
+                });
+                responseStream = lastTransform;
+                responseHeaders.delete('content-encoding');
+                responseHeaders.delete('content-length');
+              } else if (!supported) {
+                for (const transform of transforms) {
+                  (transform as { destroy?: () => void }).destroy?.();
+                }
+              }
+            }
+            const webStream = Readable.toWeb(responseStream as Readable) as ReadableStream<Uint8Array>;
             resolve(new Response(webStream, { status, statusText, headers: responseHeaders }));
           },
         );

@@ -318,12 +318,15 @@ const isNotDeleted = (item: unknown): boolean => {
 };
 
 const getTaskAnchorSpan = (task: Task): { start: string; end: string } | null => {
-  const start = task.planDate || task.startDate;
+  const isSpanTask = task.dateMode === 'range' || task.dateMode === 'progress';
+  const start = isSpanTask
+    ? (task.startDate || task.planDate)
+    : (task.planDate || task.startDate);
   if (!start) {
     return null;
   }
   const end =
-    task.endDate && (!task.planDate || task.dateMode === 'range' || task.dateMode === 'progress')
+    task.endDate && (!task.planDate || isSpanTask)
       ? task.endDate
       : start;
   return {
@@ -2350,7 +2353,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         .filter((letter) => isNotDeleted(letter))
         .filter((letter) => (!weekStart || letter.weekStart === weekStart))
         .filter((letter) => (!actionStatus || letter.suggestedAction?.status === actionStatus))
-        .sort((left, right) => right.weekStart.localeCompare(left.weekStart) || right.generatedAt.localeCompare(left.generatedAt));
+        .sort((left, right) => right.weekStart.localeCompare(left.weekStart) || String(right.generatedAt ?? '').localeCompare(String(left.generatedAt ?? '')));
 
       const items = filtered.slice(0, limit);
       return {
@@ -2887,7 +2890,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           const lower = fullText.toLowerCase();
           return queryTerms.every((term) => lower.includes(term));
         })
-        .sort((left, right) => right.msg.createdAt.localeCompare(left.msg.createdAt));
+        .sort((left, right) => String(right.msg.createdAt ?? '').localeCompare(String(left.msg.createdAt ?? '')));
 
       const items = matched.slice(0, limit).map(({ msg, fullText }) => ({
         id: msg.id,

@@ -162,8 +162,8 @@ export const TASK_CHANGES_SCHEMA = {
     progressConfig: PROGRESS_CONFIG_SCHEMA,
     projectKind: { type: 'string', enum: [...VALID_PROJECT_KINDS] },
     estimatedTime: { type: 'number' },
-    startTime: { type: 'string' },
-    endTime: { type: 'string' },
+    startTime: { type: ['string', 'null'] },
+    endTime: { type: ['string', 'null'] },
     color: { type: 'string' },
     scene: { type: 'string', enum: [...VALID_TASK_SCENES, 'habit'] },
     quadrant: { type: 'string', enum: [...VALID_TASK_QUADRANTS] },
@@ -253,10 +253,14 @@ export const clampIntRange = (value: number, min: number, max: number): number =
   return Math.min(max, Math.max(min, Math.round(value)));
 };
 
+const MIN_CLAMPED_UTC_MS = Date.UTC(100, 0, 1);
+const MAX_CLAMPED_UTC_MS = Date.UTC(9999, 11, 31);
+
 export const addDaysIso = (isoDate: string, days: number): string => {
   const [year, month, day] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(year, month - 1, day + days));
-  return dt.toISOString().slice(0, 10);
+  const rawMs = Date.UTC(year, month - 1, day + days);
+  const clampedMs = Math.min(MAX_CLAMPED_UTC_MS, Math.max(MIN_CLAMPED_UTC_MS, rawMs));
+  return new Date(clampedMs).toISOString().slice(0, 10);
 };
 
 export const getWeekRangeForDate = (
@@ -536,10 +540,14 @@ export const buildOccurrenceRecordFromChanges = (
   if (typeof changes.description === 'string') {
     next.descriptionOverride = changes.description;
   }
-  if (typeof changes.startTime === 'string') {
+  if (changes.startTime === null) {
+    delete next.startTimeOverride;
+  } else if (typeof changes.startTime === 'string') {
     next.startTimeOverride = changes.startTime;
   }
-  if (typeof changes.endTime === 'string') {
+  if (changes.endTime === null) {
+    delete next.endTimeOverride;
+  } else if (typeof changes.endTime === 'string') {
     next.endTimeOverride = changes.endTime;
   }
   if (typeof changes.estimatedTime === 'number') {
@@ -947,6 +955,12 @@ export const applyTaskChangesToRecord = (
   if (rawEndDate === null || incomingProjectKind === 'continuous') {
     delete nextTask.endDate;
   }
+  if (changes.startTime === null) {
+    delete nextTask.startTime;
+  }
+  if (changes.endTime === null) {
+    delete nextTask.endTime;
+  }
 
   if (effectiveDateMode === 'progress') {
     const resolvedStartDate = nextTask.startDate ?? nextTask.planDate ?? logicalToday;
@@ -955,6 +969,12 @@ export const applyTaskChangesToRecord = (
 
     if (incomingProgressConfig) {
       const prevCfg = current.progressConfig;
+      const prevUnitKind = prevCfg
+        ? (prevCfg.type === 'time' ? (prevCfg.unit === '天' ? 'day' : 'minute') : 'count')
+        : null;
+      const nextUnitKind = incomingProgressConfig.type === 'time'
+        ? (incomingProgressConfig.unit === '天' ? 'day' : 'minute')
+        : 'count';
       const isNonDayTime =
         incomingProgressConfig.type === 'time' && incomingProgressConfig.unit !== '天';
       let resolvedCurrentCount: number;
@@ -974,12 +994,6 @@ export const applyTaskChangesToRecord = (
               : fallbackSpent;
         }
       } else {
-        const prevUnitKind = prevCfg
-          ? (prevCfg.type === 'time' ? (prevCfg.unit === '天' ? 'day' : 'minute') : 'count')
-          : null;
-        const nextUnitKind = incomingProgressConfig.type === 'time'
-          ? (incomingProgressConfig.unit === '天' ? 'day' : 'minute')
-          : 'count';
         resolvedCurrentCount =
           incomingProgressConfig.currentCount !== undefined
             ? incomingProgressConfig.currentCount
@@ -992,6 +1006,22 @@ export const applyTaskChangesToRecord = (
         currentCount: resolvedCurrentCount,
         logs: prevCfg?.logs ? structuredClone(prevCfg.logs) : [],
       };
+      if (prevUnitKind !== null && prevUnitKind !== nextUnitKind && current.projectMeta) {
+        const nextProjectMeta = { ...current.projectMeta };
+        delete nextProjectMeta.completedAt;
+        delete nextProjectMeta.completionSource;
+        delete nextProjectMeta.completedProgressSnapshot;
+        if (current.projectMeta.status === 'completed' || current.status === 'completed') {
+          nextProjectMeta.reopenedAt = nowIso;
+          if (nextProjectMeta.status === 'completed') {
+            nextProjectMeta.status = 'in_progress';
+          }
+          if (nextTask.status === 'completed') {
+            nextTask.status = 'todo';
+          }
+        }
+        nextTask.projectMeta = nextProjectMeta;
+      }
     }
 
     const nextKind: ProjectKind =
@@ -1005,7 +1035,7 @@ export const applyTaskChangesToRecord = (
     }
 
     nextTask.projectMeta = {
-      ...(current.projectMeta ?? { status: 'not_started', manualStatus: null }),
+      ...(nextTask.projectMeta ?? current.projectMeta ?? { status: 'not_started', manualStatus: null }),
       kind: nextKind,
     };
 
@@ -1140,9 +1170,13 @@ export const validateTaskPatchObject = (
       }
       case 'startTime':
       case 'endTime': {
+        if (value === null) {
+          normalized[key] = null;
+          break;
+        }
         const clock = normalizeClockTime(value, key === 'endTime' ? { allow24: true } : undefined);
         if (!clock) {
-          return { ok: false, error: `${key} 必须为有效的 HH:MM 时间` };
+          return { ok: false, error: `${key} 必须为有效的 HH:MM 时间或 null` };
         }
         normalized[key] = clock;
         break;

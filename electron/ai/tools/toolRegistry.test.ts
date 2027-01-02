@@ -612,7 +612,7 @@ describe('toolRegistry', () => {
     expect(readOutcome.kind).toBe('ok');
     expect(readSpy).toHaveBeenCalledTimes(1);
 
-    // 豁免键（如 oldText 用于从笔记删除旧密码，以及内部 ID / expectedVersions / expectedContentHash）不被误拦
+    // 豁免键（如 oldText 用于从笔记删除旧密码，以及内部 ID / expectedContentHash）不被误拦
     const cleanOldSecretOutcome = await registry.executeToolCall(
       {
         id: 'write-exempt',
@@ -621,7 +621,6 @@ describe('toolRegistry', () => {
           oldText: '银行卡密码是：123456，API Key: sk-1234567890abcdef1234',
           newText: '（已清理历史敏感记录）',
           expectedContentHash: '6222021001123456789',
-          expectedVersions: [{ collection: 'notes', entityId: '6222021001123456789' }],
           taskId: '6222021001123456789',
           memoryId: 'sk-1234567890abcdef1234',
           fieldKey: 'password_reset',
@@ -631,6 +630,11 @@ describe('toolRegistry', () => {
     );
     expect(cleanOldSecretOutcome.kind).toBe('ok');
     expect(writeSpy).toHaveBeenCalledTimes(1);
+    expect(
+      findSensitiveCredentialInArgs({
+        expectedVersions: [{ collection: 'notes', entityId: '6222021001123456789' }],
+      }).matched,
+    ).toBe(false);
   });
 
   it('BUG-06c: notes.rename and notes.move accept both canonical sourcePath/targetPath and oldPath/newPath aliases through toolRegistry', async () => {
@@ -767,7 +771,7 @@ describe('toolRegistry', () => {
     ).toEqual(['records.query']);
   });
 
-  it('AI-151 & AI-085: rejects malformed expectedVersions, merges unknown-key hints, and blocks credentials directly in toolMiddleware', async () => {
+  it('AI-151 & AI-085: rejects unexpected expectedVersions as an unknown field, merges unknown-key hints, and blocks credentials directly in toolMiddleware', async () => {
     const registry = createAgentToolRegistry([
       makeTool('custom.echo', {
         riskTier: 'tier_a',
@@ -792,6 +796,9 @@ describe('toolRegistry', () => {
       makeContext(),
     );
     expect(badVersions).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+    if (badVersions.kind === 'blocked') {
+      expect(badVersions.message).toContain('expectedVersions');
+    }
 
     const mergedHint = await registry.executeToolCall(
       { id: 'm1', name: 'custom.echo', args: { title: '', mystery: 123 } },
@@ -877,5 +884,38 @@ describe('toolRegistry', () => {
       deepSettings = { child: deepSettings };
     }
     expect(findSensitiveSettingsField(deepSettings)).toBeNull();
+  });
+
+  it('R2-AI-05: scans raw ArrayBuffer arguments for sensitive credentials while allowing benign payloads', async () => {
+    const secretBytes = new TextEncoder().encode('sk-proj-ArrayBufferSecret1234567890');
+    const secretBuffer = new ArrayBuffer(secretBytes.byteLength);
+    new Uint8Array(secretBuffer).set(secretBytes);
+
+    const benignBytes = new TextEncoder().encode('普通待办内容');
+    const benignBuffer = new ArrayBuffer(benignBytes.byteLength);
+    new Uint8Array(benignBuffer).set(benignBytes);
+
+    expect(findSensitiveCredentialInArgs({ payload: secretBuffer }).matched).toBe(true);
+    expect(findSensitiveCredentialInArgs({ payload: benignBuffer }).matched).toBe(false);
+
+    const writeSpy = vi.fn(async () => ({ kind: 'ok' as const, data: {}, summary: 'written' }));
+    const bus = createAgentToolRegistry([
+      makeTool('custom.binary_write', {
+        riskTier: 'tier_a',
+        readOnly: false,
+        definition: {
+          name: 'custom.binary_write',
+          description: 'binary write',
+          parameters: { type: 'object', additionalProperties: true },
+        },
+        execute: writeSpy,
+      }),
+    ]);
+    const blocked = await bus.executeToolCall(
+      { id: 'ab-secret', name: 'custom.binary_write', args: { raw: secretBuffer } },
+      makeContext(),
+    );
+    expect(blocked).toMatchObject({ kind: 'blocked', code: 'permission_denied', recoverable: false });
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 });

@@ -181,34 +181,34 @@ export const createFocusControlTools = (
       const hasExplicitCustomMinutes = args.customMinutes !== undefined;
       let roundedMinutes: number | undefined;
       if (hasExplicitCustomMinutes) {
-        const customMinutes = Number(args.customMinutes);
         if (
-          !Number.isFinite(customMinutes)
-          || customMinutes < 1
-          || customMinutes > MAX_FOCUS_DURATION_MINUTES
+          typeof args.customMinutes !== 'number'
+          || !Number.isFinite(args.customMinutes)
+          || args.customMinutes < 1
+          || args.customMinutes > MAX_FOCUS_DURATION_MINUTES
         ) {
           return { ok: false, error: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的分钟数` };
         }
-        roundedMinutes = Math.trunc(customMinutes);
+        roundedMinutes = Math.trunc(args.customMinutes);
       }
       const hasExplicitInitialSeconds = args.initialTimeSeconds !== undefined;
       let normalizedInitialSeconds: number | undefined;
       if (hasExplicitInitialSeconds) {
-        const initialTimeSeconds = Number(args.initialTimeSeconds);
         if (
-          !Number.isFinite(initialTimeSeconds)
-          || initialTimeSeconds < 0
-          || initialTimeSeconds > MAX_FOCUS_DURATION_SECONDS
+          typeof args.initialTimeSeconds !== 'number'
+          || !Number.isFinite(args.initialTimeSeconds)
+          || args.initialTimeSeconds < 0
+          || args.initialTimeSeconds > MAX_FOCUS_DURATION_SECONDS
         ) {
           return {
             ok: false,
             error: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的秒数`,
           };
         }
-        if (mode !== 'stopwatch' && Math.trunc(initialTimeSeconds) < 1) {
+        if (hasExplicitMode && mode !== 'stopwatch' && Math.trunc(args.initialTimeSeconds) < 1) {
           return { ok: false, error: '非正计时模式下 initialTimeSeconds 必须至少为 1 秒' };
         }
-        normalizedInitialSeconds = Math.trunc(initialTimeSeconds);
+        normalizedInitialSeconds = Math.trunc(args.initialTimeSeconds);
       }
       const hasExplicitSelection = args.selection !== undefined;
       let normalizedSelection: FocusSessionStartInput['selection'] | undefined;
@@ -292,6 +292,21 @@ export const createFocusControlTools = (
                 kind: 'blocked',
                 code: 'invalid_args',
                 message: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的秒数`,
+                recoverable: true,
+              },
+            };
+          }
+          if (
+            hasExplicitInitialSeconds
+            && resolvedMode !== 'stopwatch'
+            && Math.trunc(rawArgs.initialTimeSeconds!) < 1
+          ) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'invalid_args',
+                message: '非正计时模式下 initialTimeSeconds 必须至少为 1 秒',
                 recoverable: true,
               },
             };
@@ -711,7 +726,15 @@ export const createFocusControlTools = (
                 // 防止模型在刚启动（0 秒/不足 1 分钟）时误传 completed:true 伪造 1 分钟专注记录。
                 const liveElapsedSeconds = Math.max(0, Math.floor((live.elapsedMs ?? 0) / 1000));
                 const effectiveCompleted = requestedCompleted && liveElapsedSeconds >= 60;
-                const beforeSnapshot = save && deps.getSnapshot ? structuredClone(deps.getSnapshot()) : null;
+                const rawBefore = save && deps.getSnapshot ? deps.getSnapshot() : null;
+                const beforeSnapshot = rawBefore
+                  ? {
+                      focusLogs: structuredClone(rawBefore.focusLogs ?? []),
+                      tasks: structuredClone(rawBefore.tasks ?? []),
+                      progressRecords: structuredClone(rawBefore.progressRecords ?? []),
+                      habitRecords: structuredClone(rawBefore.habitRecords ?? []),
+                    }
+                  : null;
                 const snapshot: FocusSessionStopSnapshot = await deps.focusRuntime!.stop({
                   save,
                   completed: effectiveCompleted,
@@ -906,31 +929,43 @@ export const createFocusControlTools = (
         preview.mode = args.mode as FocusSessionMode;
       }
       if (args.customMinutes !== undefined) {
-        const mins = Number(args.customMinutes);
-        if (!Number.isFinite(mins) || mins < 1 || mins > MAX_FOCUS_DURATION_MINUTES) {
+        if (
+          typeof args.customMinutes !== 'number'
+          || !Number.isFinite(args.customMinutes)
+          || args.customMinutes < 1
+          || args.customMinutes > MAX_FOCUS_DURATION_MINUTES
+        ) {
           return { ok: false, error: `customMinutes 必须是 1..${MAX_FOCUS_DURATION_MINUTES} 之间的数字` };
         }
-        preview.customMinutes = Math.trunc(mins);
+        preview.customMinutes = Math.trunc(args.customMinutes);
       }
       if (args.initialTimeSeconds !== undefined) {
-        const secs = Number(args.initialTimeSeconds);
-        if (!Number.isFinite(secs) || secs < 0 || secs > MAX_FOCUS_DURATION_SECONDS) {
+        if (
+          typeof args.initialTimeSeconds !== 'number'
+          || !Number.isFinite(args.initialTimeSeconds)
+          || args.initialTimeSeconds < 0
+          || args.initialTimeSeconds > MAX_FOCUS_DURATION_SECONDS
+        ) {
           return {
             ok: false,
             error: `initialTimeSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
           };
         }
-        preview.initialTimeSeconds = Math.trunc(secs);
+        preview.initialTimeSeconds = Math.trunc(args.initialTimeSeconds);
       }
       if (args.remainingSeconds !== undefined) {
-        const rem = Number(args.remainingSeconds);
-        if (!Number.isFinite(rem) || rem < 0 || rem > MAX_FOCUS_DURATION_SECONDS) {
+        if (
+          typeof args.remainingSeconds !== 'number'
+          || !Number.isFinite(args.remainingSeconds)
+          || args.remainingSeconds < 0
+          || args.remainingSeconds > MAX_FOCUS_DURATION_SECONDS
+        ) {
           return {
             ok: false,
             error: `remainingSeconds 必须是 0..${MAX_FOCUS_DURATION_SECONDS} 之间的数字`,
           };
         }
-        preview.remainingSeconds = Math.trunc(rem);
+        preview.remainingSeconds = Math.trunc(args.remainingSeconds);
       }
       if (args.selection !== undefined) {
         if (args.selection === null) {
@@ -1184,32 +1219,32 @@ export const createFocusControlTools = (
           patch.showTargetName = args.settingsPatch.showTargetName;
         }
         if (args.settingsPatch.width !== undefined) {
-          const width = Number(args.settingsPatch.width);
           if (
-            !Number.isFinite(width)
-            || width < FOCUS_FLOATING_SIZE_LIMITS.minWidth
-            || width > FOCUS_FLOATING_SIZE_LIMITS.maxWidth
+            typeof args.settingsPatch.width !== 'number'
+            || !Number.isFinite(args.settingsPatch.width)
+            || args.settingsPatch.width < FOCUS_FLOATING_SIZE_LIMITS.minWidth
+            || args.settingsPatch.width > FOCUS_FLOATING_SIZE_LIMITS.maxWidth
           ) {
             return {
               ok: false,
               error: `width 必须是 ${FOCUS_FLOATING_SIZE_LIMITS.minWidth}..${FOCUS_FLOATING_SIZE_LIMITS.maxWidth} 之间的数字`,
             };
           }
-          patch.width = Math.trunc(width);
+          patch.width = Math.trunc(args.settingsPatch.width);
         }
         if (args.settingsPatch.height !== undefined) {
-          const height = Number(args.settingsPatch.height);
           if (
-            !Number.isFinite(height)
-            || height < FOCUS_FLOATING_SIZE_LIMITS.minHeight
-            || height > FOCUS_FLOATING_SIZE_LIMITS.maxHeight
+            typeof args.settingsPatch.height !== 'number'
+            || !Number.isFinite(args.settingsPatch.height)
+            || args.settingsPatch.height < FOCUS_FLOATING_SIZE_LIMITS.minHeight
+            || args.settingsPatch.height > FOCUS_FLOATING_SIZE_LIMITS.maxHeight
           ) {
             return {
               ok: false,
               error: `height 必须是 ${FOCUS_FLOATING_SIZE_LIMITS.minHeight}..${FOCUS_FLOATING_SIZE_LIMITS.maxHeight} 之间的数字`,
             };
           }
-          patch.height = Math.trunc(height);
+          patch.height = Math.trunc(args.settingsPatch.height);
         }
         settingsPatch = patch;
       }
@@ -1281,21 +1316,28 @@ export const createFocusControlTools = (
             | 'toggle'
             | 'reveal_main'
             | 'update_settings';
-          if (action === 'show' || action === 'toggle') {
-            const lockDecision = deps.checkFocusLockGate?.(
-              ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
-            );
-            if (lockDecision && !lockDecision.allowed && lockDecision.mode !== 'work-focus') {
-              return {
-                ok: false,
-                outcome: {
-                  kind: 'blocked',
-                  code: 'permission_denied',
-                  message: '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
-                  recoverable: false,
-                },
-              };
-            }
+          const lockDecision = deps.checkFocusLockGate?.(
+            ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+          );
+          if (
+            action !== 'hide'
+            && lockDecision
+            && !lockDecision.allowed
+            && lockDecision.mode !== 'work-focus'
+          ) {
+            return {
+              ok: false,
+              outcome: {
+                kind: 'blocked',
+                code: 'permission_denied',
+                message: action === 'reveal_main'
+                  ? '当前处于离屏锁屏模式，禁止呼出主窗口。'
+                  : action === 'update_settings'
+                    ? '当前处于离屏锁屏模式，禁止修改专注悬浮窗外观设置。'
+                    : '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
+                recoverable: false,
+              },
+            };
           }
           return {
             ok: true,
@@ -1308,22 +1350,25 @@ export const createFocusControlTools = (
               },
               expectedVersions: [],
               execute: async () => {
-                if (action === 'show' || action === 'toggle') {
-                  const liveLockDecision = deps.checkFocusLockGate?.(
-                    ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
-                  );
-                  if (
-                    liveLockDecision
-                    && !liveLockDecision.allowed
-                    && liveLockDecision.mode !== 'work-focus'
-                  ) {
-                    return {
-                      kind: 'blocked',
-                      code: 'permission_denied',
-                      message: '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
-                      recoverable: false,
-                    };
-                  }
+                const liveLockDecision = deps.checkFocusLockGate?.(
+                  ctx.bypassHitlWithSnapshot ? 'cli-focus-control' : 'ai-focus-control',
+                );
+                if (
+                  action !== 'hide'
+                  && liveLockDecision
+                  && !liveLockDecision.allowed
+                  && liveLockDecision.mode !== 'work-focus'
+                ) {
+                  return {
+                    kind: 'blocked',
+                    code: 'permission_denied',
+                    message: action === 'reveal_main'
+                      ? '当前处于离屏锁屏模式，禁止呼出主窗口。'
+                      : action === 'update_settings'
+                        ? '当前处于离屏锁屏模式，禁止修改专注悬浮窗外观设置。'
+                        : '当前处于离屏锁屏模式，禁止呼出专注悬浮窗。',
+                    recoverable: false,
+                  };
                 }
                 const manager = deps.getFocusFloatingManager
                   ? deps.getFocusFloatingManager()

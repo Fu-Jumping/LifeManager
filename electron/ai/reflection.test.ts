@@ -678,7 +678,7 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
       },
     );
 
-    expect(capturedBody?.max_output_tokens).toBe(2400);
+    expect(capturedBody?.max_output_tokens).toBe(4096);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.letter.observations[0]?.text).not.toContain('——');

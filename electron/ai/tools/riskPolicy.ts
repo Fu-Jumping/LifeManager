@@ -124,6 +124,7 @@ export const READ_ONLY_EXACT_TOOLS = new Set<string>([
   'summary.get_export_payload',
   'taskOccurrences.list',
   'tools.load_extra',
+  'ui.ask_clarification',
   'web.search',
 ]);
 
@@ -189,7 +190,10 @@ const hasExplicitTierCFlagDeepInternal = (
   visited: WeakSet<object>,
   maxDepth: number,
 ): boolean => {
-  if (depth > maxDepth || !value || typeof value !== 'object') {
+  if (depth > maxDepth) {
+    return false;
+  }
+  if (!value || typeof value !== 'object') {
     return false;
   }
   if (visited.has(value)) {
@@ -206,8 +210,33 @@ const hasExplicitTierCFlagDeepInternal = (
     return false;
   }
 
-  if (!isPlainRecord(value)) {
+  if (value instanceof Map) {
+    for (const [entryKey, entryValue] of value.entries()) {
+      if (
+        hasExplicitTierCFlagDeepInternal(entryKey, depth + 1, visited, maxDepth)
+        || hasExplicitTierCFlagDeepInternal(entryValue, depth + 1, visited, maxDepth)
+      ) {
+        return true;
+      }
+    }
     return false;
+  }
+
+  if (value instanceof Set) {
+    for (const item of value.values()) {
+      if (hasExplicitTierCFlagDeepInternal(item, depth + 1, visited, maxDepth)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (value instanceof Date || value instanceof RegExp || ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
+    return false;
+  }
+
+  if (!isPlainRecord(value)) {
+    return true;
   }
 
   if (
@@ -333,14 +362,6 @@ const AI_PERMISSION_TOGGLE_KEYS = [
   'outboundPolicy',
 ] as const;
 
-const hasWellnessWritesToggleMutation = (args?: Record<string, unknown>): boolean => {
-  if (!isPlainRecord(args)) {
-    return false;
-  }
-  const patch = isPlainRecord(args.patch) ? args.patch : args;
-  return isPlainRecord(patch.ai) && patch.ai.allowWellnessWrites !== undefined;
-};
-
 /**
  * 判断 `settings.update_public` 调用是否试图修改 AI 权限/外发安全开关。
  * 外部智能体通道一律将其视为 R3 禁区，仅允许用户在应用内手动修改。
@@ -403,6 +424,15 @@ export const findSensitiveSettingsField = (
   if (depth > maxDepth) {
     return null;
   }
+  if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+    const view = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const decoded = Buffer.from(view).toString('utf8');
+    return containsSensitiveCredential(decoded).matched ? (pathPrefix || 'value') : null;
+  }
+  if (value instanceof ArrayBuffer) {
+    const decoded = Buffer.from(value).toString('utf8');
+    return containsSensitiveCredential(decoded).matched ? (pathPrefix || 'value') : null;
+  }
   if (Array.isArray(value)) {
     if (seen.has(value)) {
       return null;
@@ -414,9 +444,38 @@ export const findSensitiveSettingsField = (
     }
     return null;
   }
+  if (value instanceof Map) {
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
+    for (const [entryKey, entryValue] of value.entries()) {
+      const keyHit = findSensitiveSettingsField(entryKey, `${pathPrefix}.<key>`, seen, depth + 1, maxDepth);
+      if (keyHit) return keyHit;
+      const valHit = findSensitiveSettingsField(entryValue, `${pathPrefix}.${String(entryKey)}`, seen, depth + 1, maxDepth);
+      if (valHit) return valHit;
+    }
+    return null;
+  }
+  if (value instanceof Set) {
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
+    let idx = 0;
+    for (const item of value.values()) {
+      const hit = findSensitiveSettingsField(item, `${pathPrefix}[${idx}]`, seen, depth + 1, maxDepth);
+      if (hit) return hit;
+      idx += 1;
+    }
+    return null;
+  }
   if (!isPlainRecord(value)) {
     if (typeof value === 'string' && containsSensitiveCredential(value).matched) {
       return pathPrefix || 'value';
+    }
+    if (value && typeof value === 'object' && !(value instanceof Date) && !(value instanceof RegExp)) {
+      return pathPrefix || '__non_plain_object__';
     }
     return null;
   }
@@ -627,7 +686,7 @@ export const classifyWriteRisk = (input: ClassifyWriteRiskInput): AgentToolRiskT
     return 'tier_b';
   }
 
-  if (toolName === 'settings.update_public' && hasWellnessWritesToggleMutation(input.args)) {
+  if (toolName === 'settings.update_public' && hasAiPermissionToggleMutation(input.args)) {
     return 'tier_b';
   }
 

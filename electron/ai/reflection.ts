@@ -8,6 +8,8 @@ import {
   normalizeAIReflectionLetterResult,
 } from '../../src/shared/ai/reflectionContract';
 import { getAIProviderPreset } from '../../src/shared/ai/providerPresets';
+import { resolveAgentModelToolProfile } from '../../src/shared/ai/agentModelCapabilities';
+import { isExplicitAIReasoningEffort } from '../../src/shared/ai/modelRuntimeSettings';
 import type {
   AIReflectionLetterError,
   AIReflectionLetterErrorCode,
@@ -29,6 +31,10 @@ import {
   withRunCancellation,
 } from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
+import {
+  isModelInherentThinkingMode,
+  resolveDefaultAgentStepMaxTokens,
+} from './providers/openaiCompatible';
 import { sendAIStreamDelta } from './streamBridge';
 import { verifyReflectionLetterNumbers } from '../../src/services/weeklyReflectionPack';
 import { polishAssistantReplyStyle } from './agent/replyStylePolish';
@@ -213,9 +219,7 @@ const replaceSpecificMismatchNumber = (
       return next;
     }
   }
-  const escaped = actual.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const standaloneRe = new RegExp(`(?<![\\d/-])${escaped}(?![\\d/-])`);
-  return text.replace(standaloneRe, 'N');
+  return text;
 };
 
 const demoteObservationToHintLevel = (
@@ -493,6 +497,19 @@ export const generateReflectionLetterWithAI = async (
         if (signal?.aborted) {
           throw new ProviderRunCancelledError();
         }
+        const modelProfile = resolveAgentModelToolProfile(
+          input.providerPreset,
+          normalizedModel,
+          validatedBaseUrl,
+        );
+        const isThinkingActive =
+          isExplicitAIReasoningEffort(input.reasoningEffort)
+          || isModelInherentThinkingMode(input.providerPreset, normalizedModel, modelProfile);
+        const reflectionMaxTokens = resolveDefaultAgentStepMaxTokens(
+          input.providerPreset,
+          normalizedModel,
+          isThinkingActive,
+        );
         const reflectionRequest: ProviderParseRequestWithStream & {
           totalDeadlineTimeoutMs?: number;
         } = {
@@ -515,7 +532,7 @@ export const generateReflectionLetterWithAI = async (
           ),
           schemaName: AI_REFLECTION_SCHEMA_NAME,
           schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-          maxTokens: 2400,
+          maxTokens: reflectionMaxTokens,
           onDelta: shouldStream ? buildOnDeltaFromRunId(deps.runId) : undefined,
         };
         providerResult = await registry.get(preset.kind).parseInput(reflectionRequest);

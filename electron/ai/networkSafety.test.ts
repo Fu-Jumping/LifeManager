@@ -1,10 +1,12 @@
 // @vitest-environment node
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchWithPinnedDns,
   hasEnvironmentProxyForUrl,
   isExplicitLocalOrLanHostname,
+  readBoundedText,
   resolveAndAssertSafeUrl,
   resolveProxyConfigForUrl,
   shouldBypassProxyForHost,
@@ -192,6 +194,219 @@ describe('networkSafety (LLM-02 / LLM-03 / LLM-04 / LLM-25)', () => {
       await new Promise((resolve) => setTimeout(resolve, 40));
       expect(requestCount).toBe(1);
     } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('R3-AI-03: reader.cancel() on a gzip response stream destroys the upstream HTTP response', async () => {
+    let upstreamClosed = false;
+    let upstreamFinished = false;
+    let activeTimer: ReturnType<typeof setInterval> | null = null;
+    let activeRes: http.ServerResponse | null = null;
+    let resolveClosed!: () => void;
+    const closedPromise = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+
+    const server = http.createServer((_req, res) => {
+      activeRes = res;
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Encoding': 'gzip',
+      });
+      const gzip = zlib.createGzip({ flush: zlib.constants.Z_SYNC_FLUSH });
+      gzip.pipe(res);
+      res.on('finish', () => {
+        upstreamFinished = true;
+      });
+      res.on('close', () => {
+        upstreamClosed = true;
+        if (activeTimer) {
+          clearInterval(activeTimer);
+          activeTimer = null;
+        }
+        gzip.destroy();
+        resolveClosed();
+      });
+      let count = 0;
+      gzip.write('first-gzip-chunk-payload-'.repeat(16));
+      activeTimer = setInterval(() => {
+        count += 1;
+        if (count >= 100 || res.destroyed || res.writableEnded) {
+          if (activeTimer) {
+            clearInterval(activeTimer);
+            activeTimer = null;
+          }
+          if (!res.destroyed && !res.writableEnded) {
+            gzip.end();
+          }
+          return;
+        }
+        gzip.write(`chunk-${count}-payload-`.repeat(16));
+      }, 20);
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      server.close();
+      throw new Error('Failed to start test HTTP server');
+    }
+
+    try {
+      const response = await fetchWithPinnedDns(
+        `http://gzip-cancel.local:${address.port}/stream`,
+        { method: 'GET' },
+        [{ address: '127.0.0.1', family: 4 }],
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-encoding')).toBeNull();
+      const reader = response.body?.getReader();
+      expect(reader).toBeDefined();
+      const first = await reader!.read();
+      expect(first.done).toBe(false);
+      expect((first.value?.byteLength ?? 0)).toBeGreaterThan(0);
+
+      await reader!.cancel();
+      await Promise.race([
+        closedPromise,
+        new Promise<void>((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Upstream gzip response did not close after reader.cancel()')), 1500),
+        ),
+      ]);
+      expect(upstreamClosed).toBe(true);
+      expect(upstreamFinished).toBe(false);
+    } finally {
+      if (activeTimer) {
+        clearInterval(activeTimer);
+        activeTimer = null;
+      }
+      activeRes?.socket?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('R3-AI-03: readBoundedText cancels an oversized gzip response stream without draining it', async () => {
+    let upstreamClosed = false;
+    let upstreamFinished = false;
+    let activeTimer: ReturnType<typeof setInterval> | null = null;
+    let activeRes: http.ServerResponse | null = null;
+    let resolveClosed!: () => void;
+    const closedPromise = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+
+    const server = http.createServer((_req, res) => {
+      activeRes = res;
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Encoding': 'gzip',
+      });
+      const gzip = zlib.createGzip({ flush: zlib.constants.Z_SYNC_FLUSH });
+      gzip.pipe(res);
+      res.on('finish', () => {
+        upstreamFinished = true;
+      });
+      res.on('close', () => {
+        upstreamClosed = true;
+        if (activeTimer) {
+          clearInterval(activeTimer);
+          activeTimer = null;
+        }
+        gzip.destroy();
+        resolveClosed();
+      });
+      let count = 0;
+      gzip.write(Buffer.alloc(1024, 'a'));
+      activeTimer = setInterval(() => {
+        count += 1;
+        if (count >= 100 || res.destroyed || res.writableEnded) {
+          if (activeTimer) {
+            clearInterval(activeTimer);
+            activeTimer = null;
+          }
+          if (!res.destroyed && !res.writableEnded) {
+            gzip.end();
+          }
+          return;
+        }
+        gzip.write(Buffer.alloc(1024, 'b'));
+      }, 20);
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      server.close();
+      throw new Error('Failed to start test HTTP server');
+    }
+
+    try {
+      const response = await fetchWithPinnedDns(
+        `http://gzip-bounded.local:${address.port}/large`,
+        { method: 'GET' },
+        [{ address: '127.0.0.1', family: 4 }],
+      );
+      expect(response.status).toBe(200);
+      await expect(readBoundedText(response, 512)).rejects.toThrow('过大');
+
+      await Promise.race([
+        closedPromise,
+        new Promise<void>((_resolve, reject) =>
+          setTimeout(() => reject(new Error('Upstream gzip response did not close after readBoundedText limit')), 1500),
+        ),
+      ]);
+      expect(upstreamClosed).toBe(true);
+      expect(upstreamFinished).toBe(false);
+    } finally {
+      if (activeTimer) {
+        clearInterval(activeTimer);
+        activeTimer = null;
+      }
+      activeRes?.socket?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('R3-AI-03: corrupted gzip response rejects cleanly without uncaught errors', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Content-Encoding': 'gzip',
+      });
+      res.end(Buffer.from('not-a-valid-gzip-stream'));
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      server.close();
+      throw new Error('Failed to start test HTTP server');
+    }
+
+    const unexpectedErrors: unknown[] = [];
+    const onUncaught = (err: unknown) => {
+      unexpectedErrors.push(err);
+    };
+    const onUnhandled = (reason: unknown) => {
+      unexpectedErrors.push(reason);
+    };
+    process.on('uncaughtException', onUncaught);
+    process.on('unhandledRejection', onUnhandled);
+
+    try {
+      const response = await fetchWithPinnedDns(
+        `http://gzip-corrupt.local:${address.port}/bad`,
+        { method: 'GET' },
+        [{ address: '127.0.0.1', family: 4 }],
+      );
+      expect(response.status).toBe(200);
+      await expect(response.text()).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unexpectedErrors).toEqual([]);
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      process.off('unhandledRejection', onUnhandled);
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });

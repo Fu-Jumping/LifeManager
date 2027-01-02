@@ -87,6 +87,34 @@ const NESTED_BATCH_ARRAY_KEYS = new Set<string>([
   'reschedules',
 ]);
 
+const SUMMARY_EXPORT_IMAGE_LOCKED_KEYS = new Set<string>([
+  'template',
+  'date',
+  'weekStart',
+  'startDate',
+  'endDate',
+  'month',
+  'fileNamePrefix',
+]);
+
+const hasExtraNestedKeys = (
+  origNode: Record<string, unknown>,
+  nextNode: Record<string, unknown>,
+): boolean => {
+  for (const [key, nextVal] of Object.entries(nextNode)) {
+    if (!Object.prototype.hasOwnProperty.call(origNode, key)) {
+      return true;
+    }
+    const origVal = origNode[key];
+    if (isPlainObject(nextVal)) {
+      if (!isPlainObject(origVal) || hasExtraNestedKeys(origVal, nextVal)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
 const NESTED_IDENTITY_KEYS = [
   'taskId',
   'recordId',
@@ -194,6 +222,29 @@ export const hasForbiddenIdentityArgModification = (
   const orig = draft.args ?? {};
 
   try {
+    if (draft.toolName === 'summary.export_image') {
+      for (const key of SUMMARY_EXPORT_IMAGE_LOCKED_KEYS) {
+        if (!Object.prototype.hasOwnProperty.call(modifiedArgs, key)) {
+          continue;
+        }
+        if (
+          !Object.prototype.hasOwnProperty.call(orig, key)
+          || JSON.stringify(canonicalizeJsonValue(orig[key])) !== JSON.stringify(canonicalizeJsonValue(modifiedArgs[key]))
+        ) {
+          return true;
+        }
+      }
+    }
+    if (
+      draft.toolName === 'settings.update_public'
+      && Object.prototype.hasOwnProperty.call(modifiedArgs, 'patch')
+    ) {
+      const origPatch = orig.patch;
+      const nextPatch = modifiedArgs.patch;
+      if (!isPlainObject(origPatch) || !isPlainObject(nextPatch) || hasExtraNestedKeys(origPatch, nextPatch)) {
+        return true;
+      }
+    }
     for (const [key, nextVal] of Object.entries(modifiedArgs)) {
       const isDateIdentity =
         isDateKeyedArgLocked(draft.toolName, key, draft.expectedVersions)

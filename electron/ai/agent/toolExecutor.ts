@@ -12,6 +12,7 @@ import type {
   AgentToolExecutionOutcome,
 } from '../tools/toolContract';
 import { classifyWriteRisk } from '../tools/hitlGate';
+import { WEB_SEARCH_DISABLED_BLOCKED_MESSAGE } from '../tools/riskPolicy';
 import { formatToolDisplayName, formatToolErrorForUser } from '../../../src/shared/ai/userFacingCopy';
 import {
   MAX_ARG_REPAIR_RETRIES,
@@ -621,7 +622,48 @@ export const executeToolCallBatch = async (params: {
       return;
     }
 
-    const effectiveAllowedTools = resolveEffectiveAllowedTools(allowedToolsSet, deps.getDynamicAllowedTools?.(state.runId));
+    const rawEffectiveAllowedTools = resolveEffectiveAllowedTools(allowedToolsSet, deps.getDynamicAllowedTools?.(state.runId));
+    if (
+      state.webSearchEnabled === false
+      && call.name === 'web.search'
+      && (rawEffectiveAllowedTools === undefined || rawEffectiveAllowedTools.has('web.search'))
+    ) {
+      const instantIso = new Date().toISOString();
+      upsertToolTraceItem(state.toolTrace, {
+        toolCallId: call.id,
+        toolName: call.name,
+        step,
+        riskTier: effectiveRiskTier,
+        status: 'blocked',
+        argumentSummary,
+        errorCode: 'permission_denied',
+        errorMessage: WEB_SEARCH_DISABLED_BLOCKED_MESSAGE,
+        durationMs: 0,
+        startedAt: instantIso,
+        finishedAt: instantIso,
+      });
+      emitDelta('tool-call-start', JSON.stringify({ toolCallId: call.id, toolName: call.name }), step);
+      emitDelta('tool-call-result', JSON.stringify({
+        toolCallId: call.id,
+        toolName: call.name,
+        status: 'blocked',
+        code: 'permission_denied',
+        error: WEB_SEARCH_DISABLED_BLOCKED_MESSAGE,
+      }), step);
+      toolMessageByIndex.set(
+        callIndex,
+        formatBlockedToolMessage(
+          call.id,
+          call.name,
+          'permission_denied',
+          WEB_SEARCH_DISABLED_BLOCKED_MESSAGE,
+          false,
+        ),
+      );
+      return;
+    }
+
+    const effectiveAllowedTools = rawEffectiveAllowedTools;
     const res = await executeSingleToolCall({
       toolCallId: call.id,
       toolName: call.name,

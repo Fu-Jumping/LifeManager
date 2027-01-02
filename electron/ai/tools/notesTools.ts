@@ -81,6 +81,50 @@ const UNDO_SNAPSHOT_FILE_RE = /^snap_[a-f0-9]+\.md$/;
 export const MAX_NOTE_FILE_BYTES = 5 * 1024 * 1024;
 /** 目录移动、删除与恢复时的总字节安全上限（50 MiB）。 */
 export const MAX_NOTE_TREE_TOTAL_BYTES = 50 * 1024 * 1024;
+/** 回收站 manifest 单文件读取安全上限（1 MiB）。 */
+const MAX_TRASH_MANIFEST_BYTES = 1 * 1024 * 1024;
+
+const notesRootLocks = new Map<string, Promise<unknown>>();
+
+export const withNotesRootLock = async <T>(
+  rootPath: string,
+  task: () => Promise<T>,
+): Promise<T> => {
+  const resolvedRoot = path.resolve(rootPath);
+  const key = process.platform === 'win32' ? resolvedRoot.toLowerCase() : resolvedRoot;
+  const prev = notesRootLocks.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => gate);
+  notesRootLocks.set(key, chained);
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (notesRootLocks.get(key) === chained) {
+      notesRootLocks.delete(key);
+    }
+  }
+};
+
+export const renameNoOverwriteSafe = async (
+  sourcePath: string,
+  targetPath: string,
+): Promise<void> => {
+  const existing = await fs.lstat(targetPath).catch((error: NodeJS.ErrnoException) => {
+    if (error?.code === 'ENOENT') {
+      return null;
+    }
+    throw error;
+  });
+  if (existing !== null) {
+    throw Object.assign(new Error('目标路径已存在，已拒绝覆盖'), { code: 'EEXIST' });
+  }
+  await renameWithRetry(sourcePath, targetPath);
+};
 
 const TRANSIENT_RENAME_ERROR_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN']);
 const RENAME_RETRY_DELAYS_MS = [30, 60, 120];
@@ -541,7 +585,12 @@ export const readTrashManifests = async (
     const manifestPath = path.join(bucketDir, NOTES_TRASH_MANIFEST_FILE);
     try {
       const manifestStat = await fs.lstat(manifestPath).catch(() => null);
-      if (!manifestStat || manifestStat.isSymbolicLink() || !manifestStat.isFile()) {
+      if (
+        !manifestStat
+        || manifestStat.isSymbolicLink()
+        || !manifestStat.isFile()
+        || manifestStat.size > MAX_TRASH_MANIFEST_BYTES
+      ) {
         continue;
       }
       const raw = await fs.readFile(manifestPath, 'utf8');
@@ -2006,34 +2055,63 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 },
               ],
               execute: async () => {
-                const targetSymlinkCheck = await assertNoSymlinkSegments(
-                  resolved.rootPath,
-                  resolved.resolvedPath,
-                );
-                if (!targetSymlinkCheck.ok) {
-                  return pathDenied(targetSymlinkCheck.reason);
-                }
-                const realRoot = await fs.realpath(resolved.rootPath);
-                const realTarget = await fs.realpath(resolved.resolvedPath);
-                const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
-                if (!realCheck.ok) {
-                  return pathDenied(realCheck.reason);
-                }
-                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
-                try {
-                  await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
-                } catch (writeError) {
-                  if ('previousContentSnapshotId' in snapshotRef) {
-                    const snapFile = path.join(
-                      resolved.rootPath,
-                      NOTES_META_DIR,
-                      NOTES_UNDO_SNAPSHOT_DIR,
-                      `${snapshotRef.previousContentSnapshotId}.md`,
-                    );
-                    await fs.unlink(snapFile).catch(() => undefined);
+                const liveCheck = await withNotesRootLock(resolved.rootPath, async () => {
+                  const targetSymlinkCheck = await assertNoSymlinkSegments(
+                    resolved.rootPath,
+                    resolved.resolvedPath,
+                  );
+                  if (!targetSymlinkCheck.ok) {
+                    return { ok: false as const, outcome: pathDenied(targetSymlinkCheck.reason) };
                   }
-                  throw writeError;
+                  const realRoot = await fs.realpath(resolved.rootPath);
+                  const realTarget = await fs.realpath(resolved.resolvedPath);
+                  const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+                  if (!realCheck.ok) {
+                    return { ok: false as const, outcome: pathDenied(realCheck.reason) };
+                  }
+                  const latestStat = await fs.lstat(resolved.resolvedPath).catch((error) => error as NodeJS.ErrnoException);
+                  if (latestStat instanceof Error) {
+                    return { ok: false as const, outcome: classifyNotesFsError(latestStat, `笔记「${resolved.relativePath}」`) };
+                  }
+                  if (latestStat.isSymbolicLink() || !latestStat.isFile()) {
+                    return { ok: false as const, outcome: pathDenied(`目标路径不是普通文件：${resolved.relativePath}`) };
+                  }
+                  if (latestStat.size > MAX_NOTE_FILE_BYTES) {
+                    return { ok: false as const, outcome: noteTooLargeOutcome() };
+                  }
+                  const latestContent = await fs.readFile(resolved.resolvedPath, 'utf8');
+                  if (computeSha256(latestContent) !== currentHash) {
+                    return {
+                      ok: false as const,
+                      outcome: {
+                        kind: 'blocked' as const,
+                        code: 'version_conflict' as const,
+                        message: `笔记「${resolved.relativePath}」刚刚在别处被修改过，为避免覆盖最新内容，请先重新查看后再追加`,
+                        recoverable: true,
+                      },
+                    };
+                  }
+                  const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+                  try {
+                    await atomicWriteFileSafe(resolved.resolvedPath, nextResult.nextContent);
+                  } catch (writeError) {
+                    if ('previousContentSnapshotId' in snapshotRef) {
+                      const snapFile = path.join(
+                        resolved.rootPath,
+                        NOTES_META_DIR,
+                        NOTES_UNDO_SNAPSHOT_DIR,
+                        `${snapshotRef.previousContentSnapshotId}.md`,
+                      );
+                      await fs.unlink(snapFile).catch(() => undefined);
+                    }
+                    throw writeError;
+                  }
+                  return { ok: true as const, snapshotRef };
+                });
+                if (!liveCheck.ok) {
+                  return liveCheck.outcome;
                 }
+                const snapshotRef = liveCheck.snapshotRef;
                 let existingTags: string[] = [];
                 try {
                   const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
@@ -2254,34 +2332,63 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 },
               ],
               execute: async () => {
-                const targetSymlinkCheck = await assertNoSymlinkSegments(
-                  resolved.rootPath,
-                  resolved.resolvedPath,
-                );
-                if (!targetSymlinkCheck.ok) {
-                  return pathDenied(targetSymlinkCheck.reason);
-                }
-                const realRoot = await fs.realpath(resolved.rootPath);
-                const realTarget = await fs.realpath(resolved.resolvedPath);
-                const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
-                if (!realCheck.ok) {
-                  return pathDenied(realCheck.reason);
-                }
-                const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
-                try {
-                  await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
-                } catch (writeError) {
-                  if ('previousContentSnapshotId' in snapshotRef) {
-                    const snapFile = path.join(
-                      resolved.rootPath,
-                      NOTES_META_DIR,
-                      NOTES_UNDO_SNAPSHOT_DIR,
-                      `${snapshotRef.previousContentSnapshotId}.md`,
-                    );
-                    await fs.unlink(snapFile).catch(() => undefined);
+                const liveCheck = await withNotesRootLock(resolved.rootPath, async () => {
+                  const targetSymlinkCheck = await assertNoSymlinkSegments(
+                    resolved.rootPath,
+                    resolved.resolvedPath,
+                  );
+                  if (!targetSymlinkCheck.ok) {
+                    return { ok: false as const, outcome: pathDenied(targetSymlinkCheck.reason) };
                   }
-                  throw writeError;
+                  const realRoot = await fs.realpath(resolved.rootPath);
+                  const realTarget = await fs.realpath(resolved.resolvedPath);
+                  const realCheck = assertRealRelativePathSafe(realRoot, realTarget);
+                  if (!realCheck.ok) {
+                    return { ok: false as const, outcome: pathDenied(realCheck.reason) };
+                  }
+                  const latestStat = await fs.lstat(resolved.resolvedPath).catch((error) => error as NodeJS.ErrnoException);
+                  if (latestStat instanceof Error) {
+                    return { ok: false as const, outcome: classifyNotesFsError(latestStat, `笔记「${resolved.relativePath}」`) };
+                  }
+                  if (latestStat.isSymbolicLink() || !latestStat.isFile()) {
+                    return { ok: false as const, outcome: pathDenied(`目标路径不是普通文件：${resolved.relativePath}`) };
+                  }
+                  if (latestStat.size > MAX_NOTE_FILE_BYTES) {
+                    return { ok: false as const, outcome: noteTooLargeOutcome() };
+                  }
+                  const latestContent = await fs.readFile(resolved.resolvedPath, 'utf8');
+                  if (computeSha256(latestContent) !== currentHash) {
+                    return {
+                      ok: false as const,
+                      outcome: {
+                        kind: 'blocked' as const,
+                        code: 'version_conflict' as const,
+                        message: `笔记「${resolved.relativePath}」刚刚在别处被修改过，为避免覆盖最新内容，请先重新查看后再修改`,
+                        recoverable: true,
+                      },
+                    };
+                  }
+                  const snapshotRef = await writeNotesUndoContentSnapshot(resolved.rootPath, existingContent);
+                  try {
+                    await atomicWriteFileSafe(resolved.resolvedPath, nextContent);
+                  } catch (writeError) {
+                    if ('previousContentSnapshotId' in snapshotRef) {
+                      const snapFile = path.join(
+                        resolved.rootPath,
+                        NOTES_META_DIR,
+                        NOTES_UNDO_SNAPSHOT_DIR,
+                        `${snapshotRef.previousContentSnapshotId}.md`,
+                      );
+                      await fs.unlink(snapFile).catch(() => undefined);
+                    }
+                    throw writeError;
+                  }
+                  return { ok: true as const, snapshotRef };
+                });
+                if (!liveCheck.ok) {
+                  return liveCheck.outcome;
                 }
+                const snapshotRef = liveCheck.snapshotRef;
                 let existingTags: string[] = [];
                 try {
                   const currentMeta = await readNotesMetaFromRoot(resolved.rootPath);
@@ -2923,12 +3030,26 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 return preMoveLimitCheck.outcome;
               }
               if (caseOnlyRename) {
-                await renameCaseOnlyWithTemp(
-                  sourceResolved.resolvedPath,
-                  targetResolved.resolvedPath,
-                );
+                await withNotesRootLock(sourceResolved.rootPath, () =>
+                  renameCaseOnlyWithTemp(
+                    sourceResolved.resolvedPath,
+                    targetResolved.resolvedPath,
+                  ));
               } else {
-                await renameWithRetry(sourceResolved.resolvedPath, targetResolved.resolvedPath);
+                try {
+                  await withNotesRootLock(sourceResolved.rootPath, () =>
+                    renameNoOverwriteSafe(sourceResolved.resolvedPath, targetResolved.resolvedPath));
+                } catch (moveErr) {
+                  if ((moveErr as NodeJS.ErrnoException)?.code === 'EEXIST') {
+                    return {
+                      kind: 'blocked',
+                      code: 'version_conflict',
+                      message: `目标路径「${targetResolved.relativePath}」已存在，已拒绝覆盖`,
+                      recoverable: true,
+                    };
+                  }
+                  throw moveErr;
+                }
               }
               try {
                 await migrateNotesMetaOnPathChange(
@@ -3249,10 +3370,18 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 const deletedNotePaths = affectedFiles.map((file) => file.relativePath);
                 const deletedAt = deps.now ? deps.now() : ctx.nowIso;
                 if (deps.trashItem) {
+                  const preTrashLimitCheck = await validateNotesTreeLimits(
+                    resolved.resolvedPath,
+                    resolved.rootPath,
+                    { skipDotNames: true },
+                  );
+                  if (!preTrashLimitCheck.ok) {
+                    return preTrashLimitCheck.outcome;
+                  }
                   await deps.trashItem(resolved.resolvedPath);
                   trashMethod = 'system_trash';
                 } else {
-                  trashId = `${deletedAt.replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
+                  trashId = `${deletedAt.replace(/[^a-zA-Z0-9_-]/g, '-')}-${randomUUID().slice(0, 8)}`;
                   const bucketDir = path.join(resolved.rootPath, NOTES_META_DIR, 'trash', trashId);
                   trashAbsPath = path.join(bucketDir, ...resolved.relativePath.split('/'));
                   trashRelativePath = `${NOTES_META_DIR}/trash/${trashId}/${resolved.relativePath}`;
@@ -3285,7 +3414,8 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                   if (!preDeleteLimitCheck.ok) {
                     return preDeleteLimitCheck.outcome;
                   }
-                  await renameWithRetry(resolved.resolvedPath, trashAbsPath);
+                  await withNotesRootLock(resolved.rootPath, () =>
+                    renameNoOverwriteSafe(resolved.resolvedPath, trashAbsPath));
                   const manifest: NotesTrashManifest = {
                     version: 1,
                     trashId,
@@ -3423,10 +3553,19 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             if (!targetRes.ok) return 'invalid';
             const dstExists = await pathExists(targetRes.resolvedPath);
             const payloadExists = await pathExists(hit.payloadPath);
+            let payloadFp = '';
+            if (payloadExists) {
+              try {
+                payloadFp = await computePathTreeFingerprint(hit.payloadPath, hit.bucketDir);
+              } catch {
+                return 'invalid';
+              }
+            }
             return computeSha256(JSON.stringify({
               trashId: hit.manifest.trashId,
               dstExists,
               payloadExists,
+              payloadFp,
             }));
           }),
         prepare: async () => {
@@ -3477,10 +3616,23 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
             };
           }
 
+          const payloadExists = await pathExists(matched.payloadPath);
+          let payloadFp = '';
+          if (payloadExists) {
+            try {
+              payloadFp = await computePathTreeFingerprint(matched.payloadPath, matched.bucketDir);
+            } catch (error) {
+              if (error instanceof NoteFileTooLargeError) {
+                return { ok: false, outcome: noteTooLargeOutcome() };
+              }
+              throw error;
+            }
+          }
           const customOccToken = computeSha256(JSON.stringify({
             trashId: matched.manifest.trashId,
             dstExists: false,
-            payloadExists: await pathExists(matched.payloadPath),
+            payloadExists,
+            payloadFp,
           }));
 
           return {
@@ -3532,7 +3684,20 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
                 if (!targetSymlinkCheck.ok) {
                   return pathDenied(targetSymlinkCheck.reason);
                 }
-                await renameWithRetry(matched.payloadPath, targetResolved.resolvedPath);
+                try {
+                  await withNotesRootLock(targetResolved.rootPath, () =>
+                    renameNoOverwriteSafe(matched.payloadPath, targetResolved.resolvedPath));
+                } catch (restoreErr) {
+                  if ((restoreErr as NodeJS.ErrnoException)?.code === 'EEXIST') {
+                    return {
+                      kind: 'blocked',
+                      code: 'version_conflict',
+                      message: `恢复目标路径「${targetResolved.relativePath}」已存在，已拒绝覆盖`,
+                      recoverable: true,
+                    };
+                  }
+                  throw restoreErr;
+                }
 
                 const patchDocs: Record<string, NoteMetaEntry> = {};
                 const origPrefix = matched.manifest.relativePath;

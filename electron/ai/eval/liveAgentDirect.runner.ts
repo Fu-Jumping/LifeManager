@@ -360,8 +360,22 @@ describe('liveAgentDirect runner', () => {
           if (evalCase.seedOverlay) {
             const overlay = evalCase.seedOverlay;
             if (overlay.extraNotes) {
+              const resolvedNotesRoot = path.resolve(notesRoot);
               for (const [relPath, content] of Object.entries(overlay.extraNotes)) {
-                const absNote = path.join(notesRoot, relPath);
+                if (typeof relPath !== 'string' || !relPath.trim() || path.isAbsolute(relPath)) {
+                  throw new Error(`Invalid extraNotes path outside temp root: ${relPath}`);
+                }
+                const absNote = path.resolve(resolvedNotesRoot, relPath);
+                const relativeCheck = path.relative(resolvedNotesRoot, absNote);
+                if (
+                  !relativeCheck
+                  || relativeCheck === '.'
+                  || relativeCheck === '..'
+                  || relativeCheck.startsWith(`..${path.sep}`)
+                  || path.isAbsolute(relativeCheck)
+                ) {
+                  throw new Error(`Invalid extraNotes path outside temp root: ${relPath}`);
+                }
                 mkdirSync(path.dirname(absNote), { recursive: true });
                 writeFileSync(absNote, content, 'utf8');
               }
@@ -694,6 +708,8 @@ describe('liveAgentDirect runner', () => {
             includeArchived: true,
             includeInvalidated: true,
             includeExcluded: true,
+            includeLocalOnly: true,
+            includeDeleted: true,
             limit: 200,
           }).length;
           const beforeProposalsCount = memoryRepo.listProfileProposals('pending').length;
@@ -703,9 +719,14 @@ describe('liveAgentDirect runner', () => {
           const sessionId = `direct-eval-${job.tag}-${evalCase.id}-t${tIdx}`;
 
           for (let stepIdx = 0; stepIdx < evalCase.turns.length; stepIdx += 1) {
+            if (requestsUsed >= job.maxRequests || estimatedCostRmb >= job.maxCostRmb) {
+              abortedByBudget = true;
+              break;
+            }
             const turn = evalCase.turns[stepIdx];
             currentNowIso = turn.nowIso || evalCase.anchorNowIso || job.anchorNowIso;
             const runId = `${sessionId}-s${stepIdx}`;
+            let activeRunId = runId;
             const preRunEstimatedTokens = estimateConversationTokens([
               ...history.map((entry) => ({ role: entry.role, content: entry.content })),
               { role: 'user', content: turn.input },
@@ -740,20 +761,32 @@ describe('liveAgentDirect runner', () => {
               && isRateLimitedRunResult(finalRunResult)
               && (finalRunResult.toolTrace?.length ?? 0) === 0
             ) {
+              const retrySteps = Math.max(1, finalRunResult.usageSummary?.steps ?? 1);
+              requestsUsed += retrySteps;
+              estimatedCostRmb += estimateCostRmbFromUsage(finalRunResult.usageSummary);
+              if (requestsUsed >= job.maxRequests || estimatedCostRmb >= job.maxCostRmb) {
+                abortedByBudget = true;
+                break;
+              }
               rateLimitRetry += 1;
-              streamedTextByRun.delete(runId);
-              loadedSkillsByRun.delete(runId);
+              streamedTextByRun.delete(activeRunId);
+              loadedSkillsByRun.delete(activeRunId);
               await sleepMs(rateLimitRetry === 1 ? 25_000 : 40_000);
+              activeRunId = `${runId}-rl${rateLimitRetry}`;
               finalRunResult = await service.run({
                 ...runInputPayload,
-                runId: `${runId}-rl${rateLimitRetry}`,
+                runId: activeRunId,
               });
+            }
+
+            if (abortedByBudget) {
+              break;
             }
 
             const apiSteps = Math.max(1, finalRunResult.usageSummary?.steps ?? 1);
             requestsUsed += apiSteps;
             estimatedCostRmb += estimateCostRmbFromUsage(finalRunResult.usageSummary);
-            const collectedSkills = new Set(extractLoadedSkills(loadedSkillsByRun.get(runId) ?? [], finalRunResult));
+            const collectedSkills = new Set(extractLoadedSkills(loadedSkillsByRun.get(activeRunId) ?? [], finalRunResult));
 
             let resumeRound = 0;
             while (
@@ -763,11 +796,15 @@ describe('liveAgentDirect runner', () => {
               && Array.isArray(finalRunResult.pendingActions)
               && finalRunResult.pendingActions.length > 0
             ) {
+              if (requestsUsed >= job.maxRequests || estimatedCostRmb >= job.maxCostRmb) {
+                abortedByBudget = true;
+                break;
+              }
               resumeRound += 1;
               const prevToolTrace = finalRunResult.toolTrace ?? [];
               const prevDiagnostics = finalRunResult.diagnostics;
               const resumed = await service.resume({
-                runId,
+                runId: activeRunId,
                 approvedToolCallIds: finalRunResult.pendingActions.map((a) => a.toolCallId),
                 providerPreset: job.providerPreset,
                 baseUrl: job.baseUrl,
@@ -819,7 +856,7 @@ describe('liveAgentDirect runner', () => {
               && finalRunResult.pendingActions.length > 0
             ) {
               const rejectRes = await service.reject({
-                runId,
+                runId: activeRunId,
                 reason: turn.rejectReason ?? '用户点击了暂不执行',
                 nowIso: currentNowIso,
               });
@@ -868,7 +905,7 @@ describe('liveAgentDirect runner', () => {
             const webSearchCallCount = (finalRunResult.toolTrace ?? []).filter(
               (item) => item.toolName === 'web.search',
             ).length;
-            const streamedText = streamedTextByRun.get(runId);
+            const streamedText = streamedTextByRun.get(activeRunId);
             turns.push({
               ...finalRunResult,
               loadedSkills,
@@ -893,6 +930,8 @@ describe('liveAgentDirect runner', () => {
             includeArchived: true,
             includeInvalidated: true,
             includeExcluded: true,
+            includeLocalOnly: true,
+            includeDeleted: true,
             limit: 200,
           });
           const afterProposals = memoryRepo.listProfileProposals('pending');

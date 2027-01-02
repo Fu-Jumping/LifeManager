@@ -228,8 +228,12 @@ const buildAnswerFromResults = (query: string, results: AIWebSearchRawResult[]):
     return `「${query}」的联网检索没有返回可用结果，可以换个关键词再试。`;
   }
 
-  const lines = results.map((result, index) =>
-    `${index + 1}. [${result.title || result.url}](${result.url})\n   ${result.snippet}`);
+  const lines = results.map((result, index) => {
+    const rawTitle = (result.title || result.url).replace(/[\r\n]+/g, ' ').trim();
+    const safeTitle = rawTitle.replace(/[[\]]/g, (ch) => `\\${ch}`);
+    const safeUrl = result.url.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/[\r\n\s]+/g, '');
+    return `${index + 1}. [${safeTitle}](${safeUrl})\n   ${result.snippet}`;
+  });
   return truncatePreservingSurrogates(
     `「${query}」的联网检索结果（${results.length} 条来源）：\n\n${lines.join('\n\n')}`,
     MAX_ANSWER_CHARS,
@@ -305,7 +309,7 @@ export const createAIWebSearchService = (
     const keySnapshot = typeof secretStore.readSearchApiKeySnapshot === 'function'
       ? secretStore.readSearchApiKeySnapshot()
       : undefined;
-    const apiKey = keySnapshot?.apiKey ?? secretStore.readSearchApiKey();
+    const apiKey = keySnapshot ? keySnapshot.apiKey : secretStore.readSearchApiKey();
     if (!apiKey) {
       if (keySnapshot?.status?.decryptFailed) {
         return buildErrorSearchResult(
@@ -382,9 +386,12 @@ export const createAIWebSearchService = (
           return buildCancelledSearchResult();
         }
         if (proxyConfig.useProxy) {
-          usePinnedFetch = false;
           if (proxyConfig.netFetch) {
+            usePinnedFetch = false;
             effectiveFetch = proxyConfig.netFetch;
+          } else {
+            // SEC-12: 缺少 netFetch 代理适配器时保持 DNS 固定路径，避免静默回退裸 globalThis.fetch 丢失防重绑定保护。
+            usePinnedFetch = pinnedAddresses.length > 0;
           }
         }
       }

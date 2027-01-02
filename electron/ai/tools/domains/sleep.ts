@@ -136,6 +136,8 @@ export const createSleepWriteTools = (
         return { ok: false, error: 'tags 必须为字符串数组' };
       }
       const rawMemo = args.memo !== undefined ? args.memo : args.note;
+      const clearMemo =
+        rawMemo === null || (typeof rawMemo === 'string' && rawMemo.trim() === '');
       if (rawMemo !== undefined && rawMemo !== null && typeof rawMemo !== 'string') {
         return { ok: false, error: 'memo/note 必须为字符串或 null' };
       }
@@ -225,6 +227,7 @@ export const createSleepWriteTools = (
             ? { tags: args.tags.map((t) => t.trim()).filter(Boolean) }
             : {}),
           ...(normalizedMemo !== undefined ? { memo: normalizedMemo } : {}),
+          ...(clearMemo ? { clearMemo: true } : {}),
           ...(args.sleepLatencyMinutes !== undefined
             ? { sleepLatencyMinutes: args.sleepLatencyMinutes === null ? null : Math.round(args.sleepLatencyMinutes as number) }
             : {}),
@@ -419,6 +422,7 @@ export const createSleepWriteTools = (
                 if (typeof args.memo === 'string' && args.memo) {
                   if (
                     prev?.memo
+                    && args.clearMemo !== true
                     && /^原睡眠评分 \d+\/100（已换算为 [1-5] 星）$/u.test(args.memo)
                     && !prev.memo.includes(args.memo)
                   ) {
@@ -543,7 +547,7 @@ export const createSleepWriteTools = (
 
   const sleepBatchUpsertTool = buildWriteTool({
     name: 'sleep.batch_upsert',
-    description: '批量保存多条睡眠记录（每条按醒来日期归属，昨夜睡眠记在今天）',
+    description: '批量保存多条睡眠记录（每条按醒来日期归属，昨夜睡眠记在今天；支持单条别名 bedtime/waketime/note；不修改午睡 naps，午睡请用 sleep.upsert）',
     label: '批量保存睡眠记录',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['records'], {
@@ -551,14 +555,14 @@ export const createSleepWriteTools = (
         type: 'array',
         items: buildObjectSchema(['date', 'bedTime', 'wakeTime'], {
           date: { type: 'string', description: '按醒来日期归属（YYYY-MM-DD，昨夜睡眠记在今天）' },
-          bedTime: { type: 'string' },
-          wakeTime: { type: 'string' },
-          quality: { type: 'number' },
+          bedTime: { type: 'string', description: '入睡时间 HH:MM（兼容别名 bedtime）' },
+          wakeTime: { type: 'string', description: '起床时间 HH:MM（兼容别名 waketime）' },
+          quality: { type: ['number', 'null'], description: '1-5 星制（支持 11-100 百分制自动换算）' },
           tags: { type: 'array', items: { type: 'string' } },
-          memo: { type: 'string' },
-          sleepLatencyMinutes: { type: 'number' },
-          nightAwakenings: { type: 'number' },
-          wakeEnergy: { type: 'number' },
+          memo: { type: ['string', 'null'], description: '备注（兼容别名 note，传 null 清空）' },
+          sleepLatencyMinutes: { type: ['number', 'null'] },
+          nightAwakenings: { type: ['number', 'null'] },
+          wakeEnergy: { type: ['number', 'null'] },
         }),
       },
     }),

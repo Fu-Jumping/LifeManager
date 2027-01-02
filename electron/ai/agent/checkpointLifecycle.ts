@@ -504,14 +504,22 @@ export const resumeAgentLoop = async (
         });
       }
 
+      const filterOutWebSearch =
+        input.webSearchEnabled === false || checkpoint.inputContext.webSearchEnabled === false;
       const normalizedAllowedTools = Array.isArray(checkpoint.inputContext.allowedTools)
-        ? checkpoint.inputContext.allowedTools
+        ? (filterOutWebSearch
+            ? checkpoint.inputContext.allowedTools.filter((name) => name !== 'web.search')
+            : checkpoint.inputContext.allowedTools)
         : undefined;
       const allowedToolsSet = normalizedAllowedTools ? new Set(normalizedAllowedTools) : undefined;
-      const effectiveResumeAllowedTools = resolveEffectiveAllowedTools(
+      const rawResumeAllowedTools = resolveEffectiveAllowedTools(
         allowedToolsSet,
         deps.getDynamicAllowedTools?.(runId),
       );
+      const effectiveResumeAllowedTools =
+        filterOutWebSearch && rawResumeAllowedTools?.has('web.search')
+          ? new Set([...rawResumeAllowedTools].filter((name) => name !== 'web.search'))
+          : rawResumeAllowedTools;
       const approvedIdempotencyKeys = new Set(
         approvedDrafts
           .map((draft) => draft.idempotencyKey?.trim())
@@ -633,8 +641,6 @@ export const resumeAgentLoop = async (
         ...approvalResolutionNotice,
       ];
 
-      const filterOutWebSearch =
-        input.webSearchEnabled === false || checkpoint.inputContext.webSearchEnabled === false;
       if (Array.isArray(checkpoint.loadedExtraToolDomains) && checkpoint.loadedExtraToolDomains.length > 0) {
         deps.restoreExtraToolDomains?.(runId, checkpoint.loadedExtraToolDomains);
       }

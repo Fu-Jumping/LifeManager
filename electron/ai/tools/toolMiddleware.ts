@@ -181,7 +181,6 @@ const rememberBoundedSet = (set: Set<string>, key: string, maxSize = 2000): void
 
 const resolveStoredExpectedVersions = (
   ctx: AgentToolContext,
-  args: Record<string, unknown>,
   idempotencyKey: string,
   toolCallId: string,
   pendingByKey: Map<string, AgentExpectedVersion[]>,
@@ -208,9 +207,6 @@ const resolveStoredExpectedVersions = (
     ?? (toolCallId.length > 0 ? pendingByCall.get(`${ctx.runId}:${toolCallId}`) : undefined);
   if (Array.isArray(fromPending)) {
     return fromPending;
-  }
-  if (Array.isArray(args.expectedVersions)) {
-    return args.expectedVersions as AgentExpectedVersion[];
   }
   return undefined;
 };
@@ -392,7 +388,6 @@ export const createDbWriteToolFactory = (deps: WriteToolsDeps): DbWriteToolFacto
       const storedExpectedVersions = approved
         ? resolveStoredExpectedVersions(
           ctx,
-          rawArgs,
           idempotencyKey,
           toolCallId,
           pendingExpectedVersionsByKey,
@@ -731,7 +726,6 @@ export const createScopedWriteMiddleware = (): ScopedWriteMiddleware => {
       const storedExpectedVersions = approved
         ? resolveStoredExpectedVersions(
           ctx,
-          rawArgs,
           idempotencyKey,
           toolCallId,
           pendingExpectedVersionsByKey,

@@ -43,6 +43,7 @@ export const createHabitWriteTools = (
       },
       icon: { type: 'string' },
       color: { type: 'string' },
+      startDate: { type: 'string', description: '习惯开始日期（YYYY-MM-DD，默认当天逻辑日期）' },
     }),
     validateArgs: (args) => {
       const rawTitle = args.title ?? args.name;
@@ -77,6 +78,9 @@ export const createHabitWriteTools = (
       ) {
         return { ok: false, error: 'habit.create timeOfDay 无效' };
       }
+      if (args.startDate !== undefined && !isValidIsoDate(args.startDate)) {
+        return { ok: false, error: 'habit.create startDate 必须为 YYYY-MM-DD' };
+      }
 
       let frequency: Habit['frequency'] = { type: 'daily' };
       if (args.frequency !== undefined) {
@@ -103,10 +107,11 @@ export const createHabitWriteTools = (
           timeOfDay: (args.timeOfDay as Habit['timeOfDay'] | undefined) ?? 'any',
           ...(isNonEmptyString(args.icon) ? { icon: args.icon.trim() } : {}),
           ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
+          ...(typeof args.startDate === 'string' ? { startDate: args.startDate.trim() } : {}),
         },
       };
     },
-    prepare: (args, snapshot) => {
+    prepare: (args, snapshot, ctx, nowIso) => {
       const title = args.title as string;
       if (containsSensitiveCredential(title).matched) {
         return {
@@ -132,6 +137,12 @@ export const createHabitWriteTools = (
         };
       }
 
+      const defaultStartDate = resolveLogicalTodayDate(
+        ctx.nowIso,
+        nowIso,
+        normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour),
+      );
+      const startDate = (args.startDate as string | undefined) ?? defaultStartDate;
       return {
         ok: true,
         plan: {
@@ -139,7 +150,7 @@ export const createHabitWriteTools = (
           targetCount: 1,
           label: '新建习惯',
           summary: `新建习惯「${title}」`,
-          mutate: (draft, nowIso, makeId) => {
+          mutate: (draft, writeNowIso, makeId) => {
             const habit: Habit = {
               id: makeId(),
               title,
@@ -148,11 +159,12 @@ export const createHabitWriteTools = (
               unit: args.unit as string,
               frequency: args.frequency as Habit['frequency'],
               timeOfDay: args.timeOfDay as Habit['timeOfDay'],
+              startDate,
               ...(args.icon ? { icon: args.icon as string } : {}),
               ...(args.color ? { color: args.color as string } : {}),
               archived: false,
-              createdAt: nowIso,
-              updatedAt: nowIso,
+              createdAt: writeNowIso,
+              updatedAt: writeNowIso,
               deletedAt: null,
             };
             draft.habits = [...(draft.habits ?? []), habit];
@@ -197,6 +209,7 @@ export const createHabitWriteTools = (
       timeOfDay: { type: 'string', enum: [...VALID_HABIT_TIMES] },
       icon: { type: 'string' },
       color: { type: 'string' },
+      startDate: { type: 'string', description: '习惯开始日期（YYYY-MM-DD）' },
       archived: { type: 'boolean' },
     }),
     validateArgs: (args) => {
@@ -214,6 +227,7 @@ export const createHabitWriteTools = (
         || args.timeOfDay !== undefined
         || args.icon !== undefined
         || args.color !== undefined
+        || args.startDate !== undefined
         || args.archived !== undefined;
       if (!hasPatch) {
         return { ok: false, error: 'habit.update 至少需要提供一个修改字段' };
@@ -248,6 +262,9 @@ export const createHabitWriteTools = (
       if (args.color !== undefined && typeof args.color !== 'string') {
         return { ok: false, error: 'color 必须是字符串' };
       }
+      if (args.startDate !== undefined && !isValidIsoDate(args.startDate)) {
+        return { ok: false, error: 'habit.update startDate 必须为 YYYY-MM-DD' };
+      }
       if (args.archived !== undefined && typeof args.archived !== 'boolean') {
         return { ok: false, error: 'archived 必须是布尔值' };
       }
@@ -271,6 +288,7 @@ export const createHabitWriteTools = (
           ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay } : {}),
           ...(typeof args.icon === 'string' ? { icon: args.icon.trim() } : {}),
           ...(typeof args.color === 'string' ? { color: args.color.trim() } : {}),
+          ...(typeof args.startDate === 'string' ? { startDate: args.startDate.trim() } : {}),
           ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
         },
       };
@@ -307,10 +325,20 @@ export const createHabitWriteTools = (
         nowIso,
         snapshot.settings?.schedule?.dayStartHour,
       );
+      const updateVersionRefs: Array<{ collection: 'habits' | 'habitRecords'; entityId: string }> = [
+        { collection: 'habits', entityId: target.id },
+      ];
+      if (args.goal !== undefined || args.type !== undefined) {
+        for (const rec of snapshot.habitRecords ?? []) {
+          if (!rec.deletedAt && rec.habitId === target.id && rec.date === logicalToday) {
+            updateVersionRefs.push({ collection: 'habitRecords', entityId: rec.id });
+          }
+        }
+      }
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'habits', entityId: target.id }],
+          versionRefs: updateVersionRefs,
           targetCount: 1,
           label: '更新习惯',
           summary: `更新习惯「${target.title}」的设置`,
@@ -339,6 +367,7 @@ export const createHabitWriteTools = (
               ...(args.timeOfDay !== undefined ? { timeOfDay: args.timeOfDay as Habit['timeOfDay'] } : {}),
               ...(typeof args.icon === 'string' ? { icon: args.icon.trim() } : {}),
               ...(typeof args.color === 'string' ? { color: args.color.trim() } : {}),
+              ...(typeof args.startDate === 'string' ? { startDate: args.startDate.trim() } : {}),
               ...(typeof args.archived === 'boolean' ? { archived: args.archived } : {}),
               ...(args.archived === true ? { deletedAt: writeNowIso } : {}),
               ...(args.archived === false ? { deletedAt: null } : {}),
@@ -444,8 +473,9 @@ export const createHabitWriteTools = (
     prepare: (args, snapshot, ctx, nowIso) => {
       const habitId = args.habitId as string;
       const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
-      const logicalToday = resolveDefaultDate(ctx, nowIso, dayStartHour);
-      const date = (args.date as string | undefined) ?? logicalToday;
+      const logicalToday = resolveLogicalTodayDate(ctx.nowIso, nowIso, dayStartHour);
+      const defaultDate = resolveDefaultDate(ctx, nowIso, dayStartHour);
+      const date = (args.date as string | undefined) ?? defaultDate;
       if (date > logicalToday) {
         return {
           ok: false,
@@ -464,10 +494,18 @@ export const createHabitWriteTools = (
         };
       }
 
+      const existingRecordForDate = (snapshot.habitRecords ?? []).find(
+        (r) => r.habitId === habitId && r.date === date && !r.deletedAt,
+      );
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'habits', entityId: habit.id }],
+          versionRefs: existingRecordForDate
+            ? [
+                { collection: 'habits', entityId: habit.id },
+                { collection: 'habitRecords', entityId: existingRecordForDate.id },
+              ]
+            : [{ collection: 'habits', entityId: habit.id }],
           targetCount: 1,
           label: '习惯打卡',
           summary: mode === 'increment'
