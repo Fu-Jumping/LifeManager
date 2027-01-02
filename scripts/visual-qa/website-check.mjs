@@ -513,6 +513,31 @@ async function checkPage(browser, width, height, reducedMotion) {
   await expect(page.locator('#week-title')).not.toContainText('课表')
   await expect(page.locator('#week-grid')).toContainText('摄影社选片')
   await expect(page.locator('#export [download], #save-summary, #export a, .paper-controls, .topics button')).toHaveCount(0)
+  // 确认首屏点云画布存在、不阻挡操作且已实际绘出点阵。
+  const heroDots = page.locator('#hero-dots')
+  await expect(heroDots).toHaveAttribute('aria-hidden', 'true')
+  const dotsInfo = await page.evaluate(() => {
+    const canvas = document.getElementById('hero-dots')
+    if (!canvas) return { ok: false, reason: 'missing' }
+    const ctx = canvas.getContext('2d')
+    const data = ctx.getImageData(0, 0, canvas.width, Math.min(canvas.height, 420)).data
+    let painted = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i] > 10) painted++
+    return {
+      ok: painted > 200 && getComputedStyle(canvas).pointerEvents === 'none',
+      painted,
+      w: canvas.width,
+      h: canvas.height,
+    }
+  })
+  assert.ok(dotsInfo.ok, width + 'px 首屏点云未正确绘制: ' + JSON.stringify(dotsInfo))
+  // 确认偶数功能区与总结区使用柔和渐变过渡而非生硬纯色切换。
+  const bgImages = await page.evaluate(() => ({
+    even: getComputedStyle(document.querySelector('#features article:nth-child(even)')).backgroundImage,
+    exp: getComputedStyle(document.querySelector('#export')).backgroundImage,
+  }))
+  assert.match(bgImages.even, /linear-gradient/, width + 'px 看板板块缺少柔和渐变过渡')
+  assert.match(bgImages.exp, /linear-gradient/, width + 'px 打印板块缺少柔和渐变过渡')
   await checkLoops(page, capture, reducedMotion === 'reduce')
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}))
   await checkPreview(page, mobile, reducedMotion === 'reduce')
@@ -584,6 +609,17 @@ async function checkBilingual(browser) {
     await page.evaluate(() => document.fonts.ready)
     await expect(at('html')).toHaveAttribute('lang', 'zh-CN')
     await expect(at('#lang-toggle')).toHaveText('EN')
+    const toggleBefore = await at('#lang-toggle').boundingBox()
+    await tap(at('#lang-toggle'))
+    await expect(at('html')).toHaveAttribute('lang', 'en')
+    const toggleEn = await at('#lang-toggle').boundingBox()
+    await tap(at('#lang-toggle'))
+    await expect(at('html')).toHaveAttribute('lang', 'zh-CN')
+    const toggleBack = await at('#lang-toggle').boundingBox()
+    for (const key of ['x', 'y', 'width', 'height']) {
+      assert.ok(Math.abs(toggleEn[key] - toggleBefore[key]) <= 0.5, width + 'px 语言按钮切换英文时 ' + key + ' 抖动: ' + toggleBefore[key] + ' -> ' + toggleEn[key])
+      assert.ok(Math.abs(toggleBack[key] - toggleBefore[key]) <= 0.5, width + 'px 语言按钮切回中文时 ' + key + ' 抖动: ' + toggleBefore[key] + ' -> ' + toggleBack[key])
+    }
     await tap(at('#lang-toggle'))
     await expect(at('html')).toHaveAttribute('lang', 'en')
     await expect(page).toHaveTitle(/Qingzhu/)
@@ -672,9 +708,15 @@ async function checkBilingual(browser) {
 
     await at('#export').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
     await expect(at('#export-title')).toContainText('One day')
+    await expect(at('.printer-head')).toBeVisible()
+    await expect(at('.printer-slot')).toBeVisible()
+    await expect(at('#reprint-summary')).toBeVisible()
     await tap(at('[data-summary="weekly"]'))
     await expect(at('#export-title')).toContainText('One week')
     await at('#paper img:not([hidden])').evaluate(img => img.decode())
+    await tap(at('#reprint-summary'))
+    await at('#paper img:not([hidden])').evaluate(img => Promise.all(img.getAnimations().map(a => a.finished)))
+    await expect(at('#printer-status')).toHaveText('Printed')
     await capture('export-en')
     await checkNoOverflow('export')
     await checkButtonClipping()

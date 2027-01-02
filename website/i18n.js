@@ -123,10 +123,15 @@
       exportTitleDaily: '<span>一天</span>的收获，<br>装进一张长图。',
       exportPeriodDaily: '一天',
       exportPeriodWeekly: '一周',
-      exportDesc: '把日记、任务和专注记录导出为长图。<span>可以按日、周、月汇总，也可以自选日期。</span>',
+      exportDesc: '把日记、任务和专注记录印成一张纸面长图。<span>可以按日、周、月汇总，也可以自选日期。</span>',
       exportSwitchAria: '选择总结长图示例',
       exportDailyBtn: '每日总结',
       exportWeeklyBtn: '每周总结',
+      printerReady: '已就绪',
+      printerPrinting: '正在出纸…',
+      printerDone: '已印好',
+      printerReprint: '重新打印',
+      printerReprintAria: '重新演示打印当前总结长图',
       exportDailyAlt: '青竹导出的 12 月 30 日每日总结示例，包含今日记录、专注、习惯和计划',
       exportWeeklyAlt: '青竹导出的 12 月 28 日至 1 月 3 日每周总结示例，包含一周活动与周回顾',
       faqTitle: '常见问题',
@@ -289,10 +294,15 @@
       exportTitleDaily: '<span>One day</span>, saved<br>as one image.',
       exportPeriodDaily: 'One day',
       exportPeriodWeekly: 'One week',
-      exportDesc: 'Export your journal, tasks, and focus logs as one long image. <span>Summarize by day, week, month, or any custom range.</span>',
+      exportDesc: 'Print your journal, tasks, and focus logs into one crisp long image. <span>Summarize by day, week, month, or any custom range.</span>',
       exportSwitchAria: 'Choose summary image sample',
       exportDailyBtn: 'Daily summary',
       exportWeeklyBtn: 'Weekly summary',
+      printerReady: 'Ready',
+      printerPrinting: 'Printing…',
+      printerDone: 'Printed',
+      printerReprint: 'Print again',
+      printerReprintAria: 'Replay summary print animation',
       exportDailyAlt: 'Sample daily summary exported from Qingzhu for Dec 30, with journal notes, focus time, habits, and tasks (Chinese export)',
       exportWeeklyAlt: 'Sample weekly summary exported from Qingzhu for Dec 28 to Jan 3, with weekly activity and reflection (Chinese export)',
       faqTitle: 'FAQ',
@@ -552,6 +562,9 @@
     setText('[data-summary="weekly"]', 'exportWeeklyBtn');
     setAttr('#summary-daily', 'alt', 'exportDailyAlt');
     setAttr('#summary-weekly', 'alt', 'exportWeeklyAlt');
+    setText('#reprint-summary .btn-label', 'printerReprint');
+    setAttr('#reprint-summary', 'aria-label', 'printerReprintAria');
+    setAttr('#reprint-summary', 'title', 'printerReprintAria');
 
     setText('#faq-title', 'faqTitle');
     const faqItems = document.querySelectorAll('#faq details');

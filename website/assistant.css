@@ -17,6 +17,7 @@
   background: radial-gradient(ellipse 52% 39% at 9% 56%, #bbdf9582, transparent),
     radial-gradient(ellipse 54% 41% at 94% 56%, #f6d99d75, transparent),
     radial-gradient(ellipse 42% 39% at 47% 70%, #bad58754, transparent);
+  mask-image: linear-gradient(transparent 0%, black 16%, black 84%, transparent 100%);
 }
 #threads { display: block; width: 100%; height: 100% }
 .ai-stage { width: min(92%, 744px); min-width: 0; margin-inline: auto; text-align: center }

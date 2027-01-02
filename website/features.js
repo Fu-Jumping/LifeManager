@@ -170,6 +170,13 @@
     }).observe(root);
     reduced.addEventListener('change', sync);
     document.addEventListener('visibilitychange', sync);
+    return {
+      stopManual() {
+        if (!enabled) return;
+        stop(true);
+        setEnabled(false);
+      },
+    };
   }
 
   function setupWeek() {
@@ -450,35 +457,93 @@
   function setupExport() {
     const options = [...document.querySelectorAll('[data-summary]')];
     const posters = [...document.querySelectorAll('#paper img')];
+    const paper = find('#paper');
+    const printer = find('#summary-printer');
+    const statusEl = find('#printer-status');
+    const reprint = find('#reprint-summary');
     const titleEl = find('#export-title');
+    const STATUS_KEYS = {
+      ready: 'printerReady',
+      printing: 'printerPrinting',
+      done: 'printerDone',
+    };
+    let printerState = 'ready';
+    let printRun = 0;
+
+    function syncPrinterStatus() {
+      if (statusEl) statusEl.textContent = i18n.t(STATUS_KEYS[printerState]);
+    }
     function renderTitle(period) {
       titleEl.innerHTML = i18n.t('exportTitleDaily');
       titleEl.querySelector('span').textContent = i18n.t(period === 'weekly' ? 'exportPeriodWeekly' : 'exportPeriodDaily');
     }
-    function show(button) {
+    function printSheet(poster, animate = true) {
+      const run = ++printRun;
+      paper.getAnimations().forEach(anim => anim.cancel());
+      posters.forEach(img => img.getAnimations().forEach(anim => anim.cancel()));
+      printer.classList.remove('printing');
+      if (reduced.matches || !animate) {
+        printerState = animate ? 'done' : 'ready';
+        syncPrinterStatus();
+        return;
+      }
+      printerState = 'printing';
+      syncPrinterStatus();
+      printer.classList.add('printing');
+      const duration = 980;
+      const paperMotion = paper.animate([
+        { transform: 'translate3d(0,-92%,0)' },
+        { transform: 'translate3d(0,-66%,0)', offset: 0.28 },
+        { transform: 'translate3d(0,-34%,0)', offset: 0.6 },
+        { transform: 'translate3d(0,-10%,0)', offset: 0.84 },
+        { transform: 'translate3d(0,0,0)' },
+      ], { duration, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' });
+      const imgMotion = poster.animate([
+        { opacity: 0.88 },
+        { opacity: 1 },
+      ], { duration, easing: 'ease-out', fill: 'none' });
+      Promise.allSettled([paperMotion.finished, imgMotion.finished]).then(() => {
+        if (printRun !== run) return;
+        printer.classList.remove('printing');
+        printerState = 'done';
+        syncPrinterStatus();
+      });
+    }
+    function show(button, animate = true) {
       if (button.getAttribute('aria-pressed') === 'true') return;
       const period = button.dataset.summary;
       renderTitle(period);
       for (const option of options) option.setAttribute('aria-pressed', String(button === option));
       for (const poster of posters) poster.hidden = poster.id !== 'summary-' + period;
+      const target = posters.find(poster => poster.id === 'summary-' + period);
+      if (target) printSheet(target, animate);
     }
-    for (const button of options) button.onclick = () => show(button);
+    for (const button of options) button.onclick = () => show(button, true);
     const activeOption = options.find(button => button.getAttribute('aria-pressed') === 'true') || options[0];
     renderTitle(activeOption.dataset.summary);
+    syncPrinterStatus();
     window.addEventListener('qingzhu:langchange', () => {
       const currentOption = options.find(button => button.getAttribute('aria-pressed') === 'true') || options[0];
       renderTitle(currentOption.dataset.summary);
+      syncPrinterStatus();
     });
-    autoplay(find('.summary-switch'), 'demoNameExport', function* (cursor) {
+    const loop = autoplay(find('.summary-switch'), 'demoNameExport', function* (cursor) {
       // 保留离开开关时选择的图片，向下看页脚时不再切换。
       const current = options.find(button => button.getAttribute('aria-pressed') === 'true');
       const next = options.find(button => button !== current);
       for (const button of [next,current]) {
-        yield* cursor.click(button, () => show(button));
+        yield* cursor.click(button, () => show(button, true));
         yield cursor.withdraw(60, 30);
-        yield 2050;
+        yield 2350;
       }
     });
+    if (reprint) {
+      reprint.onclick = () => {
+        loop?.stopManual();
+        const activePoster = posters.find(poster => !poster.hidden) || posters[0];
+        if (activePoster) printSheet(activePoster, true);
+      };
+    }
   }
 
   setupExport();

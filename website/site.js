@@ -119,6 +119,292 @@ function drawLight() {
   reduced.addEventListener('change', () => { if (reduced.matches) canvas.style.transform = ''; });
 }
 
+// 复用桌面端 AI 助手新对话页的 35×35 青竹图标点云矩阵，淡化铺在首屏大标题下方并随指针轻推。
+function drawHeroDotCloud() {
+  const canvas = $('#hero-dots');
+  const hero = $('.hero');
+  const slogan = $('#slogan');
+  if (!canvas || !hero || !slogan) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const HERO_LOGO_ROWS_35 = [
+    '...................................',
+    '.........................3333333...',
+    '........................33333333...',
+    '........................33333333...',
+    '........................33333333...',
+    '........................33333333...',
+    '........................33333333...',
+    '...............3333333..33333333...',
+    '..............33333333..33333333...',
+    '.............133333333..33333333...',
+    '.............222333333..33333333...',
+    '.............222233333..33333333...',
+    '.............222223333..33333333...',
+    '.............222223333..33333333...',
+    '....2222222..222222333..LL333333...',
+    '...11222222..222222222.LLL333333...',
+    '...11212222..2222222LLLLLL333333...',
+    '...11112222..2222LLLLLLLLL333333...',
+    '...11111222..22LLLLLLLLLLL333333...',
+    '...11111122..1LLLLLLLLLLLL333333...',
+    '...11111112..LLLLLLLLLLLL2233333...',
+    '...11111111.LLLLLL2LLLLLL2233333...',
+    '...11111111LLLLL22LLLLLLL2222333...',
+    '...11111111LLLL22LLLLLLL22223333...',
+    '...11111111LLL22LLLLLLLL22222223...',
+    '...11111111LL11LLLLLLLL.22222222...',
+    '...11111111L11LLLLLLLL..22222222...',
+    '...1111111111LLLLLLLL2..22222222...',
+    '...1111111111LLLLLLL22..22222222...',
+    '...111111111LLLLL11112..22222222...',
+    '...111111111.111111111..22222222...',
+    '...11111111..111111111..22222222...',
+    '...11111111..111111111..22222222...',
+    '....1111111..111111111..2222222....',
+    '...................................',
+  ];
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const mixTuple = (a, b, t) => [Math.round(lerp(a[0], b[0], t)), Math.round(lerp(a[1], b[1], t)), Math.round(lerp(a[2], b[2], t))];
+  const deepStop = [22, 86, 51];
+  const midStop = [42, 136, 81];
+  const brightStop = [134, 190, 69];
+  const warmStop = [182, 138, 76];
+  const inkRgb = '27, 28, 26';
+
+  const samples = [];
+  const gridSize = HERO_LOGO_ROWS_35.length;
+  for (let row = 0; row < gridSize; row++) {
+    const line = HERO_LOGO_ROWS_35[row];
+    for (let col = 0; col < gridSize; col++) {
+      const ch = line[col];
+      if (ch === '.') continue;
+      const nx = (col + 0.5) / gridSize;
+      const ny = (row + 0.5) / gridSize;
+      if (ch === 'L') {
+        samples.push({ kind: 2, nx, ny, tone: 0 });
+      } else {
+        const diag = clamp01(nx * 0.58 + (1 - ny) * 0.52 - 0.1);
+        const tier = ch === '1' ? 0.15 : ch === '2' ? 0.52 : 0.92;
+        samples.push({ kind: 1, nx, ny, tone: clamp01(diag * 0.68 + tier * 0.32) });
+      }
+    }
+  }
+
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let emblem = { left: 0, top: 0, size: 0 };
+  let rafId = null;
+  const pointer = { tx: -9999, ty: -9999, x: -9999, y: -9999, target: 0, strength: 0 };
+
+  function measure() {
+    const heroRect = hero.getBoundingClientRect();
+    const sloganRect = slogan.getBoundingClientRect();
+    width = Math.max(0, Math.floor(heroRect.width));
+    height = Math.max(0, Math.floor(heroRect.height));
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.floor(width * dpr));
+    canvas.height = Math.max(1, Math.floor(height * dpr));
+
+    const size = width < 520
+      ? Math.max(168, Math.min(216, width * 0.6))
+      : Math.max(210, Math.min(316, width * 0.235));
+    const sloganCenterY = (sloganRect.top + sloganRect.bottom) * 0.5 - heroRect.top;
+    const top = Math.max(8, sloganCenterY - size * 0.42);
+    emblem = { left: (width - size) * 0.5, top, size };
+  }
+
+  function render() {
+    if (width <= 0 || height <= 0) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    // 底层极稀疏环境微点，围绕首屏标题区域向四周柔淡消散。
+    const spacing = width < 640 ? 22 : 24;
+    const centerX = width * 0.5;
+    const centerY = emblem.top + emblem.size * 0.55;
+    const maxDX = width * 0.46;
+    const maxDY = Math.max(220, emblem.size * 1.15);
+    const ambientBuckets = new Map();
+    const cols = Math.ceil(width / spacing);
+    const rows = Math.ceil(Math.min(height, centerY + maxDY) / spacing);
+    const offsetX = (width - (cols - 1) * spacing) * 0.5;
+    const hoverRad = Math.max(130, Math.min(190, width * 0.16));
+    const hoverRadSq = hoverRad * hoverRad;
+
+    for (let row = 0; row < rows; row++) {
+      const y = row * spacing + 10;
+      const ey = (y - centerY) / maxDY;
+      if (Math.abs(ey) > 1) continue;
+      for (let col = 0; col < cols; col++) {
+        const x = offsetX + col * spacing;
+        const ex = (x - centerX) / maxDX;
+        const radial = Math.min(1, Math.hypot(ex, ey));
+        const fade = Math.max(0, 1 - radial * radial);
+        let hover = 0;
+        if (!reduced.matches && pointer.strength > 0.006) {
+          const dx = x - pointer.x;
+          const dy = y - pointer.y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < hoverRadSq) {
+            const t = 1 - Math.sqrt(dSq) / hoverRad;
+            hover = t * t * (3 - 2 * t) * pointer.strength;
+          }
+        }
+        if (fade < 0.08 && hover < 0.05) continue;
+        const alpha = (0.042 * fade + hover * 0.11).toFixed(3);
+        const radius = 0.8 + fade * 0.2 + hover * 0.65;
+        const color = hover > 0.04 ? '42, 136, 81' : inkRgb;
+        const key = 'rgba(' + color + ',' + alpha + ')';
+        let list = ambientBuckets.get(key);
+        if (!list) { list = []; ambientBuckets.set(key, list); }
+        list.push([x, y, radius]);
+      }
+    }
+    for (const [fill, dots] of ambientBuckets) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      for (let i = 0; i < dots.length; i++) {
+        const [x, y, r] = dots[i];
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+
+    // 主体 35×35 青竹图标点云：刻意压淡透明度，确保大标题文字清晰锐利。
+    const size = emblem.size;
+    const scale = size / 224;
+    const eHoverRad = Math.max(96, size * 0.56);
+    const eHoverSq = eHoverRad * eHoverRad;
+    const emblemBuckets = new Map();
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const bx = emblem.left + s.nx * size;
+      const by = emblem.top + s.ny * size;
+      let hover = 0;
+      let pushX = 0;
+      let pushY = 0;
+      if (!reduced.matches && pointer.strength > 0.006) {
+        const dx = bx - pointer.x;
+        const dy = by - pointer.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < eHoverSq) {
+          const dist = Math.sqrt(dSq);
+          const t = 1 - dist / eHoverRad;
+          hover = t * t * (3 - 2 * t) * pointer.strength;
+          if (dist > 0.5) {
+            const push = hover * 2.8 * scale;
+            pushX = (dx / dist) * push;
+            pushY = (dy / dist) * push;
+          }
+        }
+      }
+      const qHover = Math.round(hover * 12) / 12;
+      const qTone = Math.round(s.tone * 10) / 10;
+      let alpha;
+      let radius;
+      let rgb;
+      if (s.kind === 2) {
+        alpha = 0.025 + qHover * 0.34;
+        radius = (0.55 + qHover * 1.1) * scale;
+        rgb = qHover > 0.02 ? mixTuple(brightStop, warmStop, Math.min(1, qHover * 0.85)) : brightStop;
+      } else {
+        const base = qTone <= 0.52
+          ? mixTuple(deepStop, midStop, qTone / 0.52)
+          : mixTuple(midStop, brightStop, (qTone - 0.52) / 0.48);
+        const lit = mixTuple(brightStop, warmStop, 0.25 + qTone * 0.35);
+        alpha = Math.min(0.62, 0.16 + qTone * 0.13 + qHover * 0.3);
+        radius = (1.42 + qTone * 0.26 + qHover * 0.72) * scale;
+        rgb = qHover > 0.02 ? mixTuple(base, lit, Math.min(1, qHover)) : base;
+      }
+      const key = 'rgba(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ',' + alpha.toFixed(2) + ')';
+      let list = emblemBuckets.get(key);
+      if (!list) { list = []; emblemBuckets.set(key, list); }
+      list.push([bx + pushX, by + pushY, radius]);
+    }
+    for (const [fill, dots] of emblemBuckets) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      for (let i = 0; i < dots.length; i++) {
+        const [x, y, r] = dots[i];
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+    }
+  }
+
+  function tick() {
+    const ease = pointer.target > pointer.strength ? 0.22 : 0.12;
+    pointer.strength += (pointer.target - pointer.strength) * ease;
+    if (pointer.x < -5000 && pointer.tx > -5000) {
+      pointer.x = pointer.tx;
+      pointer.y = pointer.ty;
+    } else if (pointer.tx > -5000) {
+      pointer.x += (pointer.tx - pointer.x) * 0.24;
+      pointer.y += (pointer.ty - pointer.y) * 0.24;
+    }
+    render();
+    const dx = Math.abs(pointer.tx - pointer.x);
+    const dy = Math.abs(pointer.ty - pointer.y);
+    const ds = Math.abs(pointer.target - pointer.strength);
+    if (ds > 0.005 || (pointer.target > 0 && (dx > 0.4 || dy > 0.4))) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      pointer.strength = pointer.target;
+      if (pointer.target === 0) {
+        pointer.x = -9999;
+        pointer.y = -9999;
+      }
+      render();
+      rafId = null;
+    }
+  }
+
+  function ensureLoop() {
+    if (reduced.matches || rafId !== null) return;
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function refresh() {
+    measure();
+    render();
+  }
+
+  refresh();
+  const observer = new ResizeObserver(refresh);
+  observer.observe(hero);
+  observer.observe(slogan);
+  window.addEventListener('qingzhu:langchange', () => requestAnimationFrame(refresh));
+  reduced.addEventListener('change', () => {
+    if (reduced.matches && rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+      pointer.target = 0;
+      pointer.strength = 0;
+    }
+    render();
+  });
+  hero.addEventListener('pointermove', (event) => {
+    if (event.pointerType !== 'mouse' || reduced.matches) return;
+    const rect = hero.getBoundingClientRect();
+    pointer.tx = event.clientX - rect.left;
+    pointer.ty = event.clientY - rect.top;
+    pointer.target = 1;
+    ensureLoop();
+  });
+  hero.addEventListener('pointerleave', () => {
+    pointer.target = 0;
+    ensureLoop();
+  });
+}
+
 const menu = $('#menu-toggle');
 function toggleMenu(show) {
   menu.setAttribute('aria-expanded', String(show));
@@ -158,6 +444,7 @@ document.addEventListener('scrollend', updateNav);
 window.addEventListener('pageshow', updateNav);
 
 drawLight();
+drawHeroDotCloud();
 
 // 这些窗口必须取自 website-capture.mjs。浏览控件和解说在原图外，不能重画桌面 UI。
 const tour = [

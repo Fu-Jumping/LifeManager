@@ -15,6 +15,7 @@
   --green-line: #a8c99b;
   --ochre: #ac7436;
   --title-gradient: linear-gradient(112deg, var(--green-strong), #358341 56%, #719737);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --nav: 74px;
   accent-color: var(--green);
   font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
@@ -22,6 +23,7 @@
   color: var(--ink);
   background: var(--page);
   scroll-padding-block-start: calc(var(--nav) + 16px);
+  scrollbar-gutter: stable;
   -webkit-font-smoothing: antialiased;
 }
 * { box-sizing: border-box }
@@ -91,18 +93,32 @@ button, .btn, .brand, .utilities, footer a, .transport, .choices, .viewer-tools 
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 36px; padding: 0 12px; border: 1px solid #dcdad1; border-radius: 999px;
   background: #ffffffed; color: var(--ink); font-size: 13.5px; font-weight: 600;
-  box-shadow: 0 2px 4px #2b251e0a; white-space: nowrap;
-  transition: background-color .2s, border-color .2s, color .2s;
+  box-shadow: 0 2px 4px #2b251e0a; white-space: nowrap; flex: none;
+  transition: transform 140ms var(--ease-out), background-color .2s, border-color .2s, color .2s;
+}
+.lang-switch { width: 78px; height: 36px; padding: 0; gap: 6px }
+.lang-switch .lang-label {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.35em; height: 1em; line-height: 1; text-align: center;
 }
 .lang-switch .icon { width: 16px; height: 16px; color: var(--green) }
-.lang-switch:hover, .github:hover {
-  background: var(--green-soft); border-color: var(--green-line); color: var(--green-strong);
+.lang-switch:active, .github:active { transform: scale(.97) }
+@media (hover: hover) and (pointer: fine) {
+  .lang-switch:hover, .github:hover {
+    background: var(--green-soft); border-color: var(--green-line); color: var(--green-strong);
+  }
 }
 footer a:hover { color: var(--green) }
 #menu-toggle { display: none }
 
-/* 首屏的光带与窗口分别运动。 */
+/* 首屏的光带与窗口分别运动，青竹图标点云轻铺在大标题下方。 */
 .hero { position: relative; isolation: isolate; overflow: clip; padding: clamp(56px,5.1vw,94px) 0 82px }
+.hero-dots {
+  position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%;
+  display: block; pointer-events: none;
+  mask-image: linear-gradient(black 0%, black 60%, transparent 94%);
+}
+.intro, .stage, #watch { position: relative; z-index: 1 }
 .intro { text-align: center; padding: 0 20px }
 h1, h2, h3 { text-wrap: balance }
 .intro h1 { font-size: clamp(3.1rem,1.2rem + 4.1vw,5.55rem); font-weight: 700; line-height: 1.2; letter-spacing: -.018em }
@@ -133,6 +149,7 @@ h1, h2, h3 { text-wrap: balance }
   top: clamp(72px,9vw,160px); height: clamp(640px,60vw,1000px); left: -4%; width: 108%;
   background: radial-gradient(ellipse 68% 47% at 48% 58%, #cee9b78c, transparent),
     radial-gradient(ellipse 50% 47% at 86% 58%, #f5e3aa76, transparent);
+  mask-image: linear-gradient(black 62%, transparent 98%);
 }
 #silk { mask-image: linear-gradient(transparent, black 12%, black 67%, transparent 95%); width: 100%; height: 100%; display: block; transition: transform .95s cubic-bezier(.18,.7,.22,1) }
 .stage { width: min(1220px, 86%); margin: clamp(54px, 4.25vw, 76px) auto 0; perspective: 1600px; outline: 0 }
@@ -172,7 +189,11 @@ summary:hover { color: var(--green) }
 summary::after { content: "+"; font: 300 24px/1 "Segoe UI",sans-serif }
 details[open] summary::after { content: "−" }
 details p { padding: 0 32px 25px 0 }
-footer { border-top: 1px solid var(--line) }
+footer { position: relative; border-top: 0 }
+footer::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line) 14%, var(--line) 86%, transparent);
+}
 footer .section { padding-block: 36px; gap: 16px 24px; flex-wrap: wrap; align-items: center; font-size: 14px }
 footer .brand { margin-right: auto; font-size: 20px }
 footer a:not(.brand) { color: var(--muted); min-height: 40px }
@@ -314,7 +335,7 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 }
 @media (max-width: 480px) {
   .utilities { gap: 8px }
-  .lang-switch { min-height: 40px; padding: 0 11px; font-size: 13px }
+  .lang-switch { width: 74px; height: 40px; min-height: 40px; padding: 0; font-size: 13px }
   .github { width: 40px; min-height: 40px; padding: 0 }
   .github-label { display: none }
   .hero { padding: 24px 0 40px }
@@ -336,7 +357,7 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
   .nav-wrap { width: calc(100% - 24px); gap: 8px }
   .brand { font-size: 18px }
   .brand img { width: 28px; height: 28px }
-  .lang-switch { padding: 0 9px; gap: 5px; font-size: 12.5px }
+  .lang-switch { width: 68px; padding: 0; gap: 4px; font-size: 12.5px }
   .hero { padding-top: 20px }
   .intro { padding: 0 12px }
   .intro h1 { font-size: 1.85rem }
@@ -348,6 +369,7 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 }
 @media (pointer: coarse) {
   .lang-switch, .github, #menu-toggle, .transport .icon-btn, #viewer form button { min-height: 44px; min-width: 44px }
+  .lang-switch { height: 44px }
   #watch, #actual { min-height: 44px }
 }
 @media (max-height: 530px) {
@@ -360,5 +382,5 @@ dialog::backdrop { background: #211f1985; overflow: hidden; overscroll-behavior:
 }
 @media (forced-colors: active) {
   .intro h1 span { -webkit-text-fill-color: currentColor }
-  .ribbons, .aurora { visibility: hidden }
+  .ribbons, .aurora, .hero-dots { visibility: hidden }
 }

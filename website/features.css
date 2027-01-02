@@ -1,6 +1,8 @@
-/* 功能片段。仅呈现正在讲的动作。 */
-#features, #features article { overflow: clip }
-#features article:nth-child(even) { background: var(--paper) }
+/* 功能片段。仅呈现正在讲的动作，板块之间以柔和渐变自然过渡。 */
+#features, #features article { overflow-x: clip; overflow-y: visible }
+#features article:nth-child(even) {
+  background: linear-gradient(180deg, var(--page) 0%, var(--paper) 18%, var(--paper) 82%, var(--page) 100%);
+}
 #features .split { padding-block: clamp(78px,8.2vw,128px) }
 .feature-copy { position: relative; z-index: 1 }
 .feature-copy p a { color: var(--green-hover); text-decoration: underline; text-underline-offset: 4px }
@@ -201,11 +203,14 @@
   .focus-target { gap: 4px 6px }
 }
 
-/* 原始纸张完整显示，阅读时只滚动页面。 */
-#export { background: var(--paper); overflow: clip }
+/* 模拟纸面打印机：顶部暖白机身与出纸槽，下方完整展开真实导出长图。 */
+#export {
+  background: linear-gradient(180deg, var(--page) 0%, var(--paper) 12%, var(--paper) 88%, var(--page) 100%);
+  overflow-x: clip; overflow-y: visible;
+}
 #export p span { display: inline-block }
 :lang(en) #export p span { display: inline }
-#export .split { padding-block: clamp(62px,6.2vw,96px) }
+#export .split { padding-block: clamp(62px,6.2vw,96px); align-items: start }
 .summary-switch {
   display: flex; flex-wrap: wrap; position: relative; align-items: center;
   gap: 10px; margin-top: 22px; width: auto; max-width: 100%;
@@ -214,23 +219,88 @@
   min-height: 42px; padding: 0 18px; font-size: 14.5px; font-weight: 550;
   color: var(--ink); background: #ffffffed; border: 1px solid #dcdad1; border-radius: 999px;
   box-shadow: 0 2px 4px #2b251e0a;
-  transition: color .2s, border-color .2s, background-color .2s, box-shadow .2s;
+  transition: transform 140ms var(--ease-out), color .2s, border-color .2s, background-color .2s, box-shadow .2s;
 }
-.summary-switch [data-summary]:hover { color: var(--green-strong); border-color: var(--green-line); background: var(--paper) }
+.summary-switch [data-summary]:active { transform: scale(.97) }
+@media (hover: hover) and (pointer: fine) {
+  .summary-switch [data-summary]:hover { color: var(--green-strong); border-color: var(--green-line); background: var(--paper) }
+}
 .summary-switch [aria-pressed=true] {
   color: var(--green-strong); background: var(--green-soft); border-color: var(--green-line); font-weight: 650;
 }
-.sheet { position: relative; isolation: isolate; width: min(95%,455px); margin-inline: auto; aspect-ratio: 2160 / 3420 }
-.sheet::before, .sheet::after {
-  content: ''; position: absolute; z-index: -1; inset: 2% 0 0; border-radius: 6px; background: white;
-  border: 1px solid #e1ded3; box-shadow: 0 8px 18px #2b251e0c; transform: rotate(3.5deg);
+.printer {
+  position: relative; isolation: isolate; width: min(100%, 486px); margin-inline: auto;
 }
-.sheet::after { transform: rotate(-2.5deg); background: #eeecdf }
-#paper { background: var(--paper); border-radius: 6px; box-shadow: 0 31px 66px -22px #453f2630, 0 4px 18px #2b251e14, 0 0 0 1px #2b251e14 }
+.printer::before {
+  content: ""; position: absolute; inset: -6% -12% 4%; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 56% 42% at 50% 24%, #dcecc188, transparent),
+              radial-gradient(ellipse 46% 36% at 62% 72%, #f4e2b04d, transparent);
+}
+.printer-head {
+  position: relative; z-index: 2; padding: 14px 18px 14px;
+  border-radius: 22px 22px 15px 15px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8f6f0 64%, #ede9df 100%);
+  border: 1px solid #dfdcd2;
+  box-shadow: inset 0 1px 0 #ffffff, inset 0 -1px 0 #d9d5c8, 0 16px 34px -18px #38332438, 0 4px 10px #2b251e12;
+}
+.printer-panel {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px;
+}
+.printer-state { display: inline-flex; align-items: center; gap: 8px; min-width: 0 }
+.printer-led {
+  width: 9px; height: 9px; border-radius: 50%; flex: none;
+  background: var(--green); box-shadow: 0 0 0 3px #247d4a22;
+}
+.printer.printing .printer-led {
+  background: #48a156;
+  animation: printer-blink .65s ease-in-out infinite alternate;
+}
+@keyframes printer-blink {
+  from { opacity: .45; box-shadow: 0 0 0 2px #48a1561a }
+  to { opacity: 1; box-shadow: 0 0 0 5px #48a15638 }
+}
+.printer-status {
+  font-size: 13px; font-weight: 550; color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.reprint-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 36px; padding: 0 13px; border-radius: 999px; flex: none;
+  border: 1px solid #d5d2c7; background: #fffffffa; color: var(--ink);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+  box-shadow: 0 1px 3px #2b251e10;
+  transition: transform 140ms var(--ease-out), background-color .2s, border-color .2s, color .2s;
+}
+.reprint-btn .icon { width: 16px; height: 16px; color: var(--green) }
+.reprint-btn:active { transform: scale(.97) }
+@media (hover: hover) and (pointer: fine) {
+  .reprint-btn:hover { background: var(--green-soft); border-color: var(--green-line); color: var(--green-strong) }
+}
+.printer-slot {
+  position: relative; height: 12px; border-radius: 999px;
+  background: linear-gradient(180deg, #242621 0%, #3a3d35 100%);
+  box-shadow: inset 0 3px 6px #0f110d99, 0 1px 0 #ffffffcc;
+}
+.printer-chute {
+  position: relative; z-index: 1; width: min(92%, 442px);
+  margin: -6px auto 0; overflow: hidden; padding: 0 8px 26px;
+  aspect-ratio: 2160 / 3520;
+}
+.printer-chute::before {
+  content: ""; position: absolute; z-index: 2; inset: 0 8px auto; height: 20px; pointer-events: none;
+  background: linear-gradient(180deg, #1d201a3d 0%, transparent 100%);
+}
+#paper {
+  position: relative; background: var(--paper); border-radius: 0 0 8px 8px;
+  box-shadow: 0 24px 50px -22px #453f2636, 0 4px 14px #2b251e16, 0 0 0 1px #2b251e14;
+  will-change: transform;
+}
 #paper img { display: block; width: 100%; height: auto; border-radius: inherit }
-@media (prefers-reduced-motion: no-preference) {
-  #paper img { animation: reveal-sheet .35s cubic-bezier(.2,.8,.25,1) }
-  @keyframes reveal-sheet { from { transform: translateY(-9px) scale(.982); opacity: .42 } }
+@media (prefers-reduced-motion: reduce) {
+  .printer.printing .printer-led { animation: none }
+}
+@media (pointer: coarse) {
+  .reprint-btn { min-height: 44px; padding-inline: 15px }
 }
 @media (max-width: 940px) {
   #export .split { gap: 36px }
@@ -239,6 +309,10 @@
 @media (max-width: 580px) {
   #export .split { padding-block: 48px 56px; gap: 26px }
   #export .feature-mark { display: none }
+  .printer-head { padding: 12px 13px 12px; border-radius: 18px 18px 12px 12px }
+  .printer-panel { margin-bottom: 10px }
+  .printer-chute { width: calc(100% - 14px); padding: 0 4px 20px }
+  .printer-chute::before { inset-inline: 4px }
 }
 
 /* 自动演示与实际控件共用坐标。指针尖端对准落点，不接收真实输入。 */
