@@ -6,8 +6,10 @@ import { useCellValue, usePublisher } from '@mdxeditor/gurx';
 import MdxEditorWrapper from '../components/Editor/MdxEditorWrapper';
 import notesCss from '../notes.css.snapshot.txt?raw';
 
+const mockReadOnly$ = vi.hoisted(() => Symbol('readOnly'));
+
 vi.mock('@mdxeditor/gurx', () => ({
-  useCellValue: vi.fn(() => 'paragraph'),
+  useCellValue: vi.fn((cell?: symbol) => (cell === mockReadOnly$ ? false : 'paragraph')),
   usePublisher: vi.fn(() => vi.fn()),
 }));
 
@@ -67,6 +69,7 @@ vi.mock('@mdxeditor/editor', async () => {
   return {
     currentBlockType$: Symbol('currentBlockType'),
     applyBlockType$: Symbol('applyBlockType'),
+    readOnly$: mockReadOnly$,
     useTranslation: () => (key: string, defaultValue: string) => {
       if (key === 'toolbar.blockTypeSelect.headingLevel') return '标题级别';
       if (key === 'toolbar.blockTypes.paragraph') return '段落';
@@ -133,7 +136,7 @@ describe('Task7: Notes checklist evidence', () => {
   });
 
   it('keeps the toolbar structure stable with dedicated block type controls', () => {
-    vi.mocked(useCellValue).mockReturnValue('paragraph');
+    vi.mocked(useCellValue).mockImplementation((cell?: unknown) => (cell === mockReadOnly$ ? false : 'paragraph'));
     vi.mocked(usePublisher).mockReturnValue(vi.fn());
 
     const { container } = render(<MdxEditorWrapper markdown="内容" fileName="C:\\notes\\b.md" onChange={() => {}} isSaving={false} />);

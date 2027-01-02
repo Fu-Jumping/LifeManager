@@ -45,7 +45,7 @@ import {
 } from '../services/externalAgentLeaseState';
 import { PaperModal } from './paper';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from './design-system';
-import { DEFAULT_UI_ZOOM_FACTOR } from '../shared/settings';
+import { DEFAULT_UI_ZOOM_FACTOR, mergeSettings } from '../shared/settings';
 import { isOverlayElementVisible } from '../utils/overlayVisibility';
 import {
   computeSettingsSearchState,
@@ -201,10 +201,34 @@ const RENDERER_PREF_STORAGE_KEYS: ReadonlyArray<[keyof BackupRendererPrefs, stri
   ['sidebarOrder', 'sidebarOrder'],
   ['sidebarOrderVersion', 'sidebarOrderVersion'],
   ['sidebarCollapsed', 'sidebarCollapsed'],
-  ['notesShowTags', 'notes_show_tags'],
+  ['notesShowTags', 'notesShowTags'],
   ['customBackgrounds', 'customBackgrounds'],
   ['customNoises', 'customNoises'],
 ];
+
+const VOLATILE_DRAFT_LOCAL_STORAGE_KEYS = [
+  'lifemanager:daily-summary-unsaved-journal-drafts',
+  'lifemanager:daily-summary-conflict-journal-drafts',
+  'lifemanager:ai-assistant-draft',
+  'lifemanager:ai-assistant-draft:corrupt-backup',
+  'lifemanager:ai-assistant-draft:corrupt-backup-at',
+  'focus_active',
+] as const;
+
+const clearVolatileLocalDraftsAfterDataMutation = (): void => {
+  for (const key of VOLATILE_DRAFT_LOCAL_STORAGE_KEYS) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore localStorage cleanup errors after database mutation.
+    }
+  }
+  try {
+    sessionStorage.setItem('lifemanager:skip-auto-template-once', '1');
+  } catch {
+    // Ignore sessionStorage errors.
+  }
+};
 
 const collectSafeRendererPrefs = (): BackupRendererPrefs => {
   const collected: BackupRendererPrefs = {};
@@ -636,11 +660,20 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
       })();
 
       const handleDbUpdate = (event: Event) => {
-        const detail = (event as CustomEvent<{ key?: string; value?: AppSettings }>).detail;
-        if (detail?.key !== 'settings' || !detail.value) {
+        const detail = (event as CustomEvent<{ key?: string; value?: unknown }>).detail;
+        if (detail?.key !== 'settings') {
           return;
         }
-        applyExternalSnapshot(detail.value);
+        if (detail.value === undefined || detail.value === null) {
+          settingsLoadSeqRef.current += 1;
+          applyExternalSnapshot(mergeSettings());
+          return;
+        }
+        if (typeof detail.value === 'object' && !Array.isArray(detail.value)) {
+          applyExternalSnapshot(detail.value as AppSettings);
+          return;
+        }
+        void fetchSettings();
       };
       const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(() =>
         flushAllPendingSettingsRef.current(),
@@ -1210,9 +1243,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           setAiSecretBusyPreset(null);
           const activePresetAtEnd = settingsRef.current?.ai?.providerPreset ?? DEFAULT_AI_SETTINGS.providerPreset;
           const activeOutcome = presetOutcomes.get(activePresetAtEnd);
-          const effectiveError = activeOutcome
-            ? (activeOutcome.ok ? null : (activeOutcome.error ?? lastFailureMessage ?? 'AI API Key 保存失败'))
-            : (allAttemptsSucceeded ? null : (lastFailureMessage ?? 'AI API Key 保存失败'));
+          const effectiveError = activeOutcome && !activeOutcome.ok
+            ? (activeOutcome.error ?? lastFailureMessage ?? 'AI API Key 保存失败')
+            : null;
 
           if (effectiveError) {
             setAiKeySaveError(effectiveError);
@@ -1454,7 +1487,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
         };
       } else {
         // 旧版单槽位密钥（无 presetStatuses 独立槽位、无 confirmedEndpoint）：
-        // 保留切换前的已确认端点，使 AUD-027 端点变更确认守卫正常触发而不直接向新接口发请求。
+        // 优先保留切换前的已确认端点；若先前已切过无密钥服务商被清空，则回退至已水合端点基线，
+        // 使 AUD-027 端点变更确认守卫正常触发而不直接向新接口发请求。
         const hasDedicatedPresetSlot = Boolean(
           aiRootSecretStatusRef.current?.presetStatuses
           && Object.prototype.hasOwnProperty.call(
@@ -1462,9 +1496,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
             nextProviderPreset,
           ),
         );
+        const matchingHydratedEndpoint =
+          hydratedAiEndpointRef.current?.providerPreset === nextProviderPreset
+            ? hydratedAiEndpointRef.current
+            : null;
         confirmedKeyEndpointRef.current = hasDedicatedPresetSlot
           ? null
-          : prevConfirmedEndpoint;
+          : (prevConfirmedEndpoint ?? matchingHydratedEndpoint ?? hydratedAiEndpointRef.current);
       }
       if (!doesEndpointMatchConfirmedKey(nextProviderPreset, nextBaseUrl)) {
         aiModelDiscoveryHandledKeyRef.current = null;
@@ -1949,6 +1987,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               rendererPrefs: collectSafeRendererPrefs(),
             });
             reloadingAfterMutationRef.current = true;
+            clearVolatileLocalDraftsAfterDataMutation();
             applyRestoredRendererPrefs(restored.rendererPrefs);
             const restoredWarnings = Array.isArray(restored.warnings)
               ? restored.warnings.map((w) => toBackupUserWarning(w)).filter(Boolean)
@@ -2045,6 +2084,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
               await replaceAllData(data);
               const cleanupWarnings = consumeLastDBCleanupWarnings();
               reloadingAfterMutationRef.current = true;
+              clearVolatileLocalDraftsAfterDataMutation();
               if (cleanupWarnings.length > 0) {
                 modal.warning({
                   ...confirmModalClassNames,
@@ -2141,24 +2181,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({
           await clearAllData({ keepSettings: true });
           const cleanupWarnings = consumeLastDBCleanupWarnings();
           reloadingAfterMutationRef.current = true;
-          for (const key of [
-            'customBackgrounds',
-            'customNoises',
-            'lifemanager:daily-summary-unsaved-journal-drafts',
-            'lifemanager:ai-assistant-draft',
-            'focus_active',
-          ]) {
+          for (const key of ['customBackgrounds', 'customNoises']) {
             try {
               localStorage.removeItem(key);
             } catch {
               // Ignore localStorage cleanup errors after database wipe.
             }
           }
-          try {
-            sessionStorage.setItem('lifemanager:skip-auto-template-once', '1');
-          } catch {
-            // Ignore sessionStorage errors.
-          }
+          clearVolatileLocalDraftsAfterDataMutation();
           clearInFlight = false;
           if (cleanupWarnings.length > 0) {
             modal.warning({

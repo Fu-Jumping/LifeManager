@@ -351,8 +351,12 @@ export const buildReflectionUserPrompt = (
   userRequest?: string,
 ): string => {
   const excluded = new Set<string>(weekPack.excludedDomains ?? []);
+  const effectiveWaterExcluded = excluded.has('water') || excluded.has('diet');
+  const isDomainExcluded = (domain: string): boolean => (
+    domain === 'water' ? effectiveWaterExcluded : excluded.has(domain)
+  );
   const domainLine = (label: string, domain: string, content: string): string =>
-    excluded.has(domain) ? `${label}：${REFLECTION_EXCLUDED_DOMAIN_MARKER}` : `${label}：${content}`;
+    isDomainExcluded(domain) ? `${label}：${REFLECTION_EXCLUDED_DOMAIN_MARKER}` : `${label}：${content}`;
 
   const coverageLines = [
     excluded.has('task')
@@ -367,7 +371,7 @@ export const buildReflectionUserPrompt = (
     excluded.has('diet')
       ? `饮食：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
       : formatCoverageLine('饮食', weekPack.coverage.diet),
-    excluded.has('water')
+    effectiveWaterExcluded
       ? `饮水：${REFLECTION_EXCLUDED_DOMAIN_MARKER}`
       : formatCoverageLine('饮水', weekPack.coverage.water),
     excluded.has('habit')

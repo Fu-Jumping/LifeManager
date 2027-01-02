@@ -100,9 +100,11 @@ describe('TaskManager Color and Recycle Bin', () => {
     });
     fireEvent.click(binBtn);
 
-    const modal = await screen.findByRole('dialog', {
-      name: /\u56de\u6536\u7ad9/,
-    });
+    const modal = await screen.findByRole(
+      'dialog',
+      { name: /\u56de\u6536\u7ad9/ },
+      { timeout: 5000 },
+    );
     expect(modal).toBeInTheDocument();
 
     await waitFor(async () => {

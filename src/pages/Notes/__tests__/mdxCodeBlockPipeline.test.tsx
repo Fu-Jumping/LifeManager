@@ -49,6 +49,7 @@ vi.mock('@mdxeditor/editor', async () => {
     codeMirrorPlugin: (cfg: any) => codeMirrorPluginSpy(cfg),
     directivesPlugin: () => ({}),
     AdmonitionDirectiveDescriptor: {},
+    readOnly$: Symbol('readOnly'),
     ConditionalContents: ({ options }: any) => {
       const codeblock = options?.find((item: any) => typeof item?.when === 'function' && item.when({ editorType: 'codeblock' }));
       if (codeblock?.contents) return codeblock.contents();

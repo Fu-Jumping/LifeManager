@@ -42,6 +42,60 @@ export const FocusDock: React.FC<FocusDockProps> = ({
   onFloatingUnavailable,
   canOpenFloating,
 }) => {
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = React.useState(false);
+  const [canScrollRight, setCanScrollRight] = React.useState(false);
+
+  const syncScrollState = React.useCallback(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 1);
+    setCanScrollRight(maxScroll - el.scrollLeft > 1);
+  }, []);
+
+  React.useEffect(() => {
+    const el = barRef.current;
+    if (!el) return undefined;
+    syncScrollState();
+    const rafId = typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame(syncScrollState)
+      : null;
+    const handleWheel = (event: WheelEvent) => {
+      if (
+        event.ctrlKey
+        || el.scrollWidth <= el.clientWidth
+        || Math.abs(event.deltaY) <= Math.abs(event.deltaX)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      el.scrollLeft += event.deltaY;
+      syncScrollState();
+    };
+    el.addEventListener('scroll', syncScrollState, { passive: true });
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('resize', syncScrollState);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        el.removeEventListener('scroll', syncScrollState);
+        el.removeEventListener('wheel', handleWheel);
+        window.removeEventListener('resize', syncScrollState);
+      };
+    }
+    const observer = new ResizeObserver(syncScrollState);
+    observer.observe(el);
+    if (el.parentElement) observer.observe(el.parentElement);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+      el.removeEventListener('scroll', syncScrollState);
+      el.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('resize', syncScrollState);
+    };
+  }, [syncScrollState, labels.timerText, labels.audioText, labels.backgroundText]);
+
   const isMuted = Boolean(media.isMuted);
   const muteLabel = isMuted
     ? '取消静音'
@@ -58,7 +112,13 @@ export const FocusDock: React.FC<FocusDockProps> = ({
 
   return (
     <div className="focus-dock">
-      <div className="focus-dock__bar" data-testid="focus-dock-bar">
+      <div
+        ref={barRef}
+        className="focus-dock__bar"
+        data-testid="focus-dock-bar"
+        data-can-scroll-left={canScrollLeft ? 'true' : 'false'}
+        data-can-scroll-right={canScrollRight ? 'true' : 'false'}
+      >
         <div className="focus-dock__item">
           <button
             type="button"

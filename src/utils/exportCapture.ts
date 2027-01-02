@@ -656,7 +656,11 @@ export const captureElementToPngDataUrl = (
     !autoMeasuredHtml2CanvasOptions.has(html2canvasOptions)
     && html2canvasOptions.windowHeight !== undefined;
 
-  const buildCaptureOptions = (stripMode: ImageStripMode, scaleOverride: number): Html2CanvasOptions => {
+  const buildCaptureOptions = (
+    stripMode: ImageStripMode,
+    scaleOverride: number,
+    allowAutoUpscale = true,
+  ): Html2CanvasOptions => {
     const shouldRecalcAutoHeightInClone = isAutoHeight && (stripMode !== 'none' || failedImages.size > 0);
     const scaledOptions: Html2CanvasOptions = {
       ...baseHtml2canvasOptions,
@@ -756,7 +760,7 @@ export const captureElementToPngDataUrl = (
             || 0,
           );
           if (postStripHeight > 0) {
-            const candidateScale = preStripExceededLimit ? requestedScale : scaleOverride;
+            const candidateScale = (preStripExceededLimit && allowAutoUpscale) ? requestedScale : scaleOverride;
             const verifiedScale = resolveExportScale(postStripWidth, postStripHeight, candidateScale);
             if (
               verifiedScale !== scaleOverride
@@ -800,11 +804,15 @@ export const captureElementToPngDataUrl = (
     if (!element.isConnected) {
       throw new ExportCancelledError();
     }
-    const renderCanvasToPng = async (stripMode: ImageStripMode, scaleOverride = safeScale): Promise<string> => {
+    const renderCanvasToPng = async (
+      stripMode: ImageStripMode,
+      scaleOverride = safeScale,
+      allowAutoUpscale = true,
+    ): Promise<string> => {
       if (!element.isConnected) {
         throw new ExportCancelledError();
       }
-      const captureOptions = buildCaptureOptions(stripMode, scaleOverride);
+      const captureOptions = buildCaptureOptions(stripMode, scaleOverride, allowAutoUpscale);
       const canvas = await html2canvas(element, captureOptions);
       if (!element.isConnected) {
         if (canvas) {
@@ -837,7 +845,7 @@ export const captureElementToPngDataUrl = (
           // 兼容只读或简化的测试桩对象
         }
         if (effectiveScale > 1) {
-          return renderCanvasToPng(stripMode, 1);
+          return renderCanvasToPng(stripMode, 1, false);
         }
         throw new ExportTooLargeError();
       }
@@ -857,7 +865,7 @@ export const captureElementToPngDataUrl = (
       }
       if (dataUrl.length > MAX_EXPORT_BASE64_LENGTH) {
         if (effectiveScale > 1) {
-          return renderCanvasToPng(stripMode, 1);
+          return renderCanvasToPng(stripMode, 1, false);
         }
         throw new ExportTooLargeError('导出图片体积过大，请精简内容或分段导出后重试');
       }

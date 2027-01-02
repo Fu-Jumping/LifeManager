@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { useAuthorizedLocalMediaThumbnailUrl } from '../../services/mediaAuthorization';
+import { isSafeImageSrc } from '../../utils/urlUtils';
 import { FigmaIcon } from '../design-system';
 
 interface LocalMediaThumbnailProps {
@@ -20,12 +21,14 @@ const LocalMediaThumbnail: React.FC<LocalMediaThumbnailProps> = ({
   size = 128,
   testId,
 }) => {
-  const thumbnailUrl = useAuthorizedLocalMediaThumbnailUrl(source, size);
+  const rawThumbnailUrl = useAuthorizedLocalMediaThumbnailUrl(source, size);
+  const thumbnailUrl = rawThumbnailUrl && isSafeImageSrc(rawThumbnailUrl) ? rawThumbnailUrl : null;
+  const isBlockedUnsafeUrl = Boolean(rawThumbnailUrl) && !thumbnailUrl;
   const imgRef = React.useRef<HTMLImageElement | null>(null);
   const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = React.useState<string | null>(null);
 
-  const hasError = Boolean(thumbnailUrl) && failedUrl === thumbnailUrl;
+  const hasError = isBlockedUnsafeUrl || (Boolean(thumbnailUrl) && failedUrl === thumbnailUrl);
   const isLoaded = Boolean(thumbnailUrl) && !hasError && loadedUrl === thumbnailUrl;
 
   const handleLoad = React.useCallback(() => {

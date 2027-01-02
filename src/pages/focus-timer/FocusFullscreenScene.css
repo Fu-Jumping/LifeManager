@@ -22,6 +22,7 @@
   height: 100%;
   overflow: hidden;
   isolation: isolate;
+  container: focus-stage / inline-size;
   background: var(--lm-paper-surface);
   color: var(--lm-paper-text);
   font-family: var(--lm-paper-font);

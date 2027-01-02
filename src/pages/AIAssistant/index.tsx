@@ -1190,6 +1190,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   );
 
   const activeSessionKey = sessionStore.chatSession.id;
+  const webSearchMutationSeqBySessionRef = useRef<Map<string, number>>(new Map());
+  const latestChatToolStateRef = useRef(sessionStore.chatToolState);
+  const latestSessionIdRef = useRef(activeSessionKey);
+  latestChatToolStateRef.current = sessionStore.chatToolState;
+  latestSessionIdRef.current = activeSessionKey;
   useEffect(() => {
     setAttachedRefs([]);
     setPendingNewMessageConfirm(null);
@@ -1202,6 +1207,29 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [workbenchPendingCount]);
 
+  const handleComposerToolStateChange = useCallback((
+    nextState: Parameters<typeof sessionStore.handleChatToolStateChange>[0],
+    opts?: Parameters<typeof sessionStore.handleChatToolStateChange>[1],
+  ) => {
+    const targetId = opts?.targetSessionId?.trim() || sessionStore.chatSession.id;
+    const isSameSession = targetId === sessionStore.chatSession.id;
+    const webSearchChanged = !isSameSession
+      || nextState.webSearch !== latestChatToolStateRef.current.webSearch;
+    if (webSearchChanged && (!opts?.patchFieldOnly || opts.patchFieldOnly === 'webSearch')) {
+      webSearchMutationSeqBySessionRef.current.set(
+        targetId,
+        (webSearchMutationSeqBySessionRef.current.get(targetId) ?? 0) + 1,
+      );
+      if (isSameSession) {
+        latestChatToolStateRef.current = {
+          ...latestChatToolStateRef.current,
+          webSearch: nextState.webSearch,
+        };
+      }
+    }
+    sessionStore.handleChatToolStateChange(nextState, opts);
+  }, [sessionStore]);
+
   const handleUpdatePermissions = useCallback((patch: AIPermissionPatch) => {
     const previousSettings = chrome.settings;
     const previousAiValues: Partial<AppSettings['ai']> = {};
@@ -1212,6 +1240,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const previousToolState = sessionStore.chatToolState;
     const originSessionId = sessionStore.chatSession.id;
     const hasWebSearchPatch = 'enableWebSearch' in patch && patch.enableWebSearch !== undefined;
+    const nextWebSearchValue = Boolean(patch.enableWebSearch);
+    let webSearchPatchSeq: number | null = null;
     if (previousSettings) {
       dispatchChrome({
         type: 'SET_SETTINGS_AND_SECRET',
@@ -1225,9 +1255,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       });
     }
     if (hasWebSearchPatch) {
+      webSearchPatchSeq = (webSearchMutationSeqBySessionRef.current.get(originSessionId) ?? 0) + 1;
+      webSearchMutationSeqBySessionRef.current.set(originSessionId, webSearchPatchSeq);
+      latestChatToolStateRef.current = {
+        ...previousToolState,
+        webSearch: nextWebSearchValue,
+      };
       sessionStore.handleChatToolStateChange({
         ...previousToolState,
-        webSearch: Boolean(patch.enableWebSearch),
+        webSearch: nextWebSearchValue,
       });
     }
     void applyPermissionPatchWithRollback(() => saveSettings({ ai: patch }), {
@@ -1240,6 +1276,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         });
       },
       onRollbackToolState: () => {
+        if (
+          webSearchPatchSeq !== null
+          && (webSearchMutationSeqBySessionRef.current.get(originSessionId) ?? 0) !== webSearchPatchSeq
+        ) {
+          return;
+        }
+        if (
+          latestSessionIdRef.current === originSessionId
+          && latestChatToolStateRef.current.webSearch !== nextWebSearchValue
+        ) {
+          return;
+        }
         sessionStore.handleChatToolStateChange(previousToolState, {
           targetSessionId: originSessionId,
           patchFieldOnly: 'webSearch',
@@ -2018,7 +2066,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onOpenSettings={onOpenSettings}
             onReasoningEffortChange={sessionStore.handleChatReasoningEffortChange}
             onReplyLengthChange={sessionStore.handleChatReplyLengthChange}
-            onToolStateChange={sessionStore.handleChatToolStateChange}
+            onToolStateChange={handleComposerToolStateChange}
             onQuickPhrase={sessionStore.handleQuickPhrase}
             onSelectQuickMode={sessionStore.handleSelectQuickMode}
             onClearQuickMode={sessionStore.handleClearQuickMode}

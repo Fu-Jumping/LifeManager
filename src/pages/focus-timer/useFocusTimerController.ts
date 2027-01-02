@@ -529,6 +529,7 @@ export const useFocusTimerController = (
         timeSeconds: snapshot.timeSeconds,
         initialTimeSeconds: snapshot.initialTimeSeconds,
         startedAtMs: snapshot.isActive ? snapshot.startedAtMs : null,
+        rawStartedAtMs: snapshot.startedAtMs ?? null,
         elapsedMs: snapshot.elapsedMs,
         displayTime: snapshot.displayTime,
         statusLabel: snapshot.statusLabel,
@@ -538,6 +539,12 @@ export const useFocusTimerController = (
         cycle: snapshot.cycle ?? null,
         ...(typeof snapshot.estimatedEndAtMs === 'number' && Number.isFinite(snapshot.estimatedEndAtMs)
           ? { estimatedEndAtMs: snapshot.estimatedEndAtMs }
+          : {}),
+        ...(snapshot.pendingClockJumpGapMs !== undefined
+          ? { pendingClockJumpGapMs: snapshot.pendingClockJumpGapMs }
+          : {}),
+        ...(snapshot.seq !== undefined
+          ? { seq: snapshot.seq }
           : {}),
       }
     : {
@@ -549,6 +556,7 @@ export const useFocusTimerController = (
         timeSeconds: idleInitialTimeSeconds,
         initialTimeSeconds: idleInitialTimeSeconds,
         startedAtMs: null,
+        rawStartedAtMs: null,
         elapsedMs: 0,
         displayTime: formatTime(idleInitialTimeSeconds),
         statusLabel: '未开始' as const,

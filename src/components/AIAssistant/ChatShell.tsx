@@ -653,8 +653,20 @@ export const ChatShell = ({
       : effectiveRightWidthRef.current;
     let latestWidth = startWidth;
     let moved = false;
+    let pendingRafId: number | null = null;
+    let hasPendingMove = false;
+    let cleanedUp = false;
 
     setResizingSide(side);
+
+    const flushPendingWidth = () => {
+      pendingRafId = null;
+      if (cleanedUp || !hasPendingMove) {
+        return;
+      }
+      hasPendingMove = false;
+      getResizeSpec(side, containerWidth).applyWidth(latestWidth);
+    };
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       if (hasPointerId && typeof moveEvent.pointerId === 'number' && moveEvent.pointerId !== pointerId) {
@@ -666,13 +678,31 @@ export const ChatShell = ({
       }
       moved = true;
       const rawWidth = side === 'left' ? startWidth + delta : startWidth - delta;
-      const { min, max, applyWidth } = getResizeSpec(side, containerWidth);
-      const nextWidth = clampPaneWidth(rawWidth, min, max);
-      latestWidth = nextWidth;
-      applyWidth(nextWidth);
+      const { min, max } = getResizeSpec(side, containerWidth);
+      latestWidth = clampPaneWidth(rawWidth, min, max);
+      hasPendingMove = true;
+      if (typeof requestAnimationFrame === 'function') {
+        if (pendingRafId === null) {
+          let ranSync = false;
+          const rafId = requestAnimationFrame(() => {
+            ranSync = true;
+            flushPendingWidth();
+          });
+          if (!ranSync) {
+            pendingRafId = rafId;
+          }
+        }
+      } else {
+        flushPendingWidth();
+      }
     };
 
     const cleanup = (shouldPersist: boolean) => {
+      cleanedUp = true;
+      if (pendingRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(pendingRafId);
+      }
+      pendingRafId = null;
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerCancel);
@@ -686,8 +716,14 @@ export const ChatShell = ({
       dragCleanupRef.current = null;
       setResizingSide(null);
       if (shouldPersist && moved) {
-        getResizeSpec(side, containerWidth).persistWidth(latestWidth);
+        const spec = getResizeSpec(side, containerWidth);
+        if (hasPendingMove) {
+          hasPendingMove = false;
+          spec.applyWidth(latestWidth);
+        }
+        spec.persistWidth(latestWidth);
       } else if (!shouldPersist && moved) {
+        hasPendingMove = false;
         getResizeSpec(side, containerWidth).applyWidth(startWidth);
       }
     };

@@ -1,6 +1,7 @@
 import {
   isSafeExternalLinkUrl,
   isSafeImageSrc,
+  localMediaSourceToFilePath,
   resolveLocalMediaDisplayUrl,
   type LocalMediaResolveOptions,
 } from './urlUtils';
@@ -275,6 +276,9 @@ export const isSafeSanitizedMediaSrc = (
   }
   if (/^data:/i.test(collapsed)) {
     return isSafeImageSrc(collapsed);
+  }
+  if (/^(?:lifemanager-file|file):/i.test(collapsed) && !localMediaSourceToFilePath(normalized, mediaResolveOptions)) {
+    return false;
   }
   const resolved = resolveLocalMediaDisplayUrl(normalized, mediaResolveOptions);
   return isSafeImageSrc(resolved);
@@ -1534,6 +1538,8 @@ const sanitizeHtmlTagsOnce = (
   return outParts.join('');
 };
 
+const MAX_MARKDOWN_SANITIZE_PASSES = 12;
+
 const sanitizeNonFencedMarkdownChunk = (
   chunk: string,
   mediaResolveOptions?: LocalMediaResolveOptions,
@@ -1542,7 +1548,7 @@ const sanitizeNonFencedMarkdownChunk = (
     return chunk;
   }
   let current = chunk;
-  for (let pass = 0; pass < 5; pass += 1) {
+  for (let pass = 0; pass < MAX_MARKDOWN_SANITIZE_PASSES; pass += 1) {
     const preSpans = computeInlineCodeSpanEnds(current, true);
     const afterLinks = sanitizeMarkdownLinksAndAutolinks(current, true, preSpans);
     const next = transformOutsideInlineCodeSpans(
@@ -1556,7 +1562,8 @@ const sanitizeNonFencedMarkdownChunk = (
     }
     current = next;
   }
-  return current;
+  // Fail-closed：超安全轮次仍未收敛时转义潜在标签与链接起始符，阻止深层嵌套拼装绕过。
+  return current.replace(/</g, '&lt;').replace(/\[/g, '&#91;');
 };
 
 const transformMarkdownOutsideFences = (
@@ -1838,46 +1845,52 @@ const sanitizeDomElements = (
         const rawSrc = img.getAttribute('src') || '';
         if (isMdxBrokenImageDataUri(rawSrc)) {
           img.removeAttribute('src');
-          img.setAttribute('data-lm-image-broken', 'true');
-          continue;
-        }
-        const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc, mediaResolveOptions);
-        if (!isSafeImageSrc(resolvedSrc)) {
-          img.removeAttribute('src');
           img.removeAttribute('srcset');
-          continue;
+          img.setAttribute('data-lm-image-broken', 'true');
+        } else {
+          const normalizedSrc = normalizeUrlForSafetyCheck(rawSrc);
+          const collapsedSrc = stripAsciiControlChars(normalizedSrc, true);
+          const isLocalScheme = /^(?:lifemanager-file|file):/i.test(collapsedSrc);
+          const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc, mediaResolveOptions);
+          if (
+            (isLocalScheme && !localMediaSourceToFilePath(normalizedSrc, mediaResolveOptions))
+            || !isSafeImageSrc(resolvedSrc)
+          ) {
+            img.removeAttribute('src');
+            img.removeAttribute('srcset');
+          } else {
+            if (resolvedSrc !== rawSrc) {
+              img.setAttribute('src', resolvedSrc);
+            }
+            img.setAttribute('loading', isExportMode ? 'eager' : 'lazy');
+            img.setAttribute('referrerpolicy', 'no-referrer');
+            validImages.push(img);
+          }
         }
-        if (resolvedSrc !== rawSrc) {
-          img.setAttribute('src', resolvedSrc);
-        }
-        img.setAttribute('loading', isExportMode ? 'eager' : 'lazy');
-        img.setAttribute('referrerpolicy', 'no-referrer');
-        validImages.push(img);
       }
       if (img.hasAttribute('srcset') && !isSafeSrcsetValue(img.getAttribute('srcset') || '', mediaResolveOptions)) {
         img.removeAttribute('srcset');
       }
-      continue;
-    }
-
-    if (element.hasAttribute('src')) {
-      const src = element.getAttribute('src') || '';
-      if (!isSafeSanitizedMediaSrc(src, mediaResolveOptions)) {
-        element.removeAttribute('src');
+    } else {
+      if (element.hasAttribute('src')) {
+        const src = element.getAttribute('src') || '';
+        if (!isSafeSanitizedMediaSrc(src, mediaResolveOptions)) {
+          element.removeAttribute('src');
+        }
       }
-    }
 
-    if (element.hasAttribute('poster')) {
-      const poster = element.getAttribute('poster') || '';
-      if (!isSafeSanitizedMediaSrc(poster, mediaResolveOptions)) {
-        element.removeAttribute('poster');
+      if (element.hasAttribute('poster')) {
+        const poster = element.getAttribute('poster') || '';
+        if (!isSafeSanitizedMediaSrc(poster, mediaResolveOptions)) {
+          element.removeAttribute('poster');
+        }
       }
-    }
 
-    if (element.hasAttribute('srcset')) {
-      const srcset = element.getAttribute('srcset') || '';
-      if (!isSafeSrcsetValue(srcset, mediaResolveOptions)) {
-        element.removeAttribute('srcset');
+      if (element.hasAttribute('srcset')) {
+        const srcset = element.getAttribute('srcset') || '';
+        if (!isSafeSrcsetValue(srcset, mediaResolveOptions)) {
+          element.removeAttribute('srcset');
+        }
       }
     }
 
@@ -2327,15 +2340,15 @@ export const sanitizeBlockInlineHtml = (rawHtml: string): string => {
       }
 
       if (tagLower === 'a') {
-        const normalizedHref = normalizeUrlForSafetyCheck(String(el.getAttribute('href') ?? ''));
-        if (!normalizedHref || !isSafeSanitizedHref(normalizedHref)) {
+        const rawHref = stripAsciiControlChars(String(el.getAttribute('href') ?? '')).trim();
+        if (!rawHref || !isSafeSanitizedHref(rawHref)) {
           appendSanitizedNodes(el, targetParent);
           continue;
         }
         const safeAnchor = doc.createElement('a');
-        safeAnchor.setAttribute('href', normalizedHref);
+        safeAnchor.setAttribute('href', rawHref);
         try {
-          const parsed = new URL(normalizedHref);
+          const parsed = new URL(rawHref);
           if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
             safeAnchor.setAttribute('target', '_blank');
             safeAnchor.setAttribute('rel', 'noopener noreferrer');

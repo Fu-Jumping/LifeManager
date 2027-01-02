@@ -36,6 +36,7 @@ export interface ModelSelectProps {
   onReplyLengthChange?: (length: AIReplyLength) => void;
   onOpenChange?: (open: boolean) => void;
   closeSignal?: number;
+  disabled?: boolean;
   onOpenSettings?: () => void;
   onChange: (model: string) => void;
   onRefresh: () => void;
@@ -61,6 +62,7 @@ export const ModelSelect = ({
   onReplyLengthChange,
   onOpenChange,
   closeSignal,
+  disabled = false,
   onOpenSettings,
   onChange,
   onRefresh,
@@ -105,6 +107,12 @@ export const ModelSelect = ({
     }
     setOpen(false);
   }, [closeSignal]);
+
+  useEffect(() => {
+    if (disabled) {
+      setOpen(false);
+    }
+  }, [disabled]);
 
   const activeEffortOption = REASONING_EFFORT_OPTIONS.find(
     (option) => option.value === reasoningEffort,
@@ -270,7 +278,21 @@ export const ModelSelect = ({
     closeMenu();
   };
 
+  const handleTriggerClick = () => {
+    if (disabled) {
+      return;
+    }
+    if (open) {
+      closeMenu();
+    } else {
+      setOpen(true);
+    }
+  };
+
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (disabled) {
+      return;
+    }
     if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
       event.preventDefault();
       setOpen(true);
@@ -331,9 +353,10 @@ export const ModelSelect = ({
         data-testid="ai-chat-model-trigger"
         aria-label="模型"
         aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={open ? listboxId : undefined}
-        onClick={() => (open ? closeMenu() : setOpen(true))}
+        aria-expanded={!disabled && open}
+        aria-controls={!disabled && open ? listboxId : undefined}
+        disabled={disabled}
+        onClick={handleTriggerClick}
         onKeyDown={handleTriggerKeyDown}
       >
         <span className="aiwb-chip-model__label">
@@ -343,7 +366,7 @@ export const ModelSelect = ({
         </span>
         <ChevronDownIcon size={12} strokeWidth={2.4} />
       </button>
-      {open && (
+      {!disabled && open && (
         <div
           ref={menuRef}
           tabIndex={-1}

@@ -3,6 +3,7 @@ import { useCellValue, usePublisher } from '@mdxeditor/gurx';
 import {
   applyBlockType$,
   currentBlockType$,
+  readOnly$,
   type BlockType,
   useTranslation,
 } from '@mdxeditor/editor';
@@ -30,11 +31,13 @@ const getHeadingLevel = (blockType: BlockType | '') => {
 
 export const NotesBlockTypeControls: React.FC = () => {
   const currentBlockType = useCellValue(currentBlockType$) || 'paragraph';
+  const isReadOnly = Boolean(useCellValue(readOnly$));
   const applyBlockType = usePublisher(applyBlockType$);
   const t = useTranslation();
   const headingLevel = getHeadingLevel(currentBlockType);
 
   const setBlockType = (blockType: BlockType) => {
+    if (isReadOnly) return;
     applyBlockType(blockType);
   };
 
@@ -44,6 +47,7 @@ export const NotesBlockTypeControls: React.FC = () => {
         const iconName = HEADING_ICON_MAP[level];
         return {
           key: level,
+          disabled: isReadOnly,
           icon: <FigmaIcon name={iconName} size={16} />,
           label: t('toolbar.blockTypes.heading', 'Heading {{level}}', {
             level: level.slice(1),
@@ -51,10 +55,11 @@ export const NotesBlockTypeControls: React.FC = () => {
         };
       }),
       onClick: ({ key }) => {
+        if (isReadOnly) return;
         applyBlockType(key as BlockType);
       },
     }),
-    [t, applyBlockType],
+    [t, applyBlockType, isReadOnly],
   );
 
   const paragraphLabel = t('toolbar.blockTypes.paragraph', 'Paragraph');
@@ -75,6 +80,8 @@ export const NotesBlockTypeControls: React.FC = () => {
           data-toolbar-item
           className="notes-toolbar-blocktype-button"
           data-state={currentBlockType === 'paragraph' ? 'on' : 'off'}
+          disabled={isReadOnly}
+          aria-disabled={isReadOnly}
           aria-label={paragraphLabel}
           onClick={() => setBlockType('paragraph')}
         >
@@ -88,6 +95,8 @@ export const NotesBlockTypeControls: React.FC = () => {
           data-toolbar-item
           className="notes-toolbar-blocktype-button"
           data-state={currentBlockType === 'quote' ? 'on' : 'off'}
+          disabled={isReadOnly}
+          aria-disabled={isReadOnly}
           aria-label={quoteLabel}
           onClick={() => setBlockType('quote')}
         >
@@ -98,6 +107,7 @@ export const NotesBlockTypeControls: React.FC = () => {
       <div className="notes-toolbar-heading-entry">
         <Dropdown
           menu={headingMenu}
+          disabled={isReadOnly}
           trigger={['click']}
           placement="bottomLeft"
           classNames={{ root: paperFloatingPanelClassNames.dropdown }}
@@ -108,6 +118,8 @@ export const NotesBlockTypeControls: React.FC = () => {
               data-toolbar-item
               className="notes-toolbar-blocktype-button notes-toolbar-heading-trigger"
               data-state={headingLevel ? 'on' : 'off'}
+              disabled={isReadOnly}
+              aria-disabled={isReadOnly}
               aria-label={headingLabel}
               aria-haspopup="menu"
             >

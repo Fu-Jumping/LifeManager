@@ -85,6 +85,8 @@ export interface RangeSummaryExportProps {
   dayStartHour?: number;
   startOfWeek?: 0 | 1;
   logicalToday?: string;
+  aggregationGranularity?: 'day' | 'month';
+  rangeWarning?: string | null;
 }
 
 const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
@@ -103,6 +105,8 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   dayStartHour = 0,
   startOfWeek = 1,
   logicalToday,
+  aggregationGranularity,
+  rangeWarning,
 }) => {
   const themeCtx = useTheme();
   const resolvedTheme = resolveExportTheme(theme, themeCtx.currentTheme);
@@ -118,6 +122,16 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
     : undefined;
   const layoutMode = resolveRangeLayoutMode(startDate, endDate);
   const isWeeklyLayout = layoutMode === 'weekly';
+  const isMonthlyAggregation =
+    aggregationGranularity === 'month'
+    || dayCount > 1100
+    || (dailyFocus.length > 0 && dailyFocus.every((d) => /^\d{4}-\d{2}$/.test(d.date)));
+  const trendAvgMinutes = useMemo(() => {
+    if (!isMonthlyAggregation) return stats.avgFocus;
+    if (dailyFocus.length === 0) return stats.avgFocus;
+    const total = dailyFocus.reduce((sum, item) => sum + (Number.isFinite(item.value) ? item.value : 0), 0);
+    return Math.round(total / dailyFocus.length);
+  }, [dailyFocus, isMonthlyAggregation, stats.avgFocus]);
   const viewBadge = isWeeklyLayout
     ? '区间总结 · 周期视图'
     : dayCount > 42
@@ -178,6 +192,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   const hasDailyMatrix = isWeeklyLayout
     && dayCount <= 14
     && dailyFocus.length > 0
+    && dailyFocus.length <= 14
     && habits.some(
       (h) =>
         (Array.isArray(h.dailyStates) && h.dailyStates.length > 0)
@@ -308,14 +323,23 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           </section>
           <section className="lm-export-tint-block">
             <div className="lm-export-tint-block__head">
-              <span className="lm-export-tint-block__title">{dayCount} 日专注趋势</span>
+              <span className="lm-export-tint-block__title">
+                {isMonthlyAggregation ? '按月专注趋势' : `${dayCount} 日专注趋势`}
+              </span>
               <span className="lm-export-tint-block__meta">
-                虚线为日均 {formatExportDurationPlain(stats.avgFocus)}
+                {isMonthlyAggregation
+                  ? `虚线为月均 ${formatExportDurationPlain(trendAvgMinutes)}`
+                  : `虚线为日均 ${formatExportDurationPlain(stats.avgFocus)}`}
               </span>
             </div>
+            {rangeWarning ? (
+              <div className="lm-export-tint-block__meta" role="note" style={{ marginBottom: 8 }}>
+                {rangeWarning}
+              </div>
+            ) : null}
             <AreaTrendChart
               days={dailyFocus}
-              avgMinutes={stats.avgFocus}
+              avgMinutes={trendAvgMinutes}
               palette={palette}
               gradientId="lm-export-range-area"
             />
@@ -358,6 +382,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       if (state === 'done' || state === 'missed' || state === 'not_due') {
                         return state;
                       }
+                      return 'not_due';
                     }
                     return h.dailyChecks?.[idx] ? 'done' : 'missed';
                   });
@@ -402,16 +427,18 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           ) : (
             <div className="lm-export-monthly-habits-grid">
               {habits.map((h) => {
-                const denominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? elapsedDays ?? dayCount);
+                const completedDays = Number.isFinite(h.completedDays) ? h.completedDays : 0;
+                const rawDenominator = typeof h.dueDays === 'number' ? h.dueDays : (h.totalDays ?? elapsedDays ?? dayCount);
+                const denominator = Number.isFinite(rawDenominator) ? rawDenominator : 0;
                 const hasDueDays = denominator > 0;
                 const pct = hasDueDays
-                  ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
+                  ? Math.max(0, Math.min(100, Math.round((completedDays / denominator) * 100)))
                   : 0;
                 return (
                   <div className="lm-export-monthly-habit-item" key={h.id}>
                     <div className="lm-export-monthly-habit-item__top">
                       <strong>{h.title}</strong>
-                      <span>{hasDueDays ? `${h.completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
+                      <span>{hasDueDays ? `${completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
                     </div>
                     <div className="lm-export-progress-track">
                       <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />
@@ -435,7 +462,8 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           </div>
           <div className="lm-export-projects-grid">
             {resolvedProjects.map(({ task, status, metrics }) => {
-              const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
+              const safePercent = Number.isFinite(metrics.percent) ? metrics.percent : 0;
+              const pct = Math.max(0, Math.min(100, Math.round(safePercent)));
               const isCompleted = status === 'completed';
               const dateSummary = getProjectDateSummary(task, effectiveToday, dayStartHour);
               return (

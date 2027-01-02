@@ -244,6 +244,29 @@ export function useTaskManagerActions({
         return true;
       }
 
+      if (originalTask && task.occurrenceMeta) {
+        const changedKeys = Object.keys(task).filter(
+          (key) => (task as unknown as Record<string, unknown>)[key]
+            !== (originalTask as unknown as Record<string, unknown>)[key],
+        );
+        if (changedKeys.length === 0) {
+          return true;
+        }
+        const patchResult = await patchTask(task.id, (latest) => {
+          const merged: Task = { ...latest };
+          for (const key of changedKeys) {
+            (merged as unknown as Record<string, unknown>)[key] =
+              (task as unknown as Record<string, unknown>)[key];
+          }
+          return merged;
+        });
+        if (!patchResult.changed) {
+          return false;
+        }
+        await onRefreshData?.();
+        return true;
+      }
+
       const result = await saveTask(nextTask);
       if (result.changed === false) {
         return false;

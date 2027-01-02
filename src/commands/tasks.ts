@@ -169,6 +169,73 @@ export const createTaskCommands = (
     }
   };
 
+  const MAX_CONFLICT_ATTEMPTS = 3;
+
+  const canUseAtomicPurge = (): boolean =>
+    !deps.taskRepo
+    && typeof appRepo.readSnapshot === 'function'
+    && typeof appRepo.writeCollections === 'function'
+    && (
+      Boolean(deps.appRepo)
+      || (typeof window !== 'undefined' && typeof window.electronAPI?.dbWrite === 'function')
+    );
+
+  const canGuardTasksGeneration = (): boolean =>
+    !deps.taskRepo
+    && !deps.appRepo
+    && typeof window !== 'undefined'
+    && typeof window.electronAPI?.dbGetGenerations === 'function';
+
+  const readDefaultGenerationsSnapshot = () => (
+    !deps.appRepo && typeof window !== 'undefined'
+      ? window.electronAPI?.dbGetGenerations?.()
+      : undefined
+  );
+
+  const collectExpectedGenerations = (
+    patch: Partial<DBData>,
+    genSnap: { collectionGenerations?: Partial<Record<keyof DBData, number>> } | undefined,
+  ): Partial<Record<keyof DBData, number>> => {
+    const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+    for (const key of Object.keys(patch) as Array<keyof DBData>) {
+      const gen = genSnap?.collectionGenerations?.[key];
+      if (typeof gen === 'number') {
+        expectedGenerations[key] = gen;
+      }
+    }
+    return expectedGenerations;
+  };
+
+  const writeTasksOnlyWithGuardUnlocked = async <T>(
+    buildNext: (tasks: Task[]) => { changed: boolean; nextTasks: Task[]; result: T },
+  ): Promise<T> => {
+    const canGuardGen = canGuardTasksGeneration();
+    const maxAttempts = canGuardGen ? MAX_CONFLICT_ATTEMPTS : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      invalidateDefaultSnapshot();
+      const expectedGen = canGuardGen ? await readCollectionGeneration('tasks') : undefined;
+      const tasks = await taskRepo.readAll();
+      const built = buildNext(tasks);
+      if (!built.changed) {
+        return built.result;
+      }
+      if (!canGuardGen) {
+        await taskRepo.writeAll(built.nextTasks);
+        return built.result;
+      }
+      try {
+        await writeCollectionWithConflictGuard(appRepo, 'tasks', built.nextTasks, expectedGen);
+        return built.result;
+      } catch (error) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < maxAttempts) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error('Failed to update tasks after conflict retries');
+  };
+
   const cleanupOrphanedTaskDependentsDirect = async (remainingTaskIds: Set<string>): Promise<void> => {
     if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
       return;
@@ -179,10 +246,10 @@ export const createTaskCommands = (
     const maxCleanupAttempts = canGuardGenerations ? 3 : 1;
     for (let attempt = 0; attempt < maxCleanupAttempts; attempt += 1) {
       if (attempt > 0) invalidateRawDbSnapshot();
-      const [genSnap, progressRecords, taskOccurrences, courses, focusLogs] = await Promise.all([
-        canGuardGenerations && typeof window !== 'undefined'
-          ? window.electronAPI?.dbGetGenerations?.()
-          : undefined,
+      const genSnap = canGuardGenerations && typeof window !== 'undefined'
+        ? await window.electronAPI?.dbGetGenerations?.()
+        : undefined;
+      const [progressRecords, taskOccurrences, courses, focusLogs] = await Promise.all([
         readAppCollection('progressRecords'),
         readAppCollection('taskOccurrences'),
         readAppCollection('courses'),
@@ -278,6 +345,90 @@ export const createTaskCommands = (
     }
   };
 
+  const getRelevantRecurringTemplatesForCleanup = (
+    updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
+  ) => updatedPairs.filter(({ existingTask, normalizedTask }) => (
+    existingTask?.dateMode === 'recurring'
+    && !existingTask.occurrenceMeta
+    && !normalizedTask.occurrenceMeta
+    && (
+      normalizedTask.dateMode !== 'recurring'
+      || hasRecurringScheduleChanged(existingTask, normalizedTask)
+    )
+  ));
+
+  const computeTaskOccurrencesCleanup = (
+    relevantTemplates: Array<{ existingTask?: Task; normalizedTask: Task }>,
+    existingOccurrences: NonNullable<DBData['taskOccurrences']>,
+    startOfWeek: 0 | 1,
+    nowIso: string,
+  ): { changed: boolean; nextOccurrences: NonNullable<DBData['taskOccurrences']> } => {
+    if (relevantTemplates.length === 0 || existingOccurrences.length === 0) {
+      return { changed: false, nextOccurrences: existingOccurrences };
+    }
+
+    const templateById = new Map(
+      relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
+    );
+    let occurrencesChanged = false;
+    const nextOccurrences = existingOccurrences.map((record) => {
+      if (record.deletedAt) {
+        return record;
+      }
+      const nextTemplate = templateById.get(record.taskId);
+      if (!nextTemplate) {
+        return record;
+      }
+
+      if (nextTemplate.dateMode !== 'recurring') {
+        occurrencesChanged = true;
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      if (
+        !record.effectiveDate
+        && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
+      ) {
+        occurrencesChanged = true;
+        if (record.statusOverride === 'completed') {
+          return {
+            ...record,
+            effectiveDate: record.occurrenceDate,
+            updatedAt: nowIso,
+          };
+        }
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      if (
+        record.effectiveDate
+        && nextTemplate.recurringRule?.until
+        && isValidCalendarDate(nextTemplate.recurringRule.until)
+        && record.effectiveDate > nextTemplate.recurringRule.until
+        && record.statusOverride !== 'completed'
+      ) {
+        occurrencesChanged = true;
+        return {
+          ...record,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+      }
+
+      return record;
+    });
+
+    return { changed: occurrencesChanged, nextOccurrences };
+  };
+
   const cleanupTaskOccurrencesForUpdatedTemplatesUnlocked = async (
     updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
     nowIso: string,
@@ -286,22 +437,13 @@ export const createTaskCommands = (
       return;
     }
 
-    const relevantTemplates = updatedPairs.filter(({ existingTask, normalizedTask }) => (
-      existingTask?.dateMode === 'recurring'
-      && !existingTask.occurrenceMeta
-      && !normalizedTask.occurrenceMeta
-      && (
-        normalizedTask.dateMode !== 'recurring'
-        || hasRecurringScheduleChanged(existingTask, normalizedTask)
-      )
-    ));
-
+    const relevantTemplates = getRelevantRecurringTemplatesForCleanup(updatedPairs);
     if (relevantTemplates.length === 0) {
       return;
     }
 
     const canGuardGen = !deps.appRepo;
-    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+    for (let attempt = 0; attempt < (canGuardGen ? MAX_CONFLICT_ATTEMPTS : 1); attempt += 1) {
       if (attempt > 0) invalidateRawDbSnapshot();
       const occGen = canGuardGen ? await readCollectionGeneration('taskOccurrences') : undefined;
       const existingOccurrences = await readAppCollection('taskOccurrences');
@@ -309,9 +451,6 @@ export const createTaskCommands = (
         return;
       }
 
-      const templateById = new Map(
-        relevantTemplates.map(({ normalizedTask }) => [normalizedTask.id, normalizedTask] as const),
-      );
       const needsScheduleContext = relevantTemplates.some(
         ({ normalizedTask }) => normalizedTask.dateMode === 'recurring',
       );
@@ -321,61 +460,12 @@ export const createTaskCommands = (
         startOfWeek = snapshot?.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       }
 
-      let occurrencesChanged = false;
-      const nextOccurrences = existingOccurrences.map((record) => {
-        if (record.deletedAt) {
-          return record;
-        }
-        const nextTemplate = templateById.get(record.taskId);
-        if (!nextTemplate) {
-          return record;
-        }
-
-        if (nextTemplate.dateMode !== 'recurring') {
-          occurrencesChanged = true;
-          return {
-            ...record,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-        }
-
-        if (
-          !record.effectiveDate
-          && !matchesRecurringTaskOnDate(nextTemplate, record.occurrenceDate, { startOfWeek })
-        ) {
-          occurrencesChanged = true;
-          if (record.statusOverride === 'completed') {
-            return {
-              ...record,
-              effectiveDate: record.occurrenceDate,
-              updatedAt: nowIso,
-            };
-          }
-          return {
-            ...record,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-        }
-
-        if (
-          record.effectiveDate
-          && nextTemplate.recurringRule?.until
-          && isValidCalendarDate(nextTemplate.recurringRule.until)
-          && record.effectiveDate > nextTemplate.recurringRule.until
-          && record.statusOverride !== 'completed'
-        ) {
-          occurrencesChanged = true;
-          return {
-            ...record,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-        }
-
-        return record;
-      });
+      const { changed: occurrencesChanged, nextOccurrences } = computeTaskOccurrencesCleanup(
+        relevantTemplates,
+        existingOccurrences,
+        startOfWeek,
+        nowIso,
+      );
 
       if (!occurrencesChanged) {
         return;
@@ -384,7 +474,7 @@ export const createTaskCommands = (
         await writeCollectionWithConflictGuard(appRepo, 'taskOccurrences', nextOccurrences, occGen);
         return;
       } catch (error) {
-        if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS && canGuardGen) {
           continue;
         }
         throw error;
@@ -392,14 +482,9 @@ export const createTaskCommands = (
     }
   };
 
-  const cleanupProgressRecordsForUpdatedTasksUnlocked = async (
+  const buildProgressCleanupMap = (
     updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
-    nowIso: string,
-  ): Promise<void> => {
-    if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
-      return;
-    }
-
+  ): Map<string, ReturnType<typeof getUnitTypeForTask> | null> => {
     const cleanupByTaskId = new Map<string, ReturnType<typeof getUnitTypeForTask> | null>();
     for (const { existingTask, normalizedTask } of updatedPairs) {
       if (!existingTask || existingTask.occurrenceMeta || normalizedTask.occurrenceMeta) {
@@ -418,13 +503,52 @@ export const createTaskCommands = (
         cleanupByTaskId.set(normalizedTask.id, nextUnitType);
       }
     }
+    return cleanupByTaskId;
+  };
 
+  const computeProgressRecordsCleanup = (
+    cleanupByTaskId: Map<string, ReturnType<typeof getUnitTypeForTask> | null>,
+    existingRecords: NonNullable<DBData['progressRecords']>,
+    nowIso: string,
+  ): { changed: boolean; nextRecords: NonNullable<DBData['progressRecords']> } => {
+    if (cleanupByTaskId.size === 0 || existingRecords.length === 0) {
+      return { changed: false, nextRecords: existingRecords };
+    }
+
+    let recordsChanged = false;
+    const nextRecords = existingRecords.map((record) => {
+      if (record.deletedAt || !cleanupByTaskId.has(record.taskId)) {
+        return record;
+      }
+      const keepUnitType = cleanupByTaskId.get(record.taskId);
+      if (keepUnitType === null || record.unitType !== keepUnitType) {
+        recordsChanged = true;
+        return {
+          ...record,
+          deletedAt: nowIso,
+        };
+      }
+      return record;
+    });
+
+    return { changed: recordsChanged, nextRecords };
+  };
+
+  const cleanupProgressRecordsForUpdatedTasksUnlocked = async (
+    updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>,
+    nowIso: string,
+  ): Promise<void> => {
+    if (!canAccessAppRepo || typeof appRepo.writeCollection !== 'function') {
+      return;
+    }
+
+    const cleanupByTaskId = buildProgressCleanupMap(updatedPairs);
     if (cleanupByTaskId.size === 0) {
       return;
     }
 
     const canGuardGen = !deps.appRepo;
-    for (let attempt = 0; attempt < (canGuardGen ? 3 : 1); attempt += 1) {
+    for (let attempt = 0; attempt < (canGuardGen ? MAX_CONFLICT_ATTEMPTS : 1); attempt += 1) {
       if (attempt > 0) invalidateRawDbSnapshot();
       const progGen = canGuardGen ? await readCollectionGeneration('progressRecords') : undefined;
       const existingRecords = await readAppCollection('progressRecords');
@@ -432,21 +556,11 @@ export const createTaskCommands = (
         return;
       }
 
-      let recordsChanged = false;
-      const nextRecords = existingRecords.map((record) => {
-        if (record.deletedAt || !cleanupByTaskId.has(record.taskId)) {
-          return record;
-        }
-        const keepUnitType = cleanupByTaskId.get(record.taskId);
-        if (keepUnitType === null || record.unitType !== keepUnitType) {
-          recordsChanged = true;
-          return {
-            ...record,
-            deletedAt: nowIso,
-          };
-        }
-        return record;
-      });
+      const { changed: recordsChanged, nextRecords } = computeProgressRecordsCleanup(
+        cleanupByTaskId,
+        existingRecords,
+        nowIso,
+      );
 
       if (!recordsChanged) {
         return;
@@ -455,12 +569,82 @@ export const createTaskCommands = (
         await writeCollectionWithConflictGuard(appRepo, 'progressRecords', nextRecords, progGen);
         return;
       } catch (error) {
-        if (isDBGenerationConflictError(error) && attempt + 1 < 3 && canGuardGen) {
+        if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS && canGuardGen) {
           continue;
         }
         throw error;
       }
     }
+  };
+
+  const writeTasksWithCleanupAtomicUnlocked = async <T>(
+    buildNext: (tasks: Task[]) => {
+      changed: boolean;
+      nextTasks: Task[];
+      updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }>;
+      result: T;
+    },
+    nowIso: string,
+  ): Promise<T> => {
+    if (canUseAtomicPurge()) {
+      for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
+        invalidateDefaultSnapshot();
+        const genSnap = await readDefaultGenerationsSnapshot();
+        const snapshot = await appRepo.readSnapshot();
+        const existingTasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+        const built = buildNext(existingTasks);
+        if (!built.changed) {
+          return built.result;
+        }
+
+        const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+        const relevantTemplates = getRelevantRecurringTemplatesForCleanup(built.updatedPairs);
+        const occCleanup = computeTaskOccurrencesCleanup(
+          relevantTemplates,
+          Array.isArray(snapshot.taskOccurrences) ? snapshot.taskOccurrences : [],
+          startOfWeek,
+          nowIso,
+        );
+        const progCleanup = computeProgressRecordsCleanup(
+          buildProgressCleanupMap(built.updatedPairs),
+          Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [],
+          nowIso,
+        );
+
+        const patch: Partial<DBData> = {
+          tasks: built.nextTasks,
+          ...(occCleanup.changed ? { taskOccurrences: occCleanup.nextOccurrences } : {}),
+          ...(progCleanup.changed ? { progressRecords: progCleanup.nextRecords } : {}),
+        };
+        const expectedGenerations = collectExpectedGenerations(patch, genSnap);
+
+        try {
+          await appRepo.writeCollections!(patch, {
+            ...(Object.keys(expectedGenerations).length > 0 ? { expectedGenerations } : {}),
+            conflictMode: 'reject',
+          });
+          return built.result;
+        } catch (error) {
+          if (isDBGenerationConflictError(error) && attempt + 1 < MAX_CONFLICT_ATTEMPTS) {
+            continue;
+          }
+          throw error;
+        }
+      }
+      throw new Error('Failed to save tasks after conflict retries');
+    }
+
+    invalidateDefaultSnapshot();
+    const existingTasks = await taskRepo.readAll();
+    const built = buildNext(existingTasks);
+    if (!built.changed) {
+      return built.result;
+    }
+
+    await taskRepo.writeAll(built.nextTasks);
+    await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(built.updatedPairs, nowIso);
+    await cleanupProgressRecordsForUpdatedTasksUnlocked(built.updatedPairs, nowIso);
+    return built.result;
   };
 
   const upsertTaskOccurrenceRecord = async (
@@ -706,9 +890,7 @@ export const createTaskCommands = (
     taskId: string,
     completed: boolean,
     nowIso: string,
-  ): Promise<SetTaskCompletedResult> => {
-    invalidateDefaultSnapshot();
-    const tasks = await taskRepo.readAll();
+  ): Promise<SetTaskCompletedResult> => writeTasksOnlyWithGuardUnlocked((tasks) => {
     let changed = false;
     let updatedTask: Task | undefined;
 
@@ -733,15 +915,15 @@ export const createTaskCommands = (
       return updatedTask;
     });
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
     return {
       changed,
-      task: updatedTask,
+      nextTasks,
+      result: {
+        changed,
+        task: updatedTask,
+      },
     };
-  };
+  });
 
   const setTaskCompleted = async (
     taskId: string,
@@ -812,8 +994,7 @@ export const createTaskCommands = (
   const saveTaskUnlocked = async (
     task: Task,
     nowIso: string,
-  ): Promise<SaveTaskResult> => {
-    const tasks = await taskRepo.readAll();
+  ): Promise<SaveTaskResult> => writeTasksWithCleanupAtomicUnlocked((tasks) => {
     const existingTask = tasks.find((item) => item.id === task.id);
     const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
     const created = !existingTask;
@@ -821,22 +1002,17 @@ export const createTaskCommands = (
       ? tasks.map((item) => (item.id === normalizedTask.id ? normalizedTask : item))
       : [...tasks, normalizedTask];
 
-    await taskRepo.writeAll(nextTasks);
-    await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(
-      [{ existingTask, normalizedTask }],
-      nowIso,
-    );
-    await cleanupProgressRecordsForUpdatedTasksUnlocked(
-      [{ existingTask, normalizedTask }],
-      nowIso,
-    );
-
     return {
-      task: normalizedTask,
-      tasks: nextTasks,
-      created,
+      changed: true,
+      nextTasks,
+      updatedPairs: [{ existingTask, normalizedTask }],
+      result: {
+        task: normalizedTask,
+        tasks: nextTasks,
+        created,
+      },
     };
-  };
+  }, nowIso);
 
   const saveTask = async (
     task: Task,
@@ -954,37 +1130,38 @@ export const createTaskCommands = (
   const saveTasks = (
     tasksToSave: Task[],
     nowIso = new Date().toISOString(),
-  ): Promise<SaveTasksResult> => enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], async () => {
-    invalidateDefaultSnapshot();
-    const existingTasks = await taskRepo.readAll();
-    const nextTasks = [...existingTasks];
-    const savedTasks: Task[] = [];
-    const updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }> = [];
+  ): Promise<SaveTasksResult> => enqueueCollectionOps(['progressRecords', 'taskOccurrences', 'tasks'], () => (
+    writeTasksWithCleanupAtomicUnlocked((existingTasks) => {
+      const nextTasks = [...existingTasks];
+      const savedTasks: Task[] = [];
+      const updatedPairs: Array<{ existingTask?: Task; normalizedTask: Task }> = [];
 
-    tasksToSave.forEach((task) => {
-      const existingIndex = nextTasks.findIndex((item) => item.id === task.id);
-      const existingTask = existingIndex >= 0 ? nextTasks[existingIndex] : undefined;
-      const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
-      savedTasks.push(normalizedTask);
-      updatedPairs.push({ existingTask, normalizedTask });
+      tasksToSave.forEach((task) => {
+        const existingIndex = nextTasks.findIndex((item) => item.id === task.id);
+        const existingTask = existingIndex >= 0 ? nextTasks[existingIndex] : undefined;
+        const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
+        savedTasks.push(normalizedTask);
+        updatedPairs.push({ existingTask, normalizedTask });
 
-      if (existingIndex >= 0) {
-        nextTasks[existingIndex] = normalizedTask;
-        return;
-      }
+        if (existingIndex >= 0) {
+          nextTasks[existingIndex] = normalizedTask;
+          return;
+        }
 
-      nextTasks.push(normalizedTask);
-    });
+        nextTasks.push(normalizedTask);
+      });
 
-    await taskRepo.writeAll(nextTasks);
-    await cleanupTaskOccurrencesForUpdatedTemplatesUnlocked(updatedPairs, nowIso);
-    await cleanupProgressRecordsForUpdatedTasksUnlocked(updatedPairs, nowIso);
-
-    return {
-      tasks: nextTasks,
-      savedTasks,
-    };
-  });
+      return {
+        changed: tasksToSave.length > 0,
+        nextTasks,
+        updatedPairs,
+        result: {
+          tasks: nextTasks,
+          savedTasks,
+        },
+      };
+    }, nowIso)
+  ));
 
   const buildOccurrencePatchRecord = (
     baseTask: Task,
@@ -1045,14 +1222,18 @@ export const createTaskCommands = (
     taskId: string,
     updater: (latest: Task) => Task | null,
     nowIso: string,
-  ): Promise<UpdateTaskResult> => {
-    invalidateDefaultSnapshot();
-    const existingTask = await taskRepo.findById(taskId);
+  ): Promise<UpdateTaskResult> => writeTasksWithCleanupAtomicUnlocked<UpdateTaskResult>((tasks) => {
+    const existingTask = tasks.find((item) => item.id === taskId);
     if (!existingTask || existingTask.deletedAt) {
       return {
         changed: false,
-        task: undefined,
-        tasks: await taskRepo.readAll(),
+        nextTasks: tasks,
+        updatedPairs: [],
+        result: {
+          changed: false,
+          task: undefined,
+          tasks,
+        },
       };
     }
 
@@ -1060,18 +1241,29 @@ export const createTaskCommands = (
     if (!nextTask) {
       return {
         changed: false,
-        task: existingTask,
-        tasks: await taskRepo.readAll(),
+        nextTasks: tasks,
+        updatedPairs: [],
+        result: {
+          changed: false,
+          task: existingTask,
+          tasks,
+        },
       };
     }
 
-    const result = await saveTaskUnlocked(nextTask, nowIso);
+    const normalizedTask = normalizeTaskForSave(nextTask, nowIso, existingTask);
+    const nextTasks = tasks.map((item) => (item.id === normalizedTask.id ? normalizedTask : item));
     return {
       changed: true,
-      task: result.task,
-      tasks: result.tasks,
+      nextTasks,
+      updatedPairs: [{ existingTask, normalizedTask }],
+      result: {
+        changed: true,
+        task: normalizedTask,
+        tasks: nextTasks,
+      },
     };
-  };
+  }, nowIso);
 
   const patchTask = (
     taskId: string,
@@ -1180,15 +1372,19 @@ export const createTaskCommands = (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
     nowIso: string,
-  ): Promise<UpdateTaskResult> => {
-    invalidateDefaultSnapshot();
-    const existingTask = await taskRepo.findById(taskId);
+  ): Promise<UpdateTaskResult> => writeTasksWithCleanupAtomicUnlocked<UpdateTaskResult>((tasks) => {
+    const existingTask = tasks.find((item) => item.id === taskId);
 
     if (!existingTask || existingTask.deletedAt) {
       return {
         changed: false,
-        task: undefined,
-        tasks: await taskRepo.readAll(),
+        nextTasks: tasks,
+        updatedPairs: [],
+        result: {
+          changed: false,
+          task: undefined,
+          tasks,
+        },
       };
     }
 
@@ -1197,19 +1393,30 @@ export const createTaskCommands = (
     if (!changed) {
       return {
         changed: false,
-        task: existingTask,
-        tasks: await taskRepo.readAll(),
+        nextTasks: tasks,
+        updatedPairs: [],
+        result: {
+          changed: false,
+          task: existingTask,
+          tasks,
+        },
       };
     }
 
-    const result = await saveTaskUnlocked(nextTask, nowIso);
+    const normalizedTask = normalizeTaskForSave(nextTask, nowIso, existingTask);
+    const nextTasks = tasks.map((item) => (item.id === normalizedTask.id ? normalizedTask : item));
 
     return {
       changed: true,
-      task: result.task,
-      tasks: result.tasks,
+      nextTasks,
+      updatedPairs: [{ existingTask, normalizedTask }],
+      result: {
+        changed: true,
+        task: normalizedTask,
+        tasks: nextTasks,
+      },
     };
-  };
+  }, nowIso);
 
   const updateTaskFields = (
     taskId: string,
@@ -1256,9 +1463,7 @@ export const createTaskCommands = (
   const softDeleteTaskRegularUnlocked = async (
     taskId: string,
     nowIso: string,
-  ): Promise<SoftDeleteTaskResult> => {
-    invalidateDefaultSnapshot();
-    const tasks = await taskRepo.readAll();
+  ): Promise<SoftDeleteTaskResult> => writeTasksOnlyWithGuardUnlocked((tasks) => {
     let changed = false;
     let updatedTask: Task | undefined;
 
@@ -1279,16 +1484,16 @@ export const createTaskCommands = (
       return updatedTask;
     });
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
     return {
       changed,
-      task: updatedTask,
-      tasks: changed ? nextTasks : tasks,
+      nextTasks,
+      result: {
+        changed,
+        task: updatedTask,
+        tasks: changed ? nextTasks : tasks,
+      },
     };
-  };
+  });
 
   const softDeleteTask = (
     taskId: string,
@@ -1331,9 +1536,7 @@ export const createTaskCommands = (
     taskId: string,
     planDate: string | undefined,
     nowIso: string,
-  ): Promise<UpdateTaskResult> => {
-    invalidateDefaultSnapshot();
-    const tasks = await taskRepo.readAll();
+  ): Promise<UpdateTaskResult> => writeTasksOnlyWithGuardUnlocked((tasks) => {
     let changed = false;
     let updatedTask: Task | undefined;
 
@@ -1362,16 +1565,16 @@ export const createTaskCommands = (
       return updatedTask;
     });
 
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
     return {
       changed,
-      task: updatedTask,
-      tasks: changed ? nextTasks : tasks,
+      nextTasks,
+      result: {
+        changed,
+        task: updatedTask,
+        tasks: changed ? nextTasks : tasks,
+      },
     };
-  };
+  });
 
   const setTaskPlanDate = (
     taskId: string,
@@ -1653,12 +1856,8 @@ export const createTaskCommands = (
     if (canUseAtomicPurge()) {
       for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
         invalidateDefaultSnapshot();
-        const [snapshot, genSnap] = await Promise.all([
-          appRepo.readSnapshot(),
-          !deps.appRepo && typeof window !== 'undefined'
-            ? window.electronAPI?.dbGetGenerations?.()
-            : undefined,
-        ]);
+        const genSnap = await readDefaultGenerationsSnapshot();
+        const snapshot = await appRepo.readSnapshot();
         const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
         const focusLogs = Array.isArray(snapshot.focusLogs) ? snapshot.focusLogs : [];
         const progressRecords = Array.isArray(snapshot.progressRecords) ? snapshot.progressRecords : [];
@@ -1754,28 +1953,13 @@ export const createTaskCommands = (
     };
   });
 
-  const MAX_CONFLICT_ATTEMPTS = 3;
-
-  const canUseAtomicPurge = (): boolean =>
-    !deps.taskRepo
-    && typeof appRepo.readSnapshot === 'function'
-    && typeof appRepo.writeCollections === 'function'
-    && (
-      Boolean(deps.appRepo)
-      || (typeof window !== 'undefined' && typeof window.electronAPI?.dbWrite === 'function')
-    );
-
   const runAtomicTaskPurgeUnlocked = async (
     selectNextTasks: (tasks: Task[]) => { nextTasks: Task[]; removedCount: number },
   ): Promise<DeleteTasksResult> => {
     for (let attempt = 0; attempt < MAX_CONFLICT_ATTEMPTS; attempt += 1) {
       invalidateDefaultSnapshot();
-      const [snapshot, genSnap] = await Promise.all([
-        appRepo.readSnapshot(),
-        !deps.appRepo && typeof window !== 'undefined'
-          ? window.electronAPI?.dbGetGenerations?.()
-          : undefined,
-      ]);
+      const genSnap = await readDefaultGenerationsSnapshot();
+      const snapshot = await appRepo.readSnapshot();
       const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
       const { nextTasks, removedCount } = selectNextTasks(tasks);
       if (removedCount === 0) {

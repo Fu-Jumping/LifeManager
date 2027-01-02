@@ -319,6 +319,17 @@ export const useFileSystem = () => {
         return false;
       }
 
+      if (
+        missingTargetRef.current
+        && activeFileRef.current
+        && isSamePath(missingTargetRef.current.path, activeFileRef.current)
+      ) {
+        if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+          message.warning('当前笔记文件已被移动或删除，请先选择重新创建或放弃草稿');
+        }
+        return false;
+      }
+
       const flushEpoch = forceReloadEpochRef.current;
       while (currentWritePromiseRef.current) {
         const writeOutcome = await currentWritePromiseRef.current;
@@ -341,6 +352,12 @@ export const useFileSystem = () => {
         if (writeConflictRef.current && isSamePath(writeConflictRef.current.path, nextSave.path)) {
           if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
             message.warning('当前笔记存在外部修改冲突，请先选择保留外部版本或覆盖保存');
+          }
+          return false;
+        }
+        if (missingTargetRef.current && isSamePath(missingTargetRef.current.path, nextSave.path)) {
+          if (_reason !== 'unmount' && _reason !== 'before-quit' && _reason !== 'pagehide') {
+            message.warning('当前笔记文件已被移动或删除，请先选择重新创建或放弃草稿');
           }
           return false;
         }
@@ -509,7 +526,12 @@ export const useFileSystem = () => {
               if (!stillDirty && pendingSaveRef.current.size === 0) {
                 clearRendererDirty('notes-editor', dirtyOwnerToken);
               }
-            } else if (pendingSaveRef.current.size === 0) {
+            } else if (
+              pendingSaveRef.current.size === 0
+              && !missingTargetRef.current
+              && !writeConflictRef.current
+              && draftContentRef.current === persistedContentRef.current
+            ) {
               setSaveState('idle');
               clearRendererDirty('notes-editor', dirtyOwnerToken);
             }

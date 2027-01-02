@@ -101,31 +101,56 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
 
   useEffect(() => {
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData | 'all'; value?: unknown } | undefined;
       if (!detail?.key) return;
-      if (!hasLoadedOnceRef.current) return;
 
-      if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+      if (detail.key === 'all') {
         dataEpochRef.current += 1;
-        setTasks(detail.value as Task[]);
+        void fetchData();
+        return;
       }
-      if (detail.key === 'progressRecords' && Array.isArray(detail.value)) {
+      if (detail.key === 'tasks') {
         dataEpochRef.current += 1;
-        setProgressRecords(detail.value as ProgressRecord[]);
+        if (Array.isArray(detail.value)) {
+          setTasks(detail.value as Task[]);
+          if (!hasLoadedOnceRef.current) {
+            void fetchData();
+          }
+        } else {
+          void fetchData();
+        }
+        return;
+      }
+      if (detail.key === 'progressRecords') {
+        dataEpochRef.current += 1;
+        if (Array.isArray(detail.value)) {
+          setProgressRecords(detail.value as ProgressRecord[]);
+          if (!hasLoadedOnceRef.current) {
+            void fetchData();
+          }
+        } else {
+          void fetchData();
+        }
+        return;
       }
       if (detail.key === 'settings') {
         const isSettingsObj = Boolean(detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value));
+        dataEpochRef.current += 1;
         if (isSettingsObj || detail.value === null || detail.value === undefined) {
-          dataEpochRef.current += 1;
           const nextSettings = isSettingsObj ? (detail.value as AppSettings) : null;
           setDayStartHour(normalizeDayStartHour(nextSettings?.schedule?.dayStartHour));
+          if (!hasLoadedOnceRef.current) {
+            void fetchData();
+          }
+        } else {
+          void fetchData();
         }
       }
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-  }, []);
+  }, [fetchData]);
 
   // 顶栏「新建项目」请求：打开原型紧凑弹窗（原型 openPcModal('progress')，原型行 34146-34148）。
   useEffect(() => {

@@ -369,6 +369,11 @@ const notifyOtherAiSurfaces = (): void => {
 /** 审批前置/预检错误：后端尚未流转待确认单（仍为 awaiting_approval），必须保留确认卡、用户编辑与原助手回复。 */
 const PRE_TRANSITION_KEEP_CARD_ERROR_CODES = new Set([
   'version_conflict',
+  'version_check_failed',
+  'error',
+  'tool_error',
+  'sqlite_busy',
+  'unexpected_needs_approval',
   'invalid_input',
   'invalid_modified_args',
   'missing-run',
@@ -2748,7 +2753,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
           if (cur.defaultInspectorOpen !== false && canApplyToOriginSession) {
             cur.sessionStore.openInspector({ tab: 'actions' });
           }
-        } else if (isIncognitoTurn) {
+        } else if (isIncognitoTurn && !hasAdoptedSubscriber) {
           void rejectAgentRun({ runId: bridgeOut.pendingRun.runId }).catch(() => undefined);
         }
       }
@@ -3485,7 +3490,7 @@ export function useAgentTurnRunner(options: UseAgentTurnRunnerOptions) {
       if (rt.generation !== generation) {
         return;
       }
-      if (effectiveIncognito && !rt.mounted) {
+      if (effectiveIncognito && !rt.mounted && !hasActiveRunSubscribers(targetSessionId)) {
         if (
           res.status === 'awaiting_approval'
           && Array.isArray(res.pendingActions)

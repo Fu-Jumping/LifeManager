@@ -141,7 +141,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
     if (!zen.isNarrow) return;
     const target = event.target;
     if (
-      target instanceof HTMLElement
+      target instanceof Element
       && target.closest('#focus-toggle-left-btn, button, a, input, select, textarea, [role="button"], .focus-pop, .focus-dock, .focus-mode-seg')
     ) {
       return;

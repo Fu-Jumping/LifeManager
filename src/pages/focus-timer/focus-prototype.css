@@ -33,7 +33,8 @@
 
 /* 原型 7152：hidden 属性不被组件 display 规则覆盖（.focus-stepper/.focus-ghost-btn 等
    自带 display 值会盖过 UA 的 hidden 显示规则，导致步进器常驻、未开始的结束钮可见） */
-[hidden] { display: none !important; }
+.focus-shell [hidden],
+.focus-fullscreen-scene [hidden] { display: none !important; }
 
 /* 铁律 8：页面内全部控件继承全站字体 */
 .focus-shell button,
@@ -293,6 +294,7 @@
   background: var(--lm-paper-accent);
   color: var(--lm-paper-on-accent);
   opacity: 0;
+  pointer-events: none;
   transform: scale(0.9);
   transition: opacity 140ms ease, transform 140ms var(--lm-ease), background-color 140ms ease;
 }
@@ -303,7 +305,16 @@
 .focus-target-flat-row:hover .focus-target-flat-row__extra,
 .focus-target-flat-row:focus-within .focus-target-flat-row__extra {
   opacity: 1;
+  pointer-events: auto;
   transform: none;
+}
+@media (hover: none) {
+  .focus-target-flat-row__play,
+  .focus-target-flat-row__extra {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
 }
 .focus-target-flat-row__play:hover,
 .focus-target-flat-row__extra:hover { background: var(--lm-paper-accent-hover); }
@@ -353,7 +364,7 @@
   flex: 0 0 auto;
   block-size: 196px;
   min-block-size: 120px;
-  max-block-size: 380px;
+  max-block-size: min(380px, 48%);
   padding-block-start: 0;
   border-block-start: 0;
   overflow: hidden;
@@ -364,7 +375,7 @@
   display: flex;
   align-items: center;
   block-size: 10px;
-  margin-inline: -14px;
+  margin-inline: 0;
   cursor: row-resize;
   touch-action: none;
 }
@@ -884,13 +895,28 @@ progress.focus-progress-ring::-moz-progress-bar {
   box-shadow: var(--lm-shadow-md);
   backdrop-filter: blur(14px);
   max-inline-size: 100%;
+  overflow-x: auto;
   pointer-events: auto;
+}
+.focus-dock__bar[data-can-scroll-left="true"][data-can-scroll-right="false"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 100%);
+}
+.focus-dock__bar[data-can-scroll-left="false"][data-can-scroll-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+}
+.focus-dock__bar[data-can-scroll-left="true"][data-can-scroll-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 
 .focus-dock__item {
   position: relative;
   display: flex;
   align-items: center;
+  flex: 0 1 auto;
+  min-inline-size: 0;
   border-radius: 6px;
   transition: background-color 140ms ease;
 }
@@ -903,6 +929,8 @@ progress.focus-progress-ring::-moz-progress-bar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   min-block-size: 28px;
   padding: 4px 10px;
   border: 0;
@@ -914,6 +942,13 @@ progress.focus-progress-ring::-moz-progress-bar {
   font-feature-settings: "tnum" 1;
   white-space: nowrap;
   transition: color 140ms ease, background-color 140ms ease;
+}
+.focus-dock__btn span {
+  min-inline-size: 0;
+  max-inline-size: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .focus-dock__btn:hover { color: var(--lm-paper-text); }
 .focus-dock__btn .i { flex: none; inline-size: 14px; block-size: 14px; color: var(--lm-paper-text-tertiary); }
@@ -1131,12 +1166,14 @@ progress.focus-progress-ring::-moz-progress-bar {
   inset-inline-start: 50%;
   transform: translate(-50%, 6px);
   z-index: 8;
+  max-inline-size: calc(100% - 24px);
   padding: 6px 12px;
   border-radius: 8px;
   background: rgba(27, 28, 26, 0.88);
   color: var(--lm-ds-grey-1);
   font-size: 12px;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
   pointer-events: none;
   opacity: 0;
   transition: opacity 160ms ease, transform 180ms var(--lm-ease);
@@ -1264,20 +1301,13 @@ progress.focus-progress-ring::-moz-progress-bar {
   border-color: rgba(255, 255, 255, 0.26);
   color: var(--lm-ds-grey-1);
 }
-.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip.is-active,
-.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active {
+.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip.is-active {
   background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
   border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
   color: var(--lm-ds-grey-1);
 }
-.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active {
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-paper-accent) 55%, transparent);
-}
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-name {
   color: rgba(255, 255, 255, 0.78);
-}
-.focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active .focus-bg-name {
-  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-step-btn,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-volume-mute {
@@ -1655,13 +1685,8 @@ progress.focus-progress-ring::-moz-progress-bar {
   transition: border-color 120ms ease, box-shadow 140ms ease;
 }
 .focus-bg-card:hover { border-color: var(--lm-paper-accent-line); }
-.focus-bg-card.is-active {
-  border-color: var(--lm-paper-accent);
-  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
-}
 .focus-bg-thumb { display: block; inline-size: 100%; aspect-ratio: 4 / 3; border-radius: 5px; background-size: cover; background-position: center; }
 .focus-bg-name { font-size: 10.5px; line-height: 1.25; color: var(--lm-paper-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.focus-bg-card.is-active .focus-bg-name { color: var(--lm-paper-accent-strong); font-weight: 600; }
 
 .focus-bg-rotate-row {
   display: flex;
@@ -1848,7 +1873,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   font-size: 12px;
   text-align: start;
 }
-.focus-menu__item:hover { background: var(--lm-paper-surface-subtle); }
+.focus-menu__item:hover { background: var(--lm-paper-surface-hover); }
 
 /* ---------- 锚点定位（原型 11158-11216） ---------- */
 @supports (position-area: block-start) {
@@ -1920,6 +1945,34 @@ progress.focus-progress-ring::-moz-progress-bar {
   }
 }
 
+@container focus-stage (inline-size < 1200px) {
+  @supports (position-area: block-start) {
+    .focus-shell:not(.is-rail-hidden) #focus-timer-pop.is-ring-anchored {
+      position-anchor: --focus-dock-timer;
+      position-area: block-start;
+      justify-self: anchor-center;
+      align-self: end;
+      inline-size: min(280px, calc(100cqi - 24px), calc(100dvw - 24px));
+      margin-inline-start: 0;
+      margin-block-end: 10px;
+    }
+  }
+}
+
+@container focus-stage (inline-size < 940px) {
+  @supports (position-area: block-start) {
+    #focus-timer-pop.is-ring-anchored {
+      position-anchor: --focus-dock-timer;
+      position-area: block-start;
+      justify-self: anchor-center;
+      align-self: end;
+      inline-size: min(280px, calc(100cqi - 24px), calc(100dvw - 24px));
+      margin-inline-start: 0;
+      margin-block-end: 10px;
+    }
+  }
+}
+
 @container focus-stage (inline-size < 900px) {
   .focus-canvas,
   .focus-shell.is-rail-hidden .focus-canvas { margin: 0; }
@@ -1932,17 +1985,6 @@ progress.focus-progress-ring::-moz-progress-bar {
   .focus-stage__inner { gap: 16px; }
   .focus-pop {
     max-inline-size: min(340px, calc(100cqi - 24px), calc(100dvw - 24px));
-  }
-  @supports (position-area: block-start) {
-    #focus-timer-pop.is-ring-anchored {
-      position-anchor: --focus-dock-timer;
-      position-area: block-start;
-      justify-self: anchor-center;
-      align-self: end;
-      inline-size: min(280px, calc(100cqi - 24px), calc(100dvw - 24px));
-      margin-inline-start: 0;
-      margin-block-end: 10px;
-    }
   }
 }
 

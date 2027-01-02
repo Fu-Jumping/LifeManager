@@ -2294,8 +2294,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.error('当前环境不支持导出 Markdown');
       return;
     }
+    const isActiveTarget = Boolean(activeFileRef.current && isSamePath(activeFileRef.current, targetPath));
+    if (isActiveTarget && missingTarget && isSamePath(missingTarget.path, targetPath)) {
+      messageApi.warning('当前笔记文件已在外部删除或移动，请先点击「重建并保存」后再导出 Markdown');
+      return;
+    }
+    if (isActiveTarget && writeConflict && isSamePath(writeConflict.path, targetPath)) {
+      messageApi.warning('当前笔记存在外部修改冲突，请先处理冲突后再导出 Markdown');
+      return;
+    }
     try {
-      if (activeFileRef.current && isSamePath(activeFileRef.current, targetPath)) {
+      if (isActiveTarget) {
         const flushed = await flushPendingSave('export-md');
         if (!flushed) return;
       }
@@ -2860,6 +2869,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${(showMissingTargetBanner || showWriteConflictBanner) ? ' has-missing-target-banner' : ''}`}
           id="notes-center-stage"
           data-external-lease-locked={isExternalLeaseLocked ? 'true' : undefined}
+          aria-readonly={isExternalLeaseLocked ? 'true' : undefined}
         >
           {activeFile ? (
             <>
@@ -3055,13 +3065,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   baseDir={getDirname(activeFile) || null}
                   rootDir={rootPath || null}
                   relativePath={activeRelativePath}
+                  readOnly={isExternalLeaseLocked}
                   onChange={(markdown) => {
+                    if (isExternalLeaseLocked) return;
                     const currentFile = activeFileRef.current;
                     if (currentFile) {
                       updateDraft(currentFile, markdown);
                     }
                   }}
                   onRename={async (newName) => {
+                    if (isExternalLeaseLocked) return false;
                     const sourceFile = activeFileRef.current;
                     if (!sourceFile || isRenamingTitleRef.current) return false;
                     const validationError = validateNoteSegmentName(newName);

@@ -479,31 +479,52 @@ export function buildPeriodAggregationCore(params: {
       )
     : [];
   const habitRecordMap = buildActiveHabitRecordMapPure(activeHabitRecordsForRange);
-  const elapsedDates = hasElapsedDates
-    ? enumerateCalendarDates(startStr, effectiveEndStr, MAX_RANGE_DAILY_ENUM_DAYS)
-    : [];
 
   const includeMatrix = mode === 'weekly' || (mode === 'range' && !useMonthlyAggregation && dailyFocus.length <= 14);
   const habits: SummaryHabitItem[] = [];
+
+  // G3-12: 习惯统计使用纯 UTC 日期游标遍历完整区间，避免超过 1100 天上限后漏算早期到期/打卡天数。
+  const forEachElapsedDate = (callback: (date: string) => void): void => {
+    if (!hasElapsedDates) {
+      return;
+    }
+    const startParts = parsePureCalendarDateParts(startStr);
+    const endParts = parsePureCalendarDateParts(effectiveEndStr);
+    if (!startParts || !endParts) {
+      return;
+    }
+    const cursor = new Date(0);
+    cursor.setUTCFullYear(startParts.year, startParts.month - 1, startParts.day);
+    const endUtc = new Date(0);
+    endUtc.setUTCFullYear(endParts.year, endParts.month - 1, endParts.day);
+    const endTime = endUtc.getTime();
+    while (cursor.getTime() <= endTime) {
+      const year = String(cursor.getUTCFullYear()).padStart(4, '0');
+      const month = String(cursor.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(cursor.getUTCDate()).padStart(2, '0');
+      callback(`${year}-${month}-${day}`);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+  };
 
   for (const habit of activeHabits) {
     let dueDays = 0;
     let completedDays = 0;
 
-    for (const date of elapsedDates) {
+    forEachElapsedDate((date) => {
       const recordKey = `${habit.id}\u0000${date}`;
       const isDue = isHabitDueOnDate(habit, date, dayStartHour, {
         respectCreatedAt: true,
         hasRecord: habitRecordMap.has(recordKey),
       });
       if (!isDue) {
-        continue;
+        return;
       }
       dueDays += 1;
       if (habitRecordMap.get(recordKey)?.completed) {
         completedDays += 1;
       }
-    }
+    });
 
     if (isHistoricalPeriod && dueDays === 0 && completedDays === 0) {
       continue;

@@ -1018,6 +1018,7 @@ export const buildHabitRangeStats = (
   precomputed?: {
     recordMap?: Map<string, HabitRecord>;
     dueHabitsByDate?: Map<string, Habit[]>;
+    isHistoricalPeriod?: boolean;
   },
 ): {
   checkinCount: number;
@@ -1071,6 +1072,10 @@ export const buildHabitRangeStats = (
         streak = 0;
       }
     });
+
+    if (precomputed?.isHistoricalPeriod && dueDays === 0 && completedDays === 0) {
+      return;
+    }
 
     const habitCurrentStreak = refDate
       ? calculateHabitStreak(habit, activeHabitRecords, refDate, dayStartHour, {
@@ -1148,6 +1153,7 @@ export const buildStatisticsViewModel = ({
         startDate: startStr,
         endDate: elapsedEnd,
         startOfWeek,
+        dayStartHour,
       })
     : { tasks: [], total: 0, completed: 0, skipped: 0 };
   const computedTaskStats = computeTaskCompletionStats(rawTaskSummary);
@@ -1176,7 +1182,10 @@ export const buildStatisticsViewModel = ({
       )
     : [];
   const allProgressRecords = (data.progressRecords || []).filter(
-    (record) => !record.deletedAt && Number.isFinite(record.delta) && activeProjectTaskIds.has(record.taskId),
+    (record) => !record.deletedAt
+      && Number.isFinite(record.delta)
+      && activeProjectTaskIds.has(record.taskId)
+      && record.date <= todayStr,
   );
   const activeSleepRecords = hasElapsedDates ? getActiveSleepRecords(data.sleepRecords || [], startStr, elapsedEnd) : [];
   const mainNightSleepRecords = activeSleepRecords.filter(
@@ -1315,6 +1324,7 @@ export const buildStatisticsViewModel = ({
             startDate: startStr > todayStr ? startStr : todayStr,
             endDate: endStr,
             startOfWeek,
+            dayStartHour,
           }).filter((task) => !isProjectTask(task)))
     : [];
   const upcomingItems: TaskOverdueItem[] = upcomingTaskViews
@@ -1363,9 +1373,11 @@ export const buildStatisticsViewModel = ({
   const progressActiveCount = Math.max(0, progressTotalCount - progressCompletedCount);
 
   // ---- 习惯 ----
+  const isHistoricalPeriod = elapsedEnd < todayStr;
   const habitStats = buildHabitRangeStats(activeHabits, activeHabitRecords, elapsedDates, dayStartHour, {
     recordMap: activeHabitRecordMap,
     dueHabitsByDate,
+    isHistoricalPeriod,
   });
   const habitRangeDays = elapsedDaysCount;
   const habitBucketSeries = dayBuckets.map((bucket) => {

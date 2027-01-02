@@ -1,3 +1,10 @@
+.focus-lock-overlay,
+.focus-lock-overlay *,
+.focus-lock-overlay *::before,
+.focus-lock-overlay *::after {
+  box-sizing: border-box;
+}
+
 .focus-lock-overlay {
   display: flex;
   align-items: center;

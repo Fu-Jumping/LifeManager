@@ -115,4 +115,90 @@ describe('useFocusDisplaySettings', () => {
 
     expect(result.current.displaySettings).toEqual(customDisplaySettings);
   });
+
+  it('resets display settings to defaults on DB_UPDATED_EVENT settings undefined or null and ignores late pending save', async () => {
+    const defaultDisplaySettings: FocusDisplaySettings = {
+      clockMode: 'timer',
+      clockHourCycle: '24h',
+      showClockSeconds: false,
+      fontFamily: "'JetBrains Mono', 'Roboto Mono', monospace",
+      timeSize: 'normal',
+    };
+    let resolvePending!: (value: { settings: ReturnType<typeof mergeSettings> }) => void;
+    updateUserSettingsMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolvePending = resolve;
+      }),
+    );
+
+    const appSettings = mergeSettings({ focus: { display: customDisplaySettings } });
+    const { result } = renderHook(() => useFocusDisplaySettings(appSettings));
+
+    expect(result.current.displaySettings).toEqual(customDisplaySettings);
+
+    act(() => {
+      result.current.setClockMode('clock');
+    });
+    expect(result.current.displaySettings.clockMode).toBe('clock');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: undefined,
+        },
+      }));
+    });
+    expect(result.current.displaySettings).toEqual(defaultDisplaySettings);
+
+    await act(async () => {
+      resolvePending({
+        settings: mergeSettings({ focus: { display: { ...customDisplaySettings, clockMode: 'clock' } } }),
+      });
+      await Promise.resolve();
+    });
+    expect(result.current.displaySettings).toEqual(defaultDisplaySettings);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: mergeSettings({ focus: { display: customDisplaySettings } }),
+        },
+      }));
+    });
+    expect(result.current.displaySettings).toEqual(customDisplaySettings);
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: null,
+        },
+      }));
+    });
+    expect(result.current.displaySettings).toEqual(defaultDisplaySettings);
+  });
+
+  it('ignores non-null invalid primitive or array settings payloads', () => {
+    const appSettings = mergeSettings({ focus: { display: customDisplaySettings } });
+    const { result } = renderHook(() => useFocusDisplaySettings(appSettings));
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: 'invalid',
+        },
+      }));
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: [],
+        },
+      }));
+    });
+
+    expect(result.current.displaySettings).toEqual(customDisplaySettings);
+  });
 });

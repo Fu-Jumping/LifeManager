@@ -142,6 +142,9 @@ html[data-color-mode='dark'] .aiwb-codeblock .hljs-bullet {
 /* ---------- Mermaid 图表容器与放大模态 ---------- */
 
 .aiwb-mermaid {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   width: 100%;
   border: 1px solid var(--awb-border, var(--lm-paper-line, rgba(27, 28, 26, 0.1)));
   border-radius: var(--awb-radius-panel, 12px);

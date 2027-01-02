@@ -40,6 +40,7 @@ import { useHealthCsvImport } from './HealthCsvContext';
 import {
   clearRendererDirty,
   markRendererDirty,
+  trackInflightRendererFlush,
 } from '../../../services/externalAgentLeaseState';
 
 /* 睡眠作息主舞台（原型 .health-kpi-strip + .sleep-core + .sleep-chart + .sleep-empty，
@@ -56,6 +57,14 @@ interface SleepHealthSectionProps {
 type SleepPatchInput =
   | (Partial<SleepRecord> & { duration?: number })
   | ((base: SleepRecord) => Partial<SleepRecord> & { duration?: number });
+
+interface QueuedSleepPatch {
+  targetId: string;
+  targetDate: string;
+  fallbackBase: SleepRecord;
+  patchOrUpdater: SleepPatchInput;
+  nowIso: string;
+}
 
 const CHART_Y_LINES: Array<[number, string]> = [
   [0, '21:00'],
@@ -133,13 +142,35 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const selectedDateRef = useRef(selectedDateText);
   selectedDateRef.current = selectedDateText;
   const pendingMemoRef = useRef<{ value: string; record: SleepRecord } | null>(null);
+  const queuedPatchesRef = useRef<QueuedSleepPatch[]>([]);
   const lastPersistedRecordsRef = useRef<SleepRecord[]>([]);
-  const lastPersistedRecordRef = useRef<SleepRecord | null>(null);
 
-  const syncLastPersistedRecord = useCallback((persistedList: SleepRecord[], dateText = selectedDateRef.current) => {
+  const buildRecordWithQueuedPatches = useCallback((targetId: string, base: SleepRecord): SleepRecord => {
+    let acc = base;
+    for (const item of queuedPatchesRef.current) {
+      if (item.targetId !== targetId) continue;
+      const patch = typeof item.patchOrUpdater === 'function'
+        ? item.patchOrUpdater(acc)
+        : item.patchOrUpdater;
+      acc = {
+        ...acc,
+        ...patch,
+        source: 'manual',
+        sourceUpdatedAt: item.nowIso,
+        updatedAt: item.nowIso,
+      };
+    }
+    return acc;
+  }, []);
+
+  const applyQueuedPatchesToList = useCallback((list: SleepRecord[]): SleepRecord[] => {
+    if (queuedPatchesRef.current.length === 0) return list;
+    const queuedIds = new Set(queuedPatchesRef.current.map((item) => item.targetId));
+    return list.map((item) => (queuedIds.has(item.id) ? buildRecordWithQueuedPatches(item.id, item) : item));
+  }, [buildRecordWithQueuedPatches]);
+
+  const syncLastPersistedRecord = useCallback((persistedList: SleepRecord[]) => {
     lastPersistedRecordsRef.current = persistedList;
-    lastPersistedRecordRef.current =
-      dedupeSleepRecordsByDate(persistedList).find((item) => item.date === dateText) ?? null;
   }, []);
 
   const fetchSleepRecords = useCallback(async () => {
@@ -148,17 +179,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       const db = await getDB();
       if (seq !== fetchSeqRef.current) return;
       const active = (db.sleepRecords ?? []).filter(isActiveSyncEntity);
-      syncLastPersistedRecord(active, selectedDateRef.current);
-      setRecords(active);
+      syncLastPersistedRecord(active);
+      setRecords(applyQueuedPatchesToList(active));
     } catch (error) {
       console.error('Failed to fetch sleep records', error);
     }
-  }, [syncLastPersistedRecord]);
-
-  useEffect(() => {
-    lastPersistedRecordRef.current =
-      dedupeSleepRecordsByDate(lastPersistedRecordsRef.current).find((item) => item.date === selectedDateText) ?? null;
-  }, [selectedDateText]);
+  }, [applyQueuedPatchesToList, syncLastPersistedRecord]);
 
   useEffect(() => {
     void fetchSleepRecords();
@@ -166,20 +192,19 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       const detail = (event as CustomEvent).detail as
         | { key?: string; value?: unknown }
         | undefined;
-      if (detail?.key !== 'sleepRecords') {
+      if (!detail?.key || detail.key === 'all') {
+        void fetchSleepRecords();
+        return;
+      }
+      if (detail.key !== 'sleepRecords') {
         return;
       }
 
       if (Array.isArray(detail.value)) {
         fetchSeqRef.current += 1;
         const incoming = (detail.value as SleepRecord[]).filter(isActiveSyncEntity);
-        syncLastPersistedRecord(incoming, selectedDateRef.current);
-        const pending = pendingRecordRef.current;
-        if (inFlightCountRef.current > 0 && pending) {
-          setRecords(incoming.map((item) => (item.id === pending.id ? pending : item)));
-          return;
-        }
-        setRecords(incoming);
+        syncLastPersistedRecord(incoming);
+        setRecords(applyQueuedPatchesToList(incoming));
         return;
       }
 
@@ -187,7 +212,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     };
     window.addEventListener(DB_UPDATED_EVENT, handler);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, [fetchSleepRecords, syncLastPersistedRecord]);
+  }, [applyQueuedPatchesToList, fetchSleepRecords, syncLastPersistedRecord]);
 
   useEffect(() => () => {
     mountedRef.current = false;
@@ -206,19 +231,34 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         && pendingRecordRef.current.date === pendingMemo.record.date
           ? pendingRecordRef.current
           : pendingMemo.record;
-      if (nextMemo !== (base.memo?.trim() || undefined)) {
-        const nextRecord: SleepRecord = {
-          ...base,
-          memo: nextMemo,
-          source: 'manual',
-          sourceUpdatedAt: nowIso,
-          updatedAt: nowIso,
-        };
-        saveQueueRef.current = saveQueueRef.current
-          .then(() => saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true }))
+      const hasQueuedForTarget = queuedPatchesRef.current.some(
+        (item) => item.targetId === pendingMemo.record.id,
+      );
+      if (hasQueuedForTarget || nextMemo !== sanitizeSleepMemo(base.memo)) {
+        const flushPromise = saveQueueRef.current
+          .then(() => {
+            const latestBase =
+              lastPersistedRecordsRef.current.find((item) => item.id === pendingMemo.record.id)
+              ?? base;
+            if (nextMemo === sanitizeSleepMemo(latestBase.memo)) {
+              return undefined;
+            }
+            const nextRecord: SleepRecord = {
+              ...latestBase,
+              memo: nextMemo,
+              source: 'manual',
+              sourceUpdatedAt: nowIso,
+              updatedAt: nowIso,
+            };
+            return saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true });
+          })
           .then(() => undefined)
           .catch(() => undefined);
+        saveQueueRef.current = flushPromise;
+        trackInflightRendererFlush('sleep-health', flushPromise);
       }
+    } else if (inFlightCountRef.current > 0 || queuedPatchesRef.current.length > 0) {
+      trackInflightRendererFlush('sleep-health', saveQueueRef.current);
     }
   }, []);
 
@@ -229,7 +269,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     [dedupedRecords, selectedDateText],
   );
 
-  /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
+  /** 统一保存通道：记录补丁意图 → 串行队列执行时基于最新已落盘快照合并 → 400ms 后置「已自动保存」。 */
   const commitSleepPatch = useCallback((patchOrUpdater: SleepPatchInput, targetRecordOverride?: SleepRecord) => {
     const baseCandidate = targetRecordOverride ?? selectedRecord;
     const currentBase =
@@ -241,50 +281,74 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         : baseCandidate;
     if (!currentBase) return;
     const nowIso = new Date().toISOString();
-    const patch = typeof patchOrUpdater === 'function'
-      ? patchOrUpdater(currentBase)
-      : patchOrUpdater;
-    const nextRecord: SleepRecord = {
-      ...currentBase,
-      ...patch,
-      source: 'manual',
-      sourceUpdatedAt: nowIso,
-      updatedAt: nowIso,
+    const persistedBase =
+      lastPersistedRecordsRef.current.find((item) => item.id === currentBase.id)
+      ?? currentBase;
+    const entry: QueuedSleepPatch = {
+      targetId: currentBase.id,
+      targetDate: currentBase.date,
+      fallbackBase: persistedBase,
+      patchOrUpdater,
+      nowIso,
     };
-    if (selectedDateRef.current === nextRecord.date) {
-      pendingRecordRef.current = nextRecord;
+    queuedPatchesRef.current = [...queuedPatchesRef.current, entry];
+    const optimisticRecord = buildRecordWithQueuedPatches(entry.targetId, persistedBase);
+    if (selectedDateRef.current === entry.targetDate) {
+      pendingRecordRef.current = optimisticRecord;
     }
-    setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
+    setRecords((prev) => prev.map((item) => (item.id === entry.targetId ? optimisticRecord : item)));
     markRendererDirty('sleep-health', '睡眠记录');
     inFlightCountRef.current += 1;
     window.clearTimeout(saveTimerRef.current);
     setSaveState('saving');
     saveQueueRef.current = saveQueueRef.current.then(async () => {
       try {
-        const saveResult = await saveSleepRecord(nextRecord, nowIso, { rejectIfDeleted: true });
+        const latestBase =
+          lastPersistedRecordsRef.current.find((item) => item.id === entry.targetId)
+          ?? entry.fallbackBase;
+        const patch = typeof entry.patchOrUpdater === 'function'
+          ? entry.patchOrUpdater(latestBase)
+          : entry.patchOrUpdater;
+        const nextRecord: SleepRecord = {
+          ...latestBase,
+          ...patch,
+          source: 'manual',
+          sourceUpdatedAt: entry.nowIso,
+          updatedAt: entry.nowIso,
+        };
+        const saveResult = await saveSleepRecord(nextRecord, entry.nowIso, { rejectIfDeleted: true });
+        queuedPatchesRef.current = queuedPatchesRef.current.filter((item) => item !== entry);
         const persistedRecord = saveResult?.record ?? nextRecord;
         const nextPersistedList = Array.isArray(saveResult?.records)
           ? saveResult.records.filter(isActiveSyncEntity)
           : (lastPersistedRecordsRef.current.some((item) => item.id === persistedRecord.id)
             ? lastPersistedRecordsRef.current.map((item) => (item.id === persistedRecord.id ? persistedRecord : item))
             : [...lastPersistedRecordsRef.current, persistedRecord]);
-        syncLastPersistedRecord(nextPersistedList, selectedDateRef.current);
+        syncLastPersistedRecord(nextPersistedList);
+        const reconciledTarget = buildRecordWithQueuedPatches(entry.targetId, persistedRecord);
+        if (entry.targetDate === selectedDateRef.current) {
+          pendingRecordRef.current = reconciledTarget;
+        }
+        if (mountedRef.current) {
+          setRecords((prev) => prev.map((item) => (item.id === entry.targetId ? reconciledTarget : item)));
+        }
       } catch (error) {
+        queuedPatchesRef.current = queuedPatchesRef.current.filter((item) => item !== entry);
         console.error('Failed to save sleep record', error);
         hasBatchErrorRef.current = true;
-        const revertedSelected =
-          dedupeSleepRecordsByDate(lastPersistedRecordsRef.current).find(
-            (item) => item.date === selectedDateRef.current,
-          ) ?? null;
-        lastPersistedRecordRef.current = revertedSelected;
-        pendingRecordRef.current = lastPersistedRecordRef.current;
+        const persistedForTarget = lastPersistedRecordsRef.current.find((item) => item.id === entry.targetId);
+        const revertedForTarget = persistedForTarget
+          ? buildRecordWithQueuedPatches(entry.targetId, persistedForTarget)
+          : null;
+        if (
+          entry.targetDate === selectedDateRef.current
+          && pendingRecordRef.current?.id === entry.targetId
+        ) {
+          pendingRecordRef.current = revertedForTarget;
+        }
         if (mountedRef.current) {
-          const persistedForNext = lastPersistedRecordsRef.current.find((item) => item.id === nextRecord.id);
-          if (persistedForNext) {
-            setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? persistedForNext : item)));
-          } else if (lastPersistedRecordRef.current) {
-            const reverted = lastPersistedRecordRef.current;
-            setRecords((prev) => prev.map((item) => (item.id === reverted.id ? reverted : item)));
+          if (revertedForTarget) {
+            setRecords((prev) => prev.map((item) => (item.id === entry.targetId ? revertedForTarget : item)));
           }
           message.error('保存失败');
           void fetchSleepRecords();
@@ -292,7 +356,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       } finally {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
         if (inFlightCountRef.current === 0) {
-          clearRendererDirty('sleep-health');
+          if (pendingMemoRef.current === null) {
+            clearRendererDirty('sleep-health');
+          }
           if (mountedRef.current) {
             window.clearTimeout(saveTimerRef.current);
             if (hasBatchErrorRef.current) {
@@ -307,7 +373,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         }
       }
     });
-  }, [fetchSleepRecords, message, selectedRecord, syncLastPersistedRecord]);
+  }, [buildRecordWithQueuedPatches, fetchSleepRecords, message, selectedRecord, syncLastPersistedRecord]);
 
   const commitSleepPatchRef = useRef(commitSleepPatch);
   commitSleepPatchRef.current = commitSleepPatch;
@@ -357,6 +423,8 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       const prevMemo = sanitizeSleepMemo(base.memo);
       if (nextMemo !== prevMemo) {
         commitSleepPatchRef.current({ memo: nextMemo }, base);
+      } else if (inFlightCountRef.current === 0) {
+        clearRendererDirty('sleep-health');
       }
     }
     setMemoDraft(null);
@@ -404,6 +472,8 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       lastCommittedEchoRef.current = null;
       if (nextMemo !== prevMemo) {
         commitSleepPatch({ memo: nextMemo }, base);
+      } else if (inFlightCountRef.current === 0) {
+        clearRendererDirty('sleep-health');
       }
       setMemoDraft(null);
     }
@@ -501,6 +571,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       : selectedRecord;
     if (!targetRecord) return;
     pendingMemoRef.current = { value, record: targetRecord };
+    markRendererDirty('sleep-health', '睡眠记录');
     memoTimerRef.current = window.setTimeout(() => commitMemo(value, targetRecord), 600);
   };
 
@@ -550,7 +621,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           : (lastPersistedRecordsRef.current.some((item) => item.id === persistedRecord.id)
             ? lastPersistedRecordsRef.current.map((item) => (item.id === persistedRecord.id ? persistedRecord : item))
             : [...lastPersistedRecordsRef.current, persistedRecord]);
-        syncLastPersistedRecord(nextPersistedList, selectedDateRef.current);
+        syncLastPersistedRecord(nextPersistedList);
         if (mountedRef.current) {
           showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
         }
@@ -564,7 +635,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
         quickRecordingRef.current = false;
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
         if (inFlightCountRef.current === 0) {
-          clearRendererDirty('sleep-health');
+          if (pendingMemoRef.current === null) {
+            clearRendererDirty('sleep-health');
+          }
           if (mountedRef.current) {
             window.clearTimeout(saveTimerRef.current);
             if (hasBatchErrorRef.current) {
@@ -893,6 +966,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   } else {
                     pendingMemoRef.current = null;
                     lastCommittedDraftRef.current = null;
+                    if (inFlightCountRef.current === 0) {
+                      clearRendererDirty('sleep-health');
+                    }
                     setMemoDraft(null);
                   }
                 }}
@@ -910,6 +986,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     } else {
                       pendingMemoRef.current = null;
                       lastCommittedDraftRef.current = null;
+                      if (inFlightCountRef.current === 0) {
+                        clearRendererDirty('sleep-health');
+                      }
                       setMemoDraft(null);
                     }
                   }
@@ -930,7 +1009,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           <p>
             {kpis.count
               ? kpis.avgBedMin !== null
-                ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + Math.min(QUICK_RECORD_MAX_DURATION_MINUTES, QUICK_RECORD_LATENCY_MINUTES + kpis.avgNet))} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
+                ? (() => {
+                    const previewBedMin = Math.round(kpis.avgBedMin / 5) * 5;
+                    const previewNet = Math.min(
+                      QUICK_RECORD_MAX_NET_MINUTES,
+                      Math.max(QUICK_RECORD_MIN_NET_MINUTES, Math.round(kpis.avgNet / 5) * 5),
+                    );
+                    return `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(previewBedMin)} 上床、${minToHm(previewBedMin + QUICK_RECORD_LATENCY_MINUTES + previewNet)} 起床。可以按均值补一笔，或导入手表 / 手环数据。`;
+                  })()
                 : `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，入睡时刻分布跨度较大（均值 —）。可以按均值补一笔，或导入手表 / 手环数据。`
               : '还没有历史睡眠数据。点击下方按钮先按常见作息（23:00 入睡 · 07:00 起床）补记一晚，之后拖动滑块即可调整，或导入手表 / 手环数据。'}
           </p>

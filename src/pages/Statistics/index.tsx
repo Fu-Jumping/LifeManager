@@ -283,13 +283,14 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       return;
     }
 
+    const exportNow = dayjs();
     const initialTarget = resolveStatisticsExportTarget({
       rangeType,
       dateRange: {
         start: dateRange[0],
         end: dateRange[1],
       },
-      now: dayjs(),
+      now: exportNow,
       startOfWeek,
       dayStartHour,
     });
@@ -329,17 +330,14 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
 
       const freshStartOfWeek = (freshDb.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
       const freshDayStartHour = freshDb.settings?.schedule?.dayStartHour ?? 0;
-      const freshLogicalToday =
-        freshDayStartHour === dayStartHour
-          ? logicalToday
-          : formatLogicalDate(undefined, freshDayStartHour);
+      const freshLogicalToday = formatLogicalDate(exportNow, freshDayStartHour);
       const exportTarget = resolveStatisticsExportTarget({
         rangeType,
         dateRange: {
           start: dateRange[0],
           end: dateRange[1],
         },
-        now: dayjs(),
+        now: exportNow,
         startOfWeek: freshStartOfWeek,
         dayStartHour: freshDayStartHour,
       });
@@ -509,7 +507,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         setExportModalOpen(false);
       }
     }
-  }, [data, dateRange, dayStartHour, ensureExportTargetReady, logicalToday, message, modal, rangeType, startOfWeek]);
+  }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 
   if (loading) {
     return (

@@ -81,13 +81,18 @@ import {
 const DAILY_SUMMARY_UNSAVED_DRAFTS_KEY = 'lifemanager:daily-summary-unsaved-journal-drafts';
 const DAILY_SUMMARY_CONFLICT_DRAFTS_KEY = 'lifemanager:daily-summary-conflict-journal-drafts';
 
-const readJournalDraftMap = (storageKey: string): Record<string, DailyJournal> => {
+interface StoredJournalDraft extends DailyJournal {
+  baseLifeLog?: string;
+  baseUpdatedAt?: string;
+}
+
+const readJournalDraftMap = (storageKey: string): Record<string, StoredJournalDraft> => {
   try {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const result: Record<string, DailyJournal> = {};
+    const result: Record<string, StoredJournalDraft> = {};
     Object.entries(parsed as Record<string, unknown>).forEach(([, value]) => {
       if (
         value
@@ -95,8 +100,14 @@ const readJournalDraftMap = (storageKey: string): Record<string, DailyJournal> =
         && typeof (value as DailyJournal).date === 'string'
         && typeof (value as DailyJournal).lifeLog === 'string'
       ) {
-        const journal = value as DailyJournal;
-        result[journal.date] = journal;
+        const record = value as StoredJournalDraft;
+        result[record.date] = {
+          date: record.date,
+          lifeLog: record.lifeLog,
+          ...(typeof record.updatedAt === 'string' ? { updatedAt: record.updatedAt } : {}),
+          ...(typeof record.baseLifeLog === 'string' ? { baseLifeLog: record.baseLifeLog } : {}),
+          ...(typeof record.baseUpdatedAt === 'string' ? { baseUpdatedAt: record.baseUpdatedAt } : {}),
+        };
       }
     });
     return result;
@@ -105,7 +116,7 @@ const readJournalDraftMap = (storageKey: string): Record<string, DailyJournal> =
   }
 };
 
-const writeJournalDraftMap = (storageKey: string, drafts: Record<string, DailyJournal>) => {
+const writeJournalDraftMap = (storageKey: string, drafts: Record<string, StoredJournalDraft>) => {
   if (Object.keys(drafts).length === 0) {
     try {
       localStorage.removeItem(storageKey);
@@ -117,12 +128,25 @@ const writeJournalDraftMap = (storageKey: string, drafts: Record<string, DailyJo
   safeLocalStorageSetItem(storageKey, JSON.stringify(drafts));
 };
 
-const readUnsavedJournalDrafts = (): Record<string, DailyJournal> =>
+const readUnsavedJournalDrafts = (): Record<string, StoredJournalDraft> =>
   readJournalDraftMap(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY);
 
-const saveUnsavedJournalDraft = (journal: DailyJournal) => {
+const saveUnsavedJournalDraft = (journal: DailyJournal, baseline?: DailyJournal) => {
   const drafts = readUnsavedJournalDrafts();
-  drafts[journal.date] = journal;
+  const existing = drafts[journal.date];
+  const resolvedBaseLifeLog = baseline
+    ? baseline.lifeLog
+    : (typeof existing?.baseLifeLog === 'string' ? existing.baseLifeLog : undefined);
+  const resolvedBaseUpdatedAt = baseline
+    ? baseline.updatedAt
+    : (typeof existing?.baseLifeLog === 'string' ? existing.baseUpdatedAt : undefined);
+  drafts[journal.date] = {
+    date: journal.date,
+    lifeLog: journal.lifeLog,
+    ...(typeof journal.updatedAt === 'string' ? { updatedAt: journal.updatedAt } : {}),
+    ...(resolvedBaseLifeLog !== undefined ? { baseLifeLog: resolvedBaseLifeLog } : {}),
+    ...(resolvedBaseUpdatedAt !== undefined ? { baseUpdatedAt: resolvedBaseUpdatedAt } : {}),
+  };
   writeJournalDraftMap(DAILY_SUMMARY_UNSAVED_DRAFTS_KEY, drafts);
 };
 
@@ -572,6 +596,24 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return true;
   }, [message, persistTemplateStore]);
 
+  const preserveActiveJournalBaselines = React.useCallback(
+    (incomingJournals: DBData['journals']): Record<string, DailyJournal> => {
+      const nextBaseline: Record<string, DailyJournal> = { ...incomingJournals };
+      const protectedDates = new Set<string>([
+        ...pendingJournalSaveRef.current.keys(),
+        ...inFlightJournalSavesRef.current.keys(),
+      ]);
+      if (journalWriteConflictRef.current?.date) {
+        protectedDates.add(journalWriteConflictRef.current.date);
+      }
+      protectedDates.forEach((date) => {
+        nextBaseline[date] = lastPersistedJournalByDateRef.current[date] ?? { date, lifeLog: '' };
+      });
+      return nextBaseline;
+    },
+    [],
+  );
+
   const mergeJournalsPreservingPending = React.useCallback(
     (incomingJournals: DBData['journals']): DBData['journals'] => {
       const merged: DBData['journals'] = { ...incomingJournals };
@@ -729,6 +771,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           if (
             !pendingJournalSaveRef.current.has(journal.date)
             && inFlightJournalSavesRef.current.get(journal.date) === journal
+            && dataRef.current?.journals[journal.date]?.lifeLog === journal.lifeLog
           ) {
             removeUnsavedJournalDraft(journal.date);
           }
@@ -976,31 +1019,53 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         return;
       }
 
-      const nextBaseline: Record<string, DailyJournal> = { ...rawSnapshot.journals };
-      Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
-        if (
-          pendingJournalSaveRef.current.has(date)
-          || inFlightJournalSavesRef.current.has(date)
-          || journalWriteConflictRef.current?.date === date
-        ) {
-          nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
-        }
-      });
-      lastPersistedJournalByDateRef.current = nextBaseline;
+      lastPersistedJournalByDateRef.current = preserveActiveJournalBaselines(rawSnapshot.journals);
 
       const recoverableDrafts = readUnsavedJournalDrafts();
       Object.values(recoverableDrafts).forEach((draft) => {
-        if (rawSnapshot.journals[draft.date]?.lifeLog === draft.lifeLog) {
+        const rawLatest = rawSnapshot.journals[draft.date];
+        if (rawLatest?.lifeLog === draft.lifeLog) {
           removeUnsavedJournalDraft(draft.date);
         } else if (
           !pendingJournalSaveRef.current.has(draft.date)
           && !inFlightJournalSavesRef.current.has(draft.date)
           && journalWriteConflictRef.current?.date !== draft.date
         ) {
-          pendingJournalSaveRef.current.set(draft.date, { journal: draft });
+          const cleanDraft: DailyJournal = {
+            date: draft.date,
+            lifeLog: draft.lifeLog,
+            ...(typeof draft.updatedAt === 'string' ? { updatedAt: draft.updatedAt } : {}),
+          };
+          const latestLifeLog = rawLatest?.lifeLog ?? '';
+          const latestUpdatedAt = rawLatest?.updatedAt;
+          const hasValidBase =
+            typeof draft.baseLifeLog === 'string'
+            && draft.baseLifeLog === latestLifeLog
+            && (draft.baseUpdatedAt === undefined || draft.baseUpdatedAt === latestUpdatedAt);
+
+          if (!hasValidBase) {
+            markRendererDirty('daily-summary-journal', '今日记录');
+            syncJournalWriteConflict({
+              date: draft.date,
+              localContent: draft.lifeLog,
+              conflict: {
+                kind: 'concurrent-edit',
+                date: draft.date,
+                latestContent: latestLifeLog,
+                ...(latestUpdatedAt ? { latestUpdatedAt } : {}),
+                latestSha256: '',
+                detectedAt: new Date().toISOString(),
+              },
+            });
+            return;
+          }
+
+          pendingJournalSaveRef.current.set(draft.date, { journal: cleanDraft });
           markRendererDirty('daily-summary-journal', '今日记录');
-          // TPL-37: 崩溃恢复的未落盘草稿必须立刻排期落盘，避免滞留内存
-          scheduleJournalsUpdateRef.current(draft);
+          // TPL-37: 崩溃恢复的未落盘草稿在可写状态下必须立刻排期落盘，避免滞留内存
+          if (!isExternalAgentWriteBlocked()) {
+            scheduleJournalsUpdateRef.current(cleanDraft);
+          }
         }
       });
 
@@ -1040,7 +1105,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         setLoading(false);
       }
     }
-  }, [mergeJournalsPreservingPending, message, promptNextConflictDraft]);
+  }, [mergeJournalsPreservingPending, message, preserveActiveJournalBaselines, promptNextConflictDraft, syncJournalWriteConflict]);
 
   const handleIncrementHabit = React.useCallback(async (habit: Habit) => {
     if (pendingHabitIdsRef.current.has(habit.id)) return;
@@ -1096,6 +1161,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     prevExternalLeaseBlockedRef.current = externalLeaseBlocked;
     if (wasBlocked && !externalLeaseBlocked && mountedRef.current) {
       failedAutoInitDatesRef.current.clear();
+      pendingJournalSaveRef.current.forEach((entry, date) => {
+        if (!entry.timer && journalWriteConflictRef.current?.date !== date) {
+          scheduleJournalsUpdateRef.current(entry.journal);
+        }
+      });
       void fetchData();
     }
   }, [externalLeaseBlocked, fetchData]);
@@ -1126,17 +1196,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
       if (detail.key === 'journals' && detail.value) {
         const incomingJournals = detail.value as DBData['journals'];
-        const nextBaseline: Record<string, DailyJournal> = { ...incomingJournals };
-        Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
-          if (
-            pendingJournalSaveRef.current.has(date)
-            || inFlightJournalSavesRef.current.has(date)
-            || journalWriteConflictRef.current?.date === date
-          ) {
-            nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
-          }
-        });
-        lastPersistedJournalByDateRef.current = nextBaseline;
+        lastPersistedJournalByDateRef.current = preserveActiveJournalBaselines(incomingJournals);
         const nextJournals = mergeJournalsPreservingPending(incomingJournals);
         patchData((prev) => ({ ...prev, journals: nextJournals }));
       }
@@ -1176,7 +1236,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-  }, [fetchData, mergeJournalsPreservingPending, patchData]);
+  }, [fetchData, mergeJournalsPreservingPending, patchData, preserveActiveJournalBaselines]);
 
   useEffect(() => {
     const handleOpenDetail = (e: Event) => {
@@ -1459,7 +1519,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         if (!pendingJournalSaves.has(journal.date)) {
           pendingJournalSaves.set(journal.date, { journal });
         }
-        saveUnsavedJournalDraft(journal);
+        const baseline = lastPersistedJournalByDateRef.current[journal.date] ?? { date: journal.date, lifeLog: '' };
+        saveUnsavedJournalDraft(journal, baseline);
         markRendererDirty('daily-summary-journal', '今日记录');
         showGlobalToast({
           type: 'warning',
@@ -1518,7 +1579,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     if (existing?.timer) {
       clearTimeout(existing.timer);
     }
-    saveUnsavedJournalDraft(journal);
+    const baseline = lastPersistedJournalByDateRef.current[journal.date] ?? { date: journal.date, lifeLog: '' };
+    saveUnsavedJournalDraft(journal, baseline);
     markRendererDirty('daily-summary-journal', '今日记录');
     const entry: PendingJournalSaveEntry = { journal };
     entry.timer = setTimeout(async () => {
@@ -1594,6 +1656,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           });
           pendingJournalSaveRef.current.clear();
           inFlightJournalSavesRef.current.clear();
+          journalSaveQueueRef.current.clear();
           Object.keys(readUnsavedJournalDrafts()).forEach((date) => {
             removeUnsavedJournalDraft(date);
           });
@@ -1672,15 +1735,40 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             (journalConflictEpochByDateRef.current.get(targetDate) ?? 0) + 1,
           );
           if (localContent !== current.conflict.latestContent) {
-            try {
-              await getJournalLibraryAPI().saveConflictBackup?.({
-                date: targetDate,
-                content: localContent,
-                label: 'daily-summary-local-draft',
-              });
-            } catch (backupError) {
-              console.warn('[daily-summary] failed to backup discarded local draft:', backupError);
+            const saveConflictBackup = getJournalLibraryAPI().saveConflictBackup;
+            if (saveConflictBackup) {
+              try {
+                const backupResult = await saveConflictBackup({
+                  date: targetDate,
+                  content: localContent,
+                  label: 'daily-summary-local-draft',
+                });
+                if (!backupResult?.success) {
+                  console.warn('[daily-summary] conflict backup reported failure:', backupResult?.error);
+                  if (mountedRef.current) {
+                    message.warning('原草稿备份失败，已暂不丢弃当前草稿，请重试');
+                  }
+                  return;
+                }
+              } catch (backupError) {
+                console.warn('[daily-summary] failed to backup discarded local draft:', backupError);
+                if (mountedRef.current) {
+                  message.warning('原草稿备份失败，已暂不丢弃当前草稿，请重试');
+                }
+                return;
+              }
             }
+          }
+          const latestEditorContent = dataRef.current?.journals[targetDate]?.lifeLog;
+          if (latestEditorContent !== undefined && latestEditorContent !== localContent) {
+            if (mountedRef.current) {
+              syncJournalWriteConflict({
+                ...current,
+                localContent: latestEditorContent,
+              });
+              message.info('备份期间草稿有新改动，已保留最新草稿供你确认');
+            }
+            return;
           }
           const existing = dataRef.current?.journals[targetDate];
           const nextExternalJournal: DailyJournal = {
@@ -1961,7 +2049,10 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     }
   }, [fetchData, message, patchData]);
 
-  const ensureExportTargetReady = useCallback(async (payload: DailySummaryExportPayload) => {
+  const ensureExportTargetReady = useCallback(async (
+    payload: DailySummaryExportPayload,
+    abortSignal?: AbortSignal,
+  ) => {
     const [, { waitForExportContainerReady }] = await Promise.all([
       dailySummaryExportComponentRef.current
         ? Promise.resolve(dailySummaryExportComponentRef.current)
@@ -1972,7 +2063,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       import('../utils/exportRender'),
     ]);
 
-    if (!mountedRef.current) {
+    if (!mountedRef.current || abortSignal?.aborted) {
       return null;
     }
 
@@ -2017,17 +2108,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         return;
       }
 
-      const nextBaseline: Record<string, DailyJournal> = { ...freshRawSnapshot.journals };
-      Object.keys(lastPersistedJournalByDateRef.current).forEach((date) => {
-        if (
-          pendingJournalSaveRef.current.has(date)
-          || inFlightJournalSavesRef.current.has(date)
-          || journalWriteConflictRef.current?.date === date
-        ) {
-          nextBaseline[date] = lastPersistedJournalByDateRef.current[date];
-        }
-      });
-      lastPersistedJournalByDateRef.current = nextBaseline;
+      lastPersistedJournalByDateRef.current = preserveActiveJournalBaselines(freshRawSnapshot.journals);
 
       const mergedJournals = mergeJournalsPreservingPending(freshRawSnapshot.journals);
       const activeConflict = journalWriteConflictRef.current;
@@ -2065,7 +2146,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         return;
       }
       const [exportElement, { buildExportHtml2CanvasOptions, captureElementToPngDataUrl }] = await Promise.all([
-        ensureExportTargetReady(exportPayload),
+        ensureExportTargetReady(exportPayload, abortController.signal),
         import('../utils/exportCapture'),
       ]);
       if (!exportElement || !mountedRef.current || abortController.signal.aborted) {
@@ -2080,6 +2161,8 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       }
 
       closeLoadingToast();
+      setExportPreviewOpen(false);
+      setExportPreviewDate(null);
       flushSync(() => {
         setActiveExportPayload(null);
       });
@@ -2174,7 +2257,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         });
       }
     }
-  }, [currentDate, ensureExportTargetReady, flushJournalSave, mergeJournalsPreservingPending, message, modal, patchData]);
+  }, [currentDate, ensureExportTargetReady, flushJournalSave, mergeJournalsPreservingPending, message, modal, patchData, preserveActiveJournalBaselines]);
 
   // Derived Data - must be before early return to maintain Hooks order
   const displayRegularTasks = useMemo(() => {
@@ -2474,7 +2557,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         );
     const waterRecord = findWaterRecordForDate(data.waterRecords, previewDate);
     const sleepRecord = dedupeSleepRecordsByDate(
-      data.sleepRecords.filter((item) => !item.deletedAt),
+      data.sleepRecords.filter(isActiveSyncEntity),
     ).find((item) => item.date === previewDate);
     const isNapOnly = Boolean(sleepRecord && isNapOnlySleepRecord(sleepRecord));
     const sleepMinutes = sleepRecord

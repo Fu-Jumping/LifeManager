@@ -145,8 +145,12 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
       currentActive.mode === 'rolling_back'
       && pendingForceUndoBatchIdRef.current !== null
       && currentActive.batchId === pendingForceUndoBatchIdRef.current;
-    if (!recentReceipt?.batchId && !isSameBatchRollback && busyActionRef.current !== 'undo-receipt') {
+    const batchChanged =
+      pendingForceUndoBatchIdRef.current !== null
+      && recentReceipt?.batchId !== pendingForceUndoBatchIdRef.current;
+    if ((!recentReceipt?.batchId || batchChanged) && !isSameBatchRollback && busyActionRef.current !== 'undo-receipt') {
       setPendingForceUndoBatchId(null);
+      setPendingForceUndoMessage(null);
     }
   }, [clearCancelConflictTimer, recentReceipt?.batchId]);
 
@@ -605,7 +609,8 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
 
   const isRollingBack = activeState.mode === 'rolling_back';
   const isDeferredPrompt = activeState.mode === 'deferred_focus_active';
-  const isAbortBusy = aborting || busyAction === 'abort' || isAnyBusy;
+  const isAbortLoading = aborting || busyAction === 'abort';
+  const isAbortDisabled = isRollingBack || isAbortLoading || isAnyBusy;
   const isApproveLoading = approving || busyAction === 'approve';
   const isDeferLoading = busyAction === 'defer';
   const isDeferredActionBusy = approving || isAnyBusy;
@@ -778,8 +783,8 @@ export const SpectatorModeBanner: React.FC<SpectatorModeBannerProps> = ({
                 intent="danger"
                 mode="outlined"
                 icon="undo"
-                loading={isAbortBusy}
-                disabled={isRollingBack || isAbortBusy}
+                loading={isAbortLoading}
+                disabled={isAbortDisabled}
                 onClick={() => void handleForceAbort()}
                 data-testid="spectator-banner-force-abort"
               >

@@ -1,9 +1,10 @@
 import React from 'react';
 import { mergeRegister } from '@lexical/utils';
-import { useCellValues } from '@mdxeditor/gurx';
+import { useCellValue, useCellValues } from '@mdxeditor/gurx';
 import {
   activeEditor$,
   iconComponentFor$,
+  readOnly$,
   useTranslation,
 } from '@mdxeditor/editor';
 import { Tooltip } from 'antd';
@@ -23,6 +24,7 @@ const notesToolbarTooltipClassNames = { root: paperFloatingPanelClassNames.toolt
 
 export const NotesUndoRedo: React.FC = () => {
   const [iconComponentFor, activeEditor] = useCellValues(iconComponentFor$, activeEditor$);
+  const isReadOnly = Boolean(useCellValue(readOnly$));
   const t = useTranslation();
   const liftedHistoryState = useNotesHistoryState();
   const [localCanUndo, setLocalCanUndo] = React.useState(false);
@@ -60,8 +62,8 @@ export const NotesUndoRedo: React.FC = () => {
     );
   }, [activeEditor, liftedHistoryState]);
 
-  const canUndo = liftedHistoryState ? liftedHistoryState.canUndo : localCanUndo;
-  const canRedo = liftedHistoryState ? liftedHistoryState.canRedo : localCanRedo;
+  const canUndo = !isReadOnly && (liftedHistoryState ? liftedHistoryState.canUndo : localCanUndo);
+  const canRedo = !isReadOnly && (liftedHistoryState ? liftedHistoryState.canRedo : localCanRedo);
   const targetEditor = liftedHistoryState?.activeEditor ?? activeEditor;
 
   const undoTitle = t('toolbar.undo', 'Undo {{shortcut}}', {
@@ -82,6 +84,7 @@ export const NotesUndoRedo: React.FC = () => {
             aria-disabled={!canUndo}
             aria-label={undoTitle}
             onClick={() => {
+              if (isReadOnly || !canUndo) return;
               targetEditor?.dispatchCommand(UNDO_COMMAND, undefined);
             }}
           >
@@ -99,6 +102,7 @@ export const NotesUndoRedo: React.FC = () => {
             aria-disabled={!canRedo}
             aria-label={redoTitle}
             onClick={() => {
+              if (isReadOnly || !canRedo) return;
               targetEditor?.dispatchCommand(REDO_COMMAND, undefined);
             }}
           >

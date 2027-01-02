@@ -103,6 +103,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
   const isCarryingOverRef = useRef(false);
   const pendingTaskIdsRef = useRef<Set<string>>(new Set());
   const fetchRequestIdRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
   const isVisibleRef = useRef(visible);
   isVisibleRef.current = visible;
   const isAddTaskOpenRef = useRef(isAddTaskModalVisible);
@@ -149,6 +150,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
         return;
       }
       if (dbData) {
+        hasLoadedOnceRef.current = true;
         setTasks(dbData.tasks ?? []);
         setTaskOccurrences(dbData.taskOccurrences ?? []);
         setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
@@ -172,6 +174,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       void fetchTasks();
     } else {
       fetchRequestIdRef.current += 1;
+      hasLoadedOnceRef.current = false;
       addTaskDiscardConfirmRef.current?.destroy();
       addTaskDiscardConfirmRef.current = null;
       addTaskDirtyRef.current = false;
@@ -192,7 +195,11 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       if (!detail?.key) return;
       if (detail.key === 'tasks') {
         if (Array.isArray(detail.value)) {
+          fetchRequestIdRef.current += 1;
           setTasks(detail.value as Task[]);
+          if (!hasLoadedOnceRef.current) {
+            void fetchTasks();
+          }
         } else {
           void fetchTasks();
         }
@@ -200,17 +207,25 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
       }
       if (detail.key === 'taskOccurrences') {
         if (Array.isArray(detail.value)) {
+          fetchRequestIdRef.current += 1;
           setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
+          if (!hasLoadedOnceRef.current) {
+            void fetchTasks();
+          }
         } else {
           void fetchTasks();
         }
         return;
       }
       if (detail.key === 'settings') {
-        if (detail.value && typeof detail.value === 'object') {
+        if (detail.value && typeof detail.value === 'object' && !Array.isArray(detail.value)) {
+          fetchRequestIdRef.current += 1;
           const nextSettings = detail.value as DBData['settings'];
           setDayStartHour(nextSettings?.schedule?.dayStartHour ?? 0);
           setStartOfWeek(nextSettings?.schedule?.startOfWeek === 0 ? 0 : 1);
+          if (!hasLoadedOnceRef.current) {
+            void fetchTasks();
+          }
         } else {
           void fetchTasks();
         }
@@ -311,7 +326,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
           if (commandResult.tasks) {
             latestTasks = commandResult.tasks;
           }
-          movedCount += 1;
+          if (commandResult.changed !== false) {
+            movedCount += 1;
+          }
         } catch (error) {
           console.error('Failed to carry over task to tomorrow:', task.id, error);
         } finally {

@@ -14,7 +14,7 @@ import {
 } from './wellnessTrends';
 import { truncateUtf16Safe } from '../shared/textTruncate';
 import { buildTaskRangeSummary } from './recurringTaskRangeSummary';
-import { sumSafePositive, toSafePositiveNumber } from '../utils/numberSanitize';
+import { computeTaskCompletionStats, sumSafePositive, toSafePositiveNumber } from '../utils/numberSanitize';
 import { diffCalendarDaysUtc, isValidCalendarDate } from '../utils/logicalDate';
 
 export type {
@@ -432,8 +432,23 @@ export const detectReflectionExcludedDomains = (text: string): ReflectionPackDom
           ? (cueMatches[i + 1].index ?? clause.length)
           : clause.length;
         const afterCue = clause.slice(start, end);
-        const afterDomains = findMentionedReflectionDomains(afterCue, true);
-        if (afterDomains.length > 0) {
+        const afterParts = afterCue.split(/[，,]/);
+        const afterDomains = new Set<ReflectionPackDomain>();
+        for (let partIndex = 0; partIndex < afterParts.length; partIndex += 1) {
+          const part = afterParts[partIndex] ?? '';
+          // G2-S-05: 逗号后的分句若不含否定词且含有保留/正向谓语（如「日记正常保留」），在此截断否定作用域。
+          if (
+            partIndex > 0
+            && !/(?:别|不要|不提|不写|排除|忽略|跳过|不看|不聊|不分析|不涉及|不包括)/.test(part)
+            && /(?:正常|照常|保留|照旧|继续(?:写|看|提|复盘|分析|保留)?|可以(?:提|写|聊|复盘|保留)|照样)/.test(part)
+          ) {
+            break;
+          }
+          for (const domain of findMentionedReflectionDomains(part, true)) {
+            afterDomains.add(domain);
+          }
+        }
+        if (afterDomains.size > 0) {
           for (const domain of afterDomains) excluded.add(domain);
           continue;
         }
@@ -467,6 +482,7 @@ export const buildWeeklyReflectionPack = (
   const includeJournalExcerpts = options.includeJournalExcerpts === true;
   const excludedDomains = Array.from(new Set(options.excludedDomains ?? []));
   const excludedSet = new Set<ReflectionPackDomain>(excludedDomains);
+  const effectiveWaterExcluded = excludedSet.has('water') || excludedSet.has('diet');
   const hasValidWindow =
     isValidCalendarDate(weekStart)
     && isValidCalendarDate(weekEnd)
@@ -478,9 +494,8 @@ export const buildWeeklyReflectionPack = (
   const rangeTasks = (!hasValidWindow || excludedSet.has('task'))
     ? { total: 0, completed: 0, skipped: 0 }
     : buildTaskRangeSummary(snapshot, { startDate: weekStart, endDate: weekEnd });
-  const taskCompletionRate = rangeTasks.total > 0
-    ? Math.round((rangeTasks.completed / rangeTasks.total) * 100)
-    : 0;
+  const taskStats = computeTaskCompletionStats(rangeTasks);
+  const taskCompletionRate = taskStats.completionRate;
 
   const weekFocusLogs = (!hasValidWindow || excludedSet.has('focus'))
     ? []
@@ -545,7 +560,7 @@ export const buildWeeklyReflectionPack = (
   const sleepSummary = excludedSet.has('sleep')
     ? { summary: REFLECTION_EXCLUDED_DOMAIN_MARKER }
     : summarizeSleepTrend(hasValidWindow ? (snapshot.sleepRecords ?? []) : [], weekEnd, undefined, trendOptions);
-  const waterSummary = excludedSet.has('water')
+  const waterSummary = effectiveWaterExcluded
     ? { summary: REFLECTION_EXCLUDED_DOMAIN_MARKER }
     : summarizeWaterTrend(hasValidWindow ? (snapshot.waterRecords ?? []) : [], weekEnd, undefined, trendOptions);
   const dietSummary = excludedSet.has('diet')
@@ -611,7 +626,7 @@ export const buildWeeklyReflectionPack = (
           weekEnd,
         ) / windowSpanDays,
       ),
-    water: (!hasValidWindow || excludedSet.has('water'))
+    water: (!hasValidWindow || effectiveWaterExcluded)
       ? 0
       : roundCoverage(
         countDistinctDaysInWeek(
@@ -639,7 +654,7 @@ export const buildWeeklyReflectionPack = (
   if (!excludedSet.has('diet') && coverage.diet > 0) {
     derivedFrom.push('dietRecords');
   }
-  if (!excludedSet.has('water') && coverage.water > 0) {
+  if (!effectiveWaterExcluded && coverage.water > 0) {
     derivedFrom.push('waterRecords');
   }
   if (!excludedSet.has('habit') && coverage.habit > 0) {
@@ -659,7 +674,7 @@ export const buildWeeklyReflectionPack = (
     derivedFrom,
     taskSummary: excludedSet.has('task')
       ? REFLECTION_EXCLUDED_DOMAIN_MARKER
-      : `本周任务 ${rangeTasks.total} 项，完成 ${rangeTasks.completed} 项，跳过 ${rangeTasks.skipped} 项，完成率 ${taskCompletionRate}%`,
+      : `本周任务 ${taskStats.total} 项，完成 ${taskStats.completed} 项，跳过 ${taskStats.skipped} 项，完成率 ${taskCompletionRate}%`,
     focusSummary: excludedSet.has('focus')
       ? REFLECTION_EXCLUDED_DOMAIN_MARKER
       : focusTotalMinutes > 0

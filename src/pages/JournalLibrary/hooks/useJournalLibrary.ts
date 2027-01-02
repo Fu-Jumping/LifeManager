@@ -114,6 +114,21 @@ const parseMetaTimestampMs = (value?: string): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+const shouldAcceptMetaTimestamp = (
+  confirmedUpdatedAt: string | undefined,
+  incomingUpdatedAt: string | undefined,
+): boolean => {
+  if (!incomingUpdatedAt) {
+    return false;
+  }
+  const confirmedMs = parseMetaTimestampMs(confirmedUpdatedAt);
+  if (confirmedMs === null) {
+    return true;
+  }
+  const incomingMs = parseMetaTimestampMs(incomingUpdatedAt);
+  return incomingMs !== null && incomingMs >= confirmedMs;
+};
+
 const normalizeJournalMoodValue = (mood?: string): string | undefined => {
   if (typeof mood !== 'string') {
     return undefined;
@@ -694,24 +709,42 @@ export const useJournalLibrary = () => {
             invalidateRawDbSnapshot();
             if (result.updatedAt) {
               const savedDate = getJournalDateFromPath(nextSave.path);
-              metaRevisionByDateRef.current.set(
-                savedDate,
-                (metaRevisionByDateRef.current.get(savedDate) ?? 0) + 1,
-              );
-              lastConfirmedMetaByDateRef.current = {
-                ...lastConfirmedMetaByDateRef.current,
-                [savedDate]: {
-                  ...lastConfirmedMetaByDateRef.current[savedDate],
-                  updatedAt: result.updatedAt,
-                },
-              };
-              syncMetaByDate((previous) => ({
-                ...previous,
-                [savedDate]: {
-                  ...previous[savedDate],
-                  updatedAt: result.updatedAt,
-                },
-              }));
+              const nextUpdatedAt = result.updatedAt;
+              if (
+                shouldAcceptMetaTimestamp(
+                  lastConfirmedMetaByDateRef.current[savedDate]?.updatedAt,
+                  nextUpdatedAt,
+                )
+              ) {
+                metaRevisionByDateRef.current.set(
+                  savedDate,
+                  (metaRevisionByDateRef.current.get(savedDate) ?? 0) + 1,
+                );
+                lastConfirmedMetaByDateRef.current = {
+                  ...lastConfirmedMetaByDateRef.current,
+                  [savedDate]: {
+                    ...lastConfirmedMetaByDateRef.current[savedDate],
+                    updatedAt: nextUpdatedAt,
+                  },
+                };
+              }
+              syncMetaByDate((previous) => {
+                const prevEntry = previous[savedDate];
+                const confirmedUpdatedAt = lastConfirmedMetaByDateRef.current[savedDate]?.updatedAt;
+                if (
+                  !shouldAcceptMetaTimestamp(confirmedUpdatedAt, nextUpdatedAt)
+                  || !shouldAcceptMetaTimestamp(prevEntry?.updatedAt, nextUpdatedAt)
+                ) {
+                  return previous;
+                }
+                return {
+                  ...previous,
+                  [savedDate]: {
+                    ...prevEntry,
+                    updatedAt: nextUpdatedAt,
+                  },
+                };
+              });
             }
 
             return true;
@@ -1200,27 +1233,45 @@ export const useJournalLibrary = () => {
         invalidateRawDbSnapshot();
         if (result.journal?.date) {
           const entryDate = result.journal.date;
-          metaRevisionByDateRef.current.set(
-            entryDate,
-            (metaRevisionByDateRef.current.get(entryDate) ?? 0) + 1,
-          );
-          const nextEntryMeta: JournalMetaEntry = {
-            ...lastConfirmedMetaByDateRef.current[entryDate],
-            ...(result.journal.mood !== undefined ? { mood: result.journal.mood } : {}),
-            ...(result.journal.starred !== undefined ? { starred: result.journal.starred } : {}),
-            ...(result.journal.updatedAt !== undefined ? { updatedAt: result.journal.updatedAt } : {}),
-          };
-          lastConfirmedMetaByDateRef.current = {
-            ...lastConfirmedMetaByDateRef.current,
-            [entryDate]: nextEntryMeta,
-          };
-          syncMetaByDate((previous) => ({
-            ...previous,
-            [entryDate]: {
-              ...previous[entryDate],
-              ...nextEntryMeta,
-            },
-          }));
+          const prevConfirmed = lastConfirmedMetaByDateRef.current[entryDate];
+          const incomingUpdatedAt = result.journal.updatedAt;
+          const hasIncomingTimestamp =
+            typeof incomingUpdatedAt === 'string' && incomingUpdatedAt.trim().length > 0;
+          const isStaleTimestamp =
+            hasIncomingTimestamp
+            && !shouldAcceptMetaTimestamp(prevConfirmed?.updatedAt, incomingUpdatedAt);
+          if (!isStaleTimestamp) {
+            metaRevisionByDateRef.current.set(
+              entryDate,
+              (metaRevisionByDateRef.current.get(entryDate) ?? 0) + 1,
+            );
+            const nextEntryMeta: JournalMetaEntry = {
+              ...prevConfirmed,
+              ...(result.journal.mood !== undefined ? { mood: result.journal.mood } : {}),
+              ...(result.journal.starred !== undefined ? { starred: result.journal.starred } : {}),
+              ...(hasIncomingTimestamp ? { updatedAt: incomingUpdatedAt } : {}),
+            };
+            lastConfirmedMetaByDateRef.current = {
+              ...lastConfirmedMetaByDateRef.current,
+              [entryDate]: nextEntryMeta,
+            };
+            syncMetaByDate((previous) => {
+              const prevEntry = previous[entryDate];
+              if (
+                hasIncomingTimestamp
+                && !shouldAcceptMetaTimestamp(prevEntry?.updatedAt, incomingUpdatedAt)
+              ) {
+                return previous;
+              }
+              return {
+                ...previous,
+                [entryDate]: {
+                  ...prevEntry,
+                  ...nextEntryMeta,
+                },
+              };
+            });
+          }
         }
 
         const latestTree = await syncTreeState();

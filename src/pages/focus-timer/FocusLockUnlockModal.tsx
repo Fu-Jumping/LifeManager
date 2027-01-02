@@ -57,8 +57,12 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = React.useState<string | null>(null);
+  const [cooldownChallengeFailed, setCooldownChallengeFailed] = React.useState(false);
 
   const prevOpenRef = React.useRef(false);
+  const cooldownChallengeFailedRef = React.useRef(false);
+  cooldownChallengeFailedRef.current = cooldownChallengeFailed;
+  const retryCooldownRef = React.useRef<(() => void) | null>(null);
   const submittingRef = React.useRef(false);
   submittingRef.current = submitting;
   const holdStartRef = React.useRef<number | null>(null);
@@ -184,6 +188,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       setHeldMs(0);
       setErrorMessage(null);
       setNoticeMessage(null);
+      setCooldownChallengeFailed(false);
       setSubmitting(false);
       holdTriggeredRef.current = false;
       return;
@@ -206,6 +211,8 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       clearCooldownTimer();
       const cycleSeq = cooldownCycleSeqRef.current;
       setWaitedSeconds(0);
+      setCooldownChallengeFailed(false);
+      setErrorMessage(null);
 
       const startTickingFromAnchor = () => {
         if (cycleSeq !== cooldownCycleSeqRef.current) return;
@@ -225,7 +232,14 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
         }, COOLDOWN_TICK_MS);
       };
 
-      const challengePromise = startChallenge('cooldown_reason', () => {
+      const challengePromise = startChallenge('cooldown_reason', (challenge) => {
+        if (cycleSeq !== cooldownCycleSeqRef.current) return;
+        if (!challenge) {
+          setCooldownChallengeFailed(true);
+          setErrorMessage('未能发起解锁校验，请重试');
+          return;
+        }
+        setCooldownChallengeFailed(false);
         startTickingFromAnchor();
       });
       if (!challengePromise) {
@@ -233,10 +247,11 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
       }
     };
 
+    retryCooldownRef.current = launchCooldownCycle;
     launchCooldownCycle();
 
     const resetCooldownOnFocusLoss = () => {
-      if (submittingRef.current) return;
+      if (submittingRef.current || cooldownChallengeFailedRef.current) return;
       setNoticeMessage('检测到切换窗口，冷静倒计时已重置');
       launchCooldownCycle();
     };
@@ -255,6 +270,7 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      retryCooldownRef.current = null;
       clearCooldownTimer();
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -398,8 +414,14 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
     setNoticeMessage(null);
 
     // TM-08: 长按模式以 beginUnlockChallenge IPC 返回时刻作为单调时钟基准，避免异步延迟引发提前提交被拒
-    const challengePromise = startChallenge('hold_5s', () => {
+    const challengePromise = startChallenge('hold_5s', (challenge) => {
       if (attemptSeq !== holdAttemptSeqRef.current || holdTriggeredRef.current) return;
+      if (!challenge) {
+        clearHoldTimer();
+        setHeldMs(0);
+        setErrorMessage('未能发起长按解锁校验，请重试');
+        return;
+      }
       holdStartRef.current = getMonotonicMs();
     });
     if (!challengePromise) {
@@ -532,6 +554,21 @@ export const FocusLockUnlockModal: React.FC<FocusLockUnlockModalProps> = ({
                 onChange={(event) => setReason(event.target.value)}
               />
             </div>
+
+            {cooldownChallengeFailed ? (
+              <div className="focus-unlock-modal__actions">
+                <DSButton
+                  intent="themed"
+                  mode="outlined"
+                  size="sm"
+                  icon="refresh"
+                  data-testid="focus-unlock-cooldown-retry"
+                  onClick={() => retryCooldownRef.current?.()}
+                >
+                  重试发起校验
+                </DSButton>
+              </div>
+            ) : null}
 
             <div className="focus-unlock-modal__actions">
               <DSButton

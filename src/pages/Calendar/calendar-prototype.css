@@ -2839,7 +2839,7 @@ button.cal-prop:disabled {
   }
 }
 
-@container cal-stage (inline-size < 680px) {
+@container cal-stage (inline-size < 780px) {
   #page-calendar .cal-topbar {
     flex-wrap: wrap;
     gap: 6px 8px;

@@ -12,6 +12,7 @@ import {
 } from './summary-export/ExportPosterShell';
 import { ExportMarkdownContent } from './summary-export/ExportMarkdownContent';
 import {
+  computeInclusiveDayCount,
   formatExportDurationPlain,
   formatExportIsoWeekBadge,
   formatExportYearHeader,
@@ -141,16 +142,24 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
     [tagDistribution],
   );
 
-  const dayCount = Math.max(1, dailyFocus.length || 7);
+  const calendarDayCount = isValidCalendarDate(startDate) && isValidCalendarDate(endDate)
+    ? computeInclusiveDayCount(startDate, endDate)
+    : 0;
+  const dayCount = Math.max(1, calendarDayCount || dailyFocus.length || 7);
   const elapsedDays = stats.elapsedDays !== undefined && stats.elapsedDays >= 0 && stats.elapsedDays < dayCount
     ? stats.elapsedDays
     : undefined;
-  const hasDailyMatrix = habits.some(
-    (h) =>
-      (Array.isArray(h.dailyStates) && h.dailyStates.length > 0)
-      || (Array.isArray(h.dayStates) && h.dayStates.length > 0)
-      || (Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0),
-  );
+  const hasDailyMatrix =
+    dayCount <= 14
+    && dailyFocus.length > 0
+    && dailyFocus.length <= 14
+    && habits.some(
+      (h) =>
+        (Array.isArray(h.dailyStates) && h.dailyStates.length > 0)
+        || (Array.isArray(h.dayStates) && h.dayStates.length > 0)
+        || (Array.isArray(h.dailyChecks) && h.dailyChecks.length > 0),
+    );
+  const isCompactHabitMatrix = hasDailyMatrix && dailyFocus.length > 10;
   const hasReview = Boolean(reviewContent.trim() || nextWeekPlan.trim());
 
   const effectiveProgressDate = useMemo(() => {
@@ -330,7 +339,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
             </span>
           </div>
           {hasDailyMatrix ? (
-            <table className="lm-export-habit-matrix">
+            <table className={`lm-export-habit-matrix${isCompactHabitMatrix ? ' lm-export-habit-matrix--compact' : ''}`}>
               <thead>
                 <tr>
                   <th>习惯名称</th>
@@ -351,6 +360,7 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                       if (state === 'done' || state === 'missed' || state === 'not_due') {
                         return state;
                       }
+                      return 'not_due';
                     }
                     return h.dailyChecks?.[idx] ? 'done' : 'missed';
                   });
@@ -371,7 +381,11 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
                             aria-label={state === 'done' ? '已打卡' : state === 'not_due' ? '未到期' : '未打卡'}
                           >
                             {state === 'done' ? (
-                              <ExportCheckmarkSvg color={palette.onAccent} size={14} strokeWidth={3.2} />
+                              <ExportCheckmarkSvg
+                                color={palette.onAccent}
+                                size={isCompactHabitMatrix ? 12 : 14}
+                                strokeWidth={3.2}
+                              />
                             ) : state === 'not_due' ? (
                               <span className="lm-export-matrix-cell__not-due-dot" aria-hidden="true" />
                             ) : null}
@@ -391,16 +405,19 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           ) : (
             <div className="lm-export-monthly-habits-grid">
               {habits.map((h) => {
-                const denominator = typeof h.dueDays === 'number' ? h.dueDays : (elapsedDays ?? dayCount);
+                const completedDays = Number.isFinite(h.completedDays) ? h.completedDays : 0;
+                const denominator = typeof h.dueDays === 'number' && Number.isFinite(h.dueDays)
+                  ? h.dueDays
+                  : (elapsedDays ?? dayCount);
                 const hasDueDays = denominator > 0;
                 const pct = hasDueDays
-                  ? Math.max(0, Math.min(100, Math.round((h.completedDays / denominator) * 100)))
+                  ? Math.max(0, Math.min(100, Math.round((completedDays / denominator) * 100)))
                   : 0;
                 return (
                   <div className="lm-export-monthly-habit-item" key={h.id}>
                     <div className="lm-export-monthly-habit-item__top">
                       <strong>{h.title}</strong>
-                      <span>{hasDueDays ? `${h.completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
+                      <span>{hasDueDays ? `${completedDays} / ${denominator} 天 · ${pct}%` : '无到期日'}</span>
                     </div>
                     <div className="lm-export-progress-track">
                       <div className="lm-export-progress-fill" style={{ width: `${pct}%` }} />
@@ -424,7 +441,8 @@ const WeeklySummaryExport: React.FC<WeeklySummaryExportProps> = ({
           </div>
           <div className="lm-export-projects-grid">
             {resolvedProjects.map(({ task, status, metrics }) => {
-              const pct = Math.max(0, Math.min(100, Math.round(metrics.percent)));
+              const safePercent = Number.isFinite(metrics.percent) ? metrics.percent : 0;
+              const pct = Math.max(0, Math.min(100, Math.round(safePercent)));
               const isCompleted = status === 'completed';
               const dateSummary = getProjectDateSummary(task, effectiveProgressDate, dayStartHour);
               return (

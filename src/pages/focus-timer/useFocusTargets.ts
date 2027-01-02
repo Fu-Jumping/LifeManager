@@ -230,13 +230,19 @@ export const useFocusTargets = ({
         }
       }
       if (key === 'settings') {
-        const nextSettings =
-          value && typeof value === 'object'
-            ? (value as AppSettings)
-            : mergeSettings();
-        settingsSeqRef.current += 1;
-        setDayStartHour(nextSettings.schedule?.dayStartHour ?? 0);
-        setStartOfWeek(nextSettings.schedule?.startOfWeek === 0 ? 0 : 1);
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const nextSettings = value as AppSettings;
+          settingsSeqRef.current += 1;
+          setDayStartHour(nextSettings.schedule?.dayStartHour ?? 0);
+          setStartOfWeek(nextSettings.schedule?.startOfWeek === 0 ? 0 : 1);
+        } else if (value === undefined) {
+          const defaults = mergeSettings();
+          settingsSeqRef.current += 1;
+          setDayStartHour(defaults.schedule?.dayStartHour ?? 0);
+          setStartOfWeek(defaults.schedule?.startOfWeek === 0 ? 0 : 1);
+        } else {
+          void refreshTargets();
+        }
       }
     };
 
@@ -312,6 +318,8 @@ export const useFocusTargets = ({
       date: resolvedDate,
       value,
     });
+    if (!mountedRef.current) return;
+    habitRecordsSeqRef.current += 1;
     habitRecordsRef.current = result.records;
     setHabitRecords(result.records);
   }, [resolvedDate]);
@@ -330,23 +338,28 @@ export const useFocusTargets = ({
             date: resolvedDate,
             status: nextStatus,
           });
-          if (result.tasks) {
+          if (result.tasks && mountedRef.current) {
+            tasksSeqRef.current += 1;
             setTasks(result.tasks);
           }
           return;
         }
 
         const result = await setTaskCompleted(task.id, !taskView.completed);
+        if (!mountedRef.current) return;
         if (!result.task) {
           await refreshTargets();
           return;
         }
         if (result.task && !result.task.occurrenceMeta) {
+          tasksSeqRef.current += 1;
           setTasks((previous) => previous.map((item) => (item.id === result.task?.id ? result.task : item)));
         }
       } catch (error) {
         console.error('Failed to update focus task status:', error);
-        onErrorRef.current?.(toAppUserFriendlyError(error, '更新任务状态失败，请重试'));
+        if (mountedRef.current) {
+          onErrorRef.current?.(toAppUserFriendlyError(error, '更新任务状态失败，请重试'));
+        }
       } finally {
         pendingTaskIdsRef.current.delete(task.id);
       }
@@ -361,7 +374,9 @@ export const useFocusTargets = ({
         await persistHabitValue(habitView, nextValue);
       } catch (error) {
         console.error('Failed to toggle focus habit:', error);
-        onErrorRef.current?.(toAppUserFriendlyError(error, '更新习惯打卡失败，请重试'));
+        if (mountedRef.current) {
+          onErrorRef.current?.(toAppUserFriendlyError(error, '更新习惯打卡失败，请重试'));
+        }
       } finally {
         pendingBooleanHabitIdsRef.current.delete(habitView.id);
       }
@@ -374,6 +389,7 @@ export const useFocusTargets = ({
         pendingKey,
         (pendingHabitIncrementCountRef.current.get(pendingKey) ?? 0) + 1,
       );
+      habitRecordsSeqRef.current += 1;
       setHabitRecords((prev) => {
         const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
         const optimisticValue = (existing?.value ?? habitView.currentValue) + 1;
@@ -408,10 +424,13 @@ export const useFocusTargets = ({
         );
         if (remainingPending === 0) {
           pendingHabitIncrementCountRef.current.delete(pendingKey);
+          if (!mountedRef.current) return;
+          habitRecordsSeqRef.current += 1;
           habitRecordsRef.current = result.records;
           setHabitRecords(result.records);
         } else {
           pendingHabitIncrementCountRef.current.set(pendingKey, remainingPending);
+          if (!mountedRef.current) return;
           const merged = (() => {
             const existing = findActiveHabitRecord(result.records, habitView.id, resolvedDate);
             const mergedValue = (existing?.value ?? habitView.currentValue) + remainingPending;
@@ -434,6 +453,7 @@ export const useFocusTargets = ({
                   },
                 ];
           })();
+          habitRecordsSeqRef.current += 1;
           habitRecordsRef.current = merged;
           setHabitRecords(merged);
         }
@@ -447,27 +467,30 @@ export const useFocusTargets = ({
         } else {
           pendingHabitIncrementCountRef.current.set(pendingKey, remainingPending);
         }
-        setHabitRecords((prev) => {
-          const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
-          if (!existing) {
-            return prev;
+        if (mountedRef.current) {
+          habitRecordsSeqRef.current += 1;
+          setHabitRecords((prev) => {
+            const existing = findActiveHabitRecord(prev, habitView.id, resolvedDate);
+            if (!existing) {
+              return prev;
+            }
+            const revertedValue = Math.max(0, existing.value - 1);
+            const next = existing.id === optimisticId && revertedValue === 0
+              ? prev.filter((item) => item.id !== optimisticId)
+              : prev.map((item) =>
+                  item.id === existing.id
+                    ? { ...item, value: revertedValue, completed: revertedValue >= goal }
+                    : item,
+                );
+            habitRecordsRef.current = next;
+            return next;
+          });
+          if (remainingPending === 0) {
+            void refreshTargets();
           }
-          const revertedValue = Math.max(0, existing.value - 1);
-          const next = existing.id === optimisticId && revertedValue === 0
-            ? prev.filter((item) => item.id !== optimisticId)
-            : prev.map((item) =>
-                item.id === existing.id
-                  ? { ...item, value: revertedValue, completed: revertedValue >= goal }
-                  : item,
-              );
-          habitRecordsRef.current = next;
-          return next;
-        });
-        if (remainingPending === 0) {
-          void refreshTargets();
+          onErrorRef.current?.(toAppUserFriendlyError(error, '习惯打卡累加失败，请重试'));
         }
         console.error('Failed to increment focus habit:', error);
-        onErrorRef.current?.(toAppUserFriendlyError(error, '习惯打卡累加失败，请重试'));
       }
     },
     startHabitFocus: (habitView) => requestStartSelection(selectionFromHabit(habitView.sourceHabit)),
@@ -507,6 +530,10 @@ export const useFocusTargets = ({
     if (rawInitialTask || pendingTaskId) {
       const parsedTask = parseStoredJson<Task>(rawInitialTask);
       const targetTaskId = pendingTaskId || parsedTask?.id || (rawInitialTask && !rawInitialTask.trim().startsWith('{') ? rawInitialTask : null);
+      const taskMap = new Map(tasks.map((item) => [item.id, item]));
+      const resolvedTargetTaskId = targetTaskId ? resolveFocusTaskTargetId(targetTaskId, taskMap) : null;
+      const dbTargetTask = resolvedTargetTaskId ? taskMap.get(resolvedTargetTaskId) : undefined;
+      const isTaskInactiveInDb = Boolean(dbTargetTask && (dbTargetTask.deletedAt || dbTargetTask.archived));
       const matchedTask = (
         (targetTaskId
           ? todayTasks.find((item) => item.id === targetTaskId || item.sourceTask.id === targetTaskId)?.sourceTask
@@ -514,12 +541,14 @@ export const useFocusTargets = ({
         ?? (targetTaskId
           ? tasks.find((item) => !item.deletedAt && !item.archived && item.id === targetTaskId)
           : undefined)
-        ?? (parsedTask && !parsedTask.deletedAt && !parsedTask.archived ? parsedTask : undefined)
+        ?? (!isTaskInactiveInDb && parsedTask && !parsedTask.deletedAt && !parsedTask.archived ? parsedTask : undefined)
       );
 
       safeStorageRemoveItem('focus_initial_task');
       safeStorageRemoveItem('pendingFocusTaskId');
       if (matchedTask) {
+        safeStorageRemoveItem('focus_initial_habit');
+        safeStorageRemoveItem('pendingFocusHabitId');
         requestStartSelection(selectionFromTask(matchedTask));
         return;
       }
@@ -530,6 +559,8 @@ export const useFocusTargets = ({
     if (rawInitialHabit || pendingHabitId) {
       const parsedHabit = parseStoredJson<Habit>(rawInitialHabit);
       const targetHabitId = pendingHabitId || parsedHabit?.id || (rawInitialHabit && !rawInitialHabit.trim().startsWith('{') ? rawInitialHabit : null);
+      const dbTargetHabit = targetHabitId ? habits.find((item) => item.id === targetHabitId) : undefined;
+      const isHabitInactiveInDb = Boolean(dbTargetHabit && !isActiveHabit(dbTargetHabit));
       const matchedHabit = (
         (targetHabitId
           ? todayHabits.find((item) => item.id === targetHabitId)?.sourceHabit
@@ -537,7 +568,7 @@ export const useFocusTargets = ({
         ?? (targetHabitId
           ? habits.find((item) => isActiveHabit(item) && item.id === targetHabitId)
           : undefined)
-        ?? (parsedHabit && isActiveHabit(parsedHabit) ? parsedHabit : undefined)
+        ?? (!isHabitInactiveInDb && parsedHabit && isActiveHabit(parsedHabit) ? parsedHabit : undefined)
       );
 
       safeStorageRemoveItem('focus_initial_habit');

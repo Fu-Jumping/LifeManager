@@ -19,6 +19,49 @@ const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const canonicalizePercentHex = (value: string): string =>
   value.replace(/%[0-9a-fA-F]{2}/g, (match) => match.toUpperCase());
 
+const decodeEncodedPathSeparatorsAndDots = (rawPathname: string): string => {
+  let value = rawPathname;
+  for (let i = 0; i < 64; i += 1) {
+    const next = value
+      .replace(/%25(?=(?:25)*(?:2e|2f|5c))/gi, '%')
+      .replace(/%2f/gi, '/')
+      .replace(/%5c/gi, '/')
+      .replace(/%2e/gi, '.');
+    if (next === value) {
+      break;
+    }
+    value = next;
+  }
+  return value;
+};
+
+const normalizePathnameForMatch = (rawPathname: string): string => {
+  const decoded = decodeEncodedPathSeparatorsAndDots(rawPathname);
+  const collapsed = canonicalizePercentHex(decoded).replace(/\/{2,}/g, '/');
+  const segments = collapsed.split('/');
+  const resolved: string[] = [];
+  for (const segment of segments) {
+    if (!segment || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      resolved.pop();
+      continue;
+    }
+    resolved.push(segment);
+  }
+  return resolved.length > 0 ? `/${resolved.join('/')}` : '/';
+};
+
+const hasEncodedTraversalOrSlash = (rawPathname: string): boolean => {
+  const decoded = decodeEncodedPathSeparatorsAndDots(rawPathname);
+  return (
+    /%(?:2f|5c)/i.test(rawPathname)
+    || /%25(?:25)*(?:2e|2f|5c)/i.test(rawPathname)
+    || (/%2e/i.test(rawPathname) && /(?:^|\/)\.\.(?:\/|$)/.test(decoded))
+  );
+};
+
 const stripTrailingRootDot = (hostname: string): string => {
   const lower = hostname.toLowerCase();
   if (lower.endsWith('.') && !lower.endsWith('..') && !lower.startsWith('[')) {
@@ -72,7 +115,7 @@ export const parseSitePattern = (rawPattern: string): ParsedSitePattern | null =
   // WHATWG URL 会剥离 https 默认端口 443，显式回填以避免 example.com:443 退化为全端口通配
   const port = parsed.port || extractExplicitPort(normalized);
   const query = canonicalizePercentHex(parsed.search === '?' ? '' : parsed.search);
-  const rawPathname = canonicalizePercentHex(parsed.pathname);
+  const rawPathname = normalizePathnameForMatch(parsed.pathname);
   const strippedPath = rawPathname.replace(/\/+$/, '');
   const pathPrefix = query ? (strippedPath || '/') : strippedPath;
 
@@ -103,7 +146,7 @@ const matchesPathAndQuery = (
   rulePathPrefix: string,
   ruleQuery: string,
 ): boolean => {
-  const cleanTargetPath = canonicalizePercentHex(parsedUrl.pathname).replace(/\/+$/, '') || '/';
+  const cleanTargetPath = normalizePathnameForMatch(parsedUrl.pathname).replace(/\/+$/, '') || '/';
 
   if (ruleQuery) {
     const cleanRulePath = rulePathPrefix.replace(/\/+$/, '') || '/';
@@ -210,7 +253,10 @@ export const evaluateFocusLockUrl = (
   const enabledExceptions = settings.siteAllowExceptions.filter(
     (rule) => rule.enabled && parseSitePattern(rule.pattern) !== null,
   );
-  const matchedException = enabledExceptions.find((rule) => doesUrlMatchSiteRule(rawUrl, rule.pattern));
+  const allowExceptionBlockedByEncoding = hasEncodedTraversalOrSlash(parsedUrl.pathname);
+  const matchedException = allowExceptionBlockedByEncoding
+    ? undefined
+    : enabledExceptions.find((rule) => doesUrlMatchSiteRule(rawUrl, rule.pattern));
   if (matchedException) {
     return { blocked: false, matchedException };
   }

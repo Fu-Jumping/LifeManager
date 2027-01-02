@@ -16,6 +16,7 @@ import { ExportCancelledError } from './utils/exportCapture';
 const ANCHOR_DATE = '2026-12-26';
 const ANCHOR_MONTH_START = '2026-12-01';
 const ANCHOR_MONTH_END = '2026-12-31';
+let mockLogicalToday = ANCHOR_DATE;
 
 const mockGetDB = vi.fn<() => Promise<DBData>>();
 const mockEnsureLocalMediaAuthorized = vi.fn();
@@ -35,7 +36,7 @@ vi.mock('./services/db', () => ({
 }));
 
 vi.mock('./hooks/useLogicalToday', () => ({
-  useLogicalToday: () => ANCHOR_DATE,
+  useLogicalToday: () => mockLogicalToday,
 }));
 
 vi.mock('./context/ThemeContext', () => ({
@@ -157,6 +158,7 @@ const makeHabit = (overrides: Partial<Habit> = {}): Habit => ({
 
 describe('Wave 2 Batch 2E — Statistics Analytics Acceptance/Regression', () => {
   beforeEach(() => {
+    mockLogicalToday = ANCHOR_DATE;
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-26T12:00:00'));
     vi.clearAllMocks();
@@ -511,13 +513,10 @@ describe('Wave 2 Batch 2E — Statistics Analytics Acceptance/Regression', () =>
         expect(screen.getByTestId('statistics-export-button')).toBeInTheDocument();
       });
 
-      // Switch to month view (2026-12-01..2026-12-31, exported on Dec 26? Wait: month restriction allows last 3 days of month?
-      // Dec has 31 days; 31 - 2 = 29, so Dec 26 would be restricted unless we set fake timer to Dec 29 OR select previous month.
-      // Let's switch to range/year or use fake timer or test custom range! Wait: let's click month tab after setting system time to 2026-12-30?
-      // Wait: if logicalToday is mocked to '2026-12-26', Statistics/index.tsx line 284 passes `now: dayjs()`.
-      // Let's use custom range 2026-12-25..2026-12-30 via month tab? No, let's set fake timer to 2026-12-30 or test custom!
-      // Wait: if system time is 2026-12-30, `resolveStatisticsExportTarget` for `month` allows Dec 29-31, while `logicalToday` is still ANCHOR_DATE='2026-12-26'!
-      vi.setSystemTime(new Date('2026-12-30T10:00:00Z'));
+      // Monthly export is allowed only on the last 3 days of the month (Dec 29-31 for Dec 2026).
+      // Align both the mocked logicalToday and system clock to local Dec 29 so Dec 30 stays strictly future under a single clock.
+      mockLogicalToday = '2026-12-29';
+      vi.setSystemTime(new Date(2026, 11, 29, 12, 0, 0));
       try {
         fireEvent.click(document.querySelector('[data-stat-range="month"]') as HTMLElement);
         fireEvent.click(screen.getByTestId('statistics-export-button'));
@@ -542,14 +541,15 @@ describe('Wave 2 Batch 2E — Statistics Analytics Acceptance/Regression', () =>
         expect(props.stats.totalFocus).toBe(30); // excludes f-future (60)
         expect(props.sleepStats).toBeUndefined(); // excludes s-fut
         expect(props.dietStats).toBeUndefined(); // excludes w-fut & d-fut (DC-08: empty diet hides module)
-        // Dec 30 future habit record must be excluded from monthly completedDays & dueDays
+        // Dec 30 future habit record must be excluded from monthly completedDays & dueDays (Dec 1..Dec 29)
         expect(props.habits[0].completedDays).toBe(1);
-        expect(props.habits[0].dueDays).toBe(26);
+        expect(props.habits[0].dueDays).toBe(29);
         // Day-progress time project uses progressRecords (1 on Dec 26, 0 on Dec 30) instead of focusLogs (30)
         const dayProjExport = props.progressTasks.find((t) => t.id === 'proj-day');
         expect(dayProjExport?.trend[25]).toBe(1);
         expect(dayProjExport?.trend[29]).toBe(0);
       } finally {
+        mockLogicalToday = ANCHOR_DATE;
         vi.useRealTimers();
       }
     });

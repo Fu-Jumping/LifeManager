@@ -169,6 +169,10 @@ html[data-color-mode='dark'] .health-shell {
   background: var(--h-bg);
 }
 
+.health-workbench:has(> .health-rail[hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .health-rail {
   inline-size: 248px;
   min-block-size: 0;
@@ -1306,27 +1310,6 @@ select.chip:focus {
   cursor: not-allowed;
 }
 
-/* 餐后感受摘要（原型 14472-14490） */
-.diet-digest {
-  margin-block-start: 6px;
-  padding-block-start: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.diet-digest__head {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--h-text-3);
-}
-
-.diet-digest__summary {
-  font-size: 12.5px;
-  color: var(--h-text-2);
-  line-height: 1.5;
-}
-
 /* 常吃管理浮层内容（原型 14492-14569 + 14599-14673；浮层壳由 AntD Popover paper-floating 提供）。
    浮层经 portal 渲染在 .health-shell 外，别名变量需在浮层宿主上重复定义。 */
 .fav-manage-popover {
@@ -2431,14 +2414,18 @@ select.chip:focus {
   z-index: 40;
   display: flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: 10px;
+  max-inline-size: calc(100% - 24px);
   padding: 8px 15px;
   border-radius: 999px;
   background: var(--lm-toast-bg);
   border: 1px solid var(--lm-toast-border);
   color: var(--lm-toast-text);
   font-size: 12px;
-  white-space: nowrap;
+  white-space: normal;
+  text-align: center;
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 10px);

@@ -36,6 +36,7 @@ import {
   isAnyCollectionLockActive,
 } from '../utils/commandQueue';
 import { showGlobalToast } from './globalToast';
+import { clearAuthorizedLocalMediaCache } from './mediaAuthorization';
 
 export {
   DB_UPDATED_EVENT,
@@ -95,6 +96,7 @@ const isExternalWriteLeaseOrBackupBlockedError = (error: unknown): boolean => {
 
 let pendingDBCleanupWarnings: string[] = [];
 let verifiedCleanKey: string | null = null;
+let dbObservedEpoch = 0;
 let lastObservedCollections: Partial<DBData> = {};
 let lastObservedGenerations: Partial<Record<keyof DBData, number>> = {};
 
@@ -144,6 +146,7 @@ const recordObservedCollections = (
 };
 
 const recordObservedCollection = <K extends keyof DBData>(key: K, value: DBData[K]): void => {
+  delete (lastObservedGenerations as Record<string, unknown>)[key];
   if (value === undefined) {
     delete (lastObservedCollections as Record<string, unknown>)[key];
     return;
@@ -154,9 +157,10 @@ const recordObservedCollection = <K extends keyof DBData>(key: K, value: DBData[
 if (typeof window !== 'undefined') {
   window.addEventListener(DB_UPDATED_EVENT, (event: Event) => {
     verifiedCleanKey = null;
-    const detail = (event as CustomEvent<{ key?: keyof DBData; value?: unknown }> | undefined)?.detail;
-    if (detail?.key) {
-      recordObservedCollection(detail.key, detail.value as DBData[typeof detail.key]);
+    dbObservedEpoch += 1;
+    const detail = (event as CustomEvent<{ key?: string; value?: unknown }> | undefined)?.detail;
+    if (detail?.key && detail.key !== 'all') {
+      recordObservedCollection(detail.key as keyof DBData, detail.value as DBData[keyof DBData]);
     }
   });
 }
@@ -395,15 +399,15 @@ export const getDB = async (): Promise<DBData> => {
     && typeof window.electronAPI?.dbGetGenerations === 'function'
       ? window.electronAPI.dbGetGenerations
       : undefined;
+  const observedEpochAtReadStart = dbObservedEpoch;
   if (visualFixtureDb) {
     rawData = visualFixtureDb;
   } else {
-    const [rawSnapshot, fetchedGenSnap] = await Promise.all([
-      readRawDbSnapshot(),
-      dbGetGenerationsFn
-        ? Promise.resolve().then(() => dbGetGenerationsFn()).catch(() => undefined)
-        : Promise.resolve(undefined),
-    ]);
+    // G2-R-01/02: 先取版本号再读快照，防止持有 N 代旧数据配 N+1 代版本号绕过冲突检查。
+    const fetchedGenSnap = dbGetGenerationsFn
+      ? await Promise.resolve().then(() => dbGetGenerationsFn()).catch(() => undefined)
+      : undefined;
+    const rawSnapshot = await readRawDbSnapshot();
     genSnap = fetchedGenSnap;
     if (rawSnapshot && typeof rawSnapshot === 'object' && !Array.isArray(rawSnapshot)) {
       rawData = rawSnapshot;
@@ -533,12 +537,11 @@ export const getDB = async (): Promise<DBData> => {
 
       for (let attempt = 0; attempt < 2; attempt += 1) {
         invalidateRawDbSnapshot();
-        const [freshRaw, genSnap] = await Promise.all([
-          window.electronAPI.dbRead(),
-          window.electronAPI.dbGetGenerations
-            ? Promise.resolve().then(() => window.electronAPI.dbGetGenerations?.()).catch(() => undefined)
-            : Promise.resolve(undefined),
-        ]);
+        // G2-R-01: 先读版本号再读快照，确保并发写入只会触发安全冲突重试而非静默覆盖。
+        const genSnap = window.electronAPI.dbGetGenerations
+          ? await Promise.resolve().then(() => window.electronAPI.dbGetGenerations?.()).catch(() => undefined)
+          : undefined;
+        const freshRaw = await window.electronAPI.dbRead();
         if (!freshRaw || typeof freshRaw !== 'object') {
           return undefined;
         }
@@ -882,11 +885,16 @@ export const getDB = async (): Promise<DBData> => {
     }
   }
 
-  if (!anyMigrationChanged && currentCleanKey !== null) {
+  if (!anyMigrationChanged && currentCleanKey !== null && dbObservedEpoch === observedEpochAtReadStart) {
     verifiedCleanKey = currentCleanKey;
   }
 
-  recordObservedCollections(data);
+  recordObservedCollections(
+    data,
+    !anyMigrationChanged && dbObservedEpoch === observedEpochAtReadStart
+      ? genSnap?.collectionGenerations
+      : undefined,
+  );
   return data;
 };
 
@@ -923,6 +931,7 @@ export const writeDB = async (
 
   const previousObserved = { ...lastObservedCollections };
   verifiedCleanKey = null;
+  dbObservedEpoch += 1;
   invalidateRawDbSnapshot();
   let result: DBData;
   try {
@@ -935,6 +944,7 @@ export const writeDB = async (
 
   const explicitKeys = new Set(Object.keys(patch) as Array<keyof DBData>);
   for (const key of explicitKeys) {
+    delete (lastObservedGenerations as Record<string, unknown>)[key];
     const hasReturnedValue =
       result
       && typeof result === 'object'
@@ -969,6 +979,8 @@ export const updateDB = async (
   if (window.electronAPI?.dbUpdate) {
     const previousObserved = { ...lastObservedCollections };
     verifiedCleanKey = null;
+    dbObservedEpoch += 1;
+    delete (lastObservedGenerations as Record<string, unknown>)[key];
     invalidateRawDbSnapshot();
     const dbUpdateOptions: DBUpdateOptions | undefined =
       options?.expectedGeneration !== undefined || options?.conflictMode !== undefined
@@ -1016,7 +1028,9 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
   }
 
   verifiedCleanKey = null;
+  dbObservedEpoch += 1;
   lastObservedCollections = {};
+  lastObservedGenerations = {};
   invalidateRawDbSnapshot();
   let rawResult: DBData;
   try {
@@ -1024,6 +1038,7 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
   } finally {
     invalidateRawDbSnapshot();
   }
+  clearAuthorizedLocalMediaCache();
   const result = extractAndRecordCleanupWarnings(rawResult);
   recordObservedCollections(result);
   dispatchAllDBUpdated(result);
@@ -1035,7 +1050,9 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
 
   const keepSettings = opts?.keepSettings !== false;
   verifiedCleanKey = null;
+  dbObservedEpoch += 1;
   lastObservedCollections = {};
+  lastObservedGenerations = {};
 
   if (window.electronAPI?.dbClearAll) {
     invalidateRawDbSnapshot();
@@ -1045,6 +1062,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     } finally {
       invalidateRawDbSnapshot();
     }
+    clearAuthorizedLocalMediaCache();
     const result = extractAndRecordCleanupWarnings(rawResult);
     const dispatchedResult =
       !keepSettings && !Object.prototype.hasOwnProperty.call(result, 'settings')
@@ -1054,6 +1072,8 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     dispatchAllDBUpdated(dispatchedResult);
     return result;
   }
+
+  clearAuthorizedLocalMediaCache();
 
   const empty: DBData = {
     tasks: [],

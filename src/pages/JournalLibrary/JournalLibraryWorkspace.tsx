@@ -174,6 +174,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     fileContent,
     isLoading,
     saveState,
+    isExternalLeaseLocked = false,
     metaByDate = {},
     mirrorConflicts = [],
     lastMirrorConflict = null,
@@ -814,7 +815,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
-        URL.revokeObjectURL(url);
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         messageApi.success('已导出 Markdown 文件');
       })();
     },
@@ -945,7 +946,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       messageApi.success('已导出 Markdown 文件');
       return;
     }
@@ -1229,6 +1230,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       id="page-notes"
       data-testid="notes-figma-scene"
       data-paper-scene="journals"
+      data-external-lease-locked={isExternalLeaseLocked ? 'true' : undefined}
       style={{ height: '100%', overflow: 'hidden' }}
     >
       <div className="wb-workbench notes-workbench" data-testid="journal-library-workbench" data-outline-open={showOutlineRail ? 'true' : 'false'}>
@@ -1270,7 +1272,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 className="notes-journal-today-btn"
                 id="notes-new-btn"
                 loading={isTodayActionPending || isCreatingTodayJournal}
-                disabled={isTodayActionPending || isCreatingTodayJournal}
+                disabled={isTodayActionPending || isCreatingTodayJournal || (isExternalLeaseLocked && !hasTodayJournal)}
                 icon={<FigmaIcon name="book" size={13} className="i" />}
                 onClick={() => void handleOpenToday()}
               >
@@ -1357,14 +1359,18 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
               <div className="notes-rail-empty">
                 <span>
                   {isSearchMode
-                    ? (searchState === 'error' ? '搜索日记失败' : '没有找到匹配的日记')
+                    ? (searchState === 'loading'
+                      ? '正在搜索日记…'
+                      : (searchState === 'error' ? '搜索日记失败' : '没有找到匹配的日记'))
                     : activeMoodFilter !== 'all'
                       ? `没有「${activeMoodFilter}」心情的日记`
                       : '还没有可查看的日记'}
                 </span>
                 {isSearchMode ? (
                   <span className="notes-rail-empty__hint">
-                    {searchState === 'error' ? '搜索服务暂时不可用，请稍后重试' : '试试更换关键词或清空筛选条件'}
+                    {searchState === 'loading'
+                      ? '正在检索标题与正文，请稍候'
+                      : (searchState === 'error' ? '搜索服务暂时不可用，请稍后重试' : '试试更换关键词或清空筛选条件')}
                   </span>
                 ) : activeMoodFilter !== 'all' ? (
                   <span className="notes-rail-empty__hint">试试切换其他心情或恢复全部显示</span>
@@ -1419,6 +1425,31 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         <div
           className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}${activeFile && showConflictBanner ? ' has-missing-target-banner' : ''}`}
           id="notes-center-stage"
+          aria-readonly={isExternalLeaseLocked ? 'true' : undefined}
+          onBeforeInputCapture={(event) => {
+            if (isExternalLeaseLocked) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onPasteCapture={(event) => {
+            if (isExternalLeaseLocked) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onCutCapture={(event) => {
+            if (isExternalLeaseLocked) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onDropCapture={(event) => {
+            if (isExternalLeaseLocked) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
         >
           {activeFile ? (
             <>
@@ -1579,7 +1610,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   requireRootDir
                   uploadImageMode="journal"
                   relativePath={activeRelativePath}
+                  readOnly={isExternalLeaseLocked}
                   onChange={(markdown) => {
+                    if (isExternalLeaseLocked) {
+                      return;
+                    }
                     const hadText = fileContent.trim().length > 0;
                     const isNowEmpty = markdown.trim().length === 0;
                     if (!isNowEmpty) {

@@ -1728,8 +1728,11 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       if (!detail?.key || detail.key === 'reflectionLetters' || detail.key === 'all') {
         refreshLetters();
       }
-      if (detail?.key === 'all' && !lc.syncTriggeredThisTurn && !isTurnBusy()) {
-        void syncCurrentSurfaceSession();
+      if (detail?.key === 'all') {
+        sessionApprovalDraftCache.clear();
+        if (!lc.syncTriggeredThisTurn && !isTurnBusy()) {
+          void syncCurrentSurfaceSession();
+        }
       }
     };
     const handleSurfaceSync = () => {
@@ -2529,25 +2532,29 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       let restoredPersistedExecutions: AIActionExecution[] | undefined;
       let restoredAllExecutionsLoaded: boolean | undefined;
       if (latestRef.current.state.incognito) {
-        latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
-        lc.preIncognitoSession = null;
-        lc.preIncognitoExplicitNewId = null;
         if (lc.preIncognitoPersistedExecutions) {
           restoredPersistedExecutions = lc.preIncognitoPersistedExecutions;
           restoredAllExecutionsLoaded = lc.preIncognitoAllExecutionsLoaded;
-          lc.preIncognitoPersistedExecutions = null;
-          lc.preIncognitoAllExecutionsLoaded = false;
         } else {
           let loaded = false;
-          restoredPersistedExecutions = await aiChatRepository.readAllExecutions().then(
-            (rows) => {
+          const rows = await aiChatRepository.readAllExecutions().then(
+            (res) => {
               loaded = true;
-              return rows;
+              return res;
             },
             () => [] as AIActionExecution[],
           );
+          if (seq !== lc.sessionLoadSeq || isTurnBusy() || !lc.mounted) {
+            return false;
+          }
+          restoredPersistedExecutions = rows;
           restoredAllExecutionsLoaded = loaded;
         }
+        latestRef.current.options.bridgeCallbacksRef?.current?.cleanupIncognitoPendingRuns();
+        lc.preIncognitoSession = null;
+        lc.preIncognitoExplicitNewId = null;
+        lc.preIncognitoPersistedExecutions = null;
+        lc.preIncognitoAllExecutionsLoaded = false;
       }
       lc.explicitNewConversationSessionId = null;
       latestRef.current.options.bridgeCallbacksRef?.current?.resetTransientState();
@@ -3324,6 +3331,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       && !lc.knownPersistedSessionIds.has(targetSessionId)
       && cur.state.messages.length === 0;
 
+    const prevHasExplicitSessionModel = lc.hasExplicitSessionModel;
+    const prevUserSelectedModel = lc.userSelectedModel;
     lc.hasExplicitSessionModel = true;
     lc.userSelectedModel = true;
     // STR-25: 同步刷新 latestRef，确保同一事件周期内立刻发送也能读到最新内存模型设置。
@@ -3372,8 +3381,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.pendingModelRollback = {
         sessionId: targetSessionId,
         model: cur.state.chatModel,
-        hasExplicitSessionModel: lc.hasExplicitSessionModel,
-        userSelectedModel: lc.userSelectedModel,
+        hasExplicitSessionModel: prevHasExplicitSessionModel,
+        userSelectedModel: prevUserSelectedModel,
       };
     }
     const seq = ++lc.modelSettingSeq;
@@ -3601,6 +3610,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       && !lc.knownPersistedSessionIds.has(targetSessionId)
       && cur.state.messages.length === 0;
 
+    const prevHasExplicitSessionReplyLength = lc.hasExplicitSessionReplyLength;
+    const prevUserSelectedReplyLength = lc.userSelectedReplyLength;
     lc.userSelectedReplyLength = true;
     // STR-25: 同步刷新 latestRef，确保紧随其后的发送读到最新回复长度。
     latestRef.current = {
@@ -3647,8 +3658,8 @@ export function useAIChatSessionStore(options: UseAIChatSessionStoreOptions) {
       lc.pendingReplyLengthRollback = {
         sessionId: targetSessionId,
         replyLength: cur.state.chatReplyLength,
-        hasExplicitSessionReplyLength: lc.hasExplicitSessionReplyLength,
-        userSelectedReplyLength: lc.userSelectedReplyLength,
+        hasExplicitSessionReplyLength: prevHasExplicitSessionReplyLength,
+        userSelectedReplyLength: prevUserSelectedReplyLength,
       };
     }
     const seq = ++lc.replyLengthSettingSeq;

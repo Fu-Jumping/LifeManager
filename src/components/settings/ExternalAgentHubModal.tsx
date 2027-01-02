@@ -710,6 +710,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
     if (busyActionsRef.current.has(installKey)) return;
     const api = window.electronAPI;
     if (!api?.externalAgentInstallClientConfig) {
+      setInstallPlan(null);
       setFeedback({
         type: 'error',
         text: '当前环境暂不支持一键写入配置，请改用「仅复制配置」。',
@@ -730,6 +731,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
         });
         await loadHubData({ clearErrorFeedback: false, trackRefreshBusy: false });
       } else {
+        setInstallPlan(null);
         setFeedback({
           type: 'error',
           text: toAppUserFriendlyError(result.errorMessage ?? result.message, '写入配置文件失败'),
@@ -737,6 +739,7 @@ export const ExternalAgentHubModal: React.FC<ExternalAgentHubModalProps> = ({
       }
     } catch (error) {
       if (!mountedRef.current || !openRef.current) return;
+      setInstallPlan(null);
       setFeedback({
         type: 'error',
         text: toAppUserFriendlyError(error, '写入配置文件失败'),

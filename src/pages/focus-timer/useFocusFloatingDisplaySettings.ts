@@ -41,6 +41,7 @@ export const useFocusFloatingDisplaySettings =
         () => ({ ...DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS }),
       );
     const displaySettingsRef = React.useRef(displaySettings);
+    const confirmedSettingsRef = React.useRef<FocusFloatingDisplaySettings>(displaySettings);
     const updateSequenceRef = React.useRef(0);
     const pendingUpdateRef = React.useRef<{
       sequence: number;
@@ -101,8 +102,7 @@ export const useFocusFloatingDisplaySettings =
         return;
       }
 
-      const previousSettings = displaySettingsRef.current;
-      const optimisticSettings = mergeFocusFloatingDisplaySettings(previousSettings, patch);
+      const optimisticSettings = mergeFocusFloatingDisplaySettings(displaySettingsRef.current, patch);
       const pendingUpdate = pendingUpdateRef.current;
       if (
         pendingUpdate &&
@@ -122,17 +122,19 @@ export const useFocusFloatingDisplaySettings =
 
       void api.focusFloatingUpdateDisplaySettings(patch)
         .then((settings) => {
-          if (sequence === updateSequenceRef.current) {
+          if (sequence === updateSequenceRef.current && pendingUpdateRef.current?.sequence === sequence) {
             pendingUpdateRef.current = null;
-            forgetStaleBroadcastGuard(normalizeFocusFloatingDisplaySettings(settings));
-            setDisplaySettings(settings);
+            const normalized = normalizeFocusFloatingDisplaySettings(settings);
+            confirmedSettingsRef.current = normalized;
+            forgetStaleBroadcastGuard(normalized);
+            setDisplaySettings(normalized);
           }
         })
         .catch((error) => {
           console.error('Failed to save focus floating display settings', error);
-          if (sequence === updateSequenceRef.current) {
+          if (sequence === updateSequenceRef.current && pendingUpdateRef.current?.sequence === sequence) {
             pendingUpdateRef.current = null;
-            setDisplaySettings(previousSettings);
+            setDisplaySettings(confirmedSettingsRef.current);
           }
         });
     }, [forgetStaleBroadcastGuard, rememberStaleBroadcastGuard, setDisplaySettings]);
@@ -151,6 +153,8 @@ export const useFocusFloatingDisplaySettings =
           if (isSameFloatingDisplaySettings(nextSettings, pendingUpdate.optimisticSettings)) {
             receivedLive = true;
             pendingUpdateRef.current = null;
+            updateSequenceRef.current += 1;
+            confirmedSettingsRef.current = nextSettings;
             forgetStaleBroadcastGuard(nextSettings);
             setDisplaySettings(nextSettings);
           }
@@ -162,13 +166,17 @@ export const useFocusFloatingDisplaySettings =
         }
 
         receivedLive = true;
+        updateSequenceRef.current += 1;
+        confirmedSettingsRef.current = nextSettings;
         setDisplaySettings(nextSettings);
       });
 
       void api?.focusFloatingGetDisplaySettings?.()
         .then((settings) => {
           if (!cancelled && !receivedLive && updateSequenceRef.current === initialLoadSequence) {
-            setDisplaySettings(settings);
+            const normalized = normalizeFocusFloatingDisplaySettings(settings);
+            confirmedSettingsRef.current = normalized;
+            setDisplaySettings(normalized);
           }
         })
         .catch(() => undefined);

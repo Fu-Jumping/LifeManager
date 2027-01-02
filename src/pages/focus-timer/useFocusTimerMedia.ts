@@ -139,8 +139,8 @@ export const useFocusTimerMedia = ({
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const [backgrounds, setBackgrounds] = React.useState<FocusBackgroundItem[]>(DEFAULT_BACKGROUNDS);
   const [noises, setNoises] = React.useState<FocusNoiseItem[]>(DEFAULT_NOISES);
-  const [currentBg, setCurrentBg] = React.useState<string | null>(() => readInitialBackgroundId());
-  const [currentNoise, setCurrentNoise] = React.useState<string | null>(null);
+  const [currentBg, setCurrentBgState] = React.useState<string | null>(() => readInitialBackgroundId());
+  const [currentNoise, setCurrentNoiseState] = React.useState<string | null>(null);
   const [isPlayingNoise, setIsPlayingNoise] = React.useState(false);
   const [isMuted, setIsMuted] = React.useState(false);
   const [volume, setVolumeState] = React.useState(initialVolume);
@@ -151,12 +151,44 @@ export const useFocusTimerMedia = ({
   const latestInitialVolumeRef = React.useRef(initialVolume);
   const isDraggingVolumeRef = React.useRef(false);
   const pendingExternalVolumeSyncRef = React.useRef(false);
-  const [audioMode, setAudioMode] = React.useState<AudioMode>('single');
-  const [bgMode, setBgMode] = React.useState<BgMode>('static');
-  const [bgTimerInterval, setBgTimerInterval] = React.useState(1);
+  const [audioMode, setAudioModeState] = React.useState<AudioMode>('single');
+  const [bgMode, setBgModeState] = React.useState<BgMode>('static');
+  const [bgTimerInterval, setBgTimerIntervalState] = React.useState(1);
   const [cardOpacity, setCardOpacity] = React.useState(80);
   const [mediaSettingsLoaded, setMediaSettingsLoaded] = React.useState(false);
   const [brokenBgUrls, setBrokenBgUrls] = React.useState<Set<string>>(() => new Set());
+  const userMutatedRef = React.useRef({
+    backgrounds: false,
+    noises: false,
+    currentBg: false,
+    currentNoise: false,
+    audioMode: false,
+    bgMode: false,
+    bgTimerInterval: false,
+  });
+  const removedBackgroundIdsRef = React.useRef<Set<string>>(new Set());
+  const removedNoiseIdsRef = React.useRef<Set<string>>(new Set());
+
+  const setCurrentBg = React.useCallback((value: React.SetStateAction<string | null>) => {
+    userMutatedRef.current.currentBg = true;
+    setCurrentBgState(value);
+  }, []);
+  const setCurrentNoise = React.useCallback((value: React.SetStateAction<string | null>) => {
+    userMutatedRef.current.currentNoise = true;
+    setCurrentNoiseState(value);
+  }, []);
+  const setAudioMode = React.useCallback((value: React.SetStateAction<AudioMode>) => {
+    userMutatedRef.current.audioMode = true;
+    setAudioModeState(value);
+  }, []);
+  const setBgMode = React.useCallback((value: React.SetStateAction<BgMode>) => {
+    userMutatedRef.current.bgMode = true;
+    setBgModeState(value);
+  }, []);
+  const setBgTimerInterval = React.useCallback((value: React.SetStateAction<number>) => {
+    userMutatedRef.current.bgTimerInterval = true;
+    setBgTimerIntervalState(value);
+  }, []);
 
   const bgTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const onErrorRef = React.useRef(onError);
@@ -170,8 +202,11 @@ export const useFocusTimerMedia = ({
     src: null,
   });
   const releasingAudioRef = React.useRef(false);
+  const audioLoadGenRef = React.useRef(0);
+  const audioErrorReportedGenRef = React.useRef(-1);
 
   const releaseAudioHandle = React.useCallback((target?: HTMLAudioElement | null) => {
+    audioLoadGenRef.current += 1;
     const el = target ?? audioRef.current ?? loadedAudioSourceRef.current.element;
     loadedAudioSourceRef.current = { element: null, src: null };
     if (!el) return;
@@ -184,6 +219,19 @@ export const useFocusTimerMedia = ({
       releasingAudioRef.current = false;
     }
   }, []);
+
+  const reportAudioLoadError = React.useCallback((
+    gen: number,
+    message: string,
+    target?: HTMLAudioElement | null,
+  ) => {
+    if (gen !== audioLoadGenRef.current) return;
+    if (audioErrorReportedGenRef.current === gen) return;
+    audioErrorReportedGenRef.current = gen;
+    releaseAudioHandle(target);
+    setIsPlayingNoise(false);
+    onErrorRef.current(message);
+  }, [releaseAudioHandle]);
 
   React.useEffect(() => {
     backgroundsRef.current = backgrounds;
@@ -277,12 +325,38 @@ export const useFocusTimerMedia = ({
 
       if (cancelled) return;
 
-      const nextBackgrounds = [...DEFAULT_BACKGROUNDS, ...customBackgrounds];
-      const nextNoises = [...DEFAULT_NOISES, ...customNoises];
-      backgroundsRef.current = nextBackgrounds;
-      noisesRef.current = nextNoises;
-      setBackgrounds(nextBackgrounds);
-      setNoises(nextNoises);
+      const mergedBackgrounds = (() => {
+        if (!userMutatedRef.current.backgrounds) {
+          return [...DEFAULT_BACKGROUNDS, ...customBackgrounds];
+        }
+        const current = backgroundsRef.current;
+        const existingIds = new Set(current.map((item) => item.id));
+        const existingUrls = new Set(current.map((item) => resolveCustomMediaUrl(item.path)));
+        const appended = customBackgrounds.filter((item) => (
+          !removedBackgroundIdsRef.current.has(item.id)
+          && !existingIds.has(item.id)
+          && !existingUrls.has(resolveCustomMediaUrl(item.path))
+        ));
+        return [...current, ...appended];
+      })();
+      const mergedNoises = (() => {
+        if (!userMutatedRef.current.noises) {
+          return [...DEFAULT_NOISES, ...customNoises];
+        }
+        const current = noisesRef.current;
+        const existingIds = new Set(current.map((item) => item.id));
+        const existingUrls = new Set(current.map((item) => resolveCustomMediaUrl(item.path)));
+        const appended = customNoises.filter((item) => (
+          !removedNoiseIdsRef.current.has(item.id)
+          && !existingIds.has(item.id)
+          && !existingUrls.has(resolveCustomMediaUrl(item.path))
+        ));
+        return [...current, ...appended];
+      })();
+      backgroundsRef.current = mergedBackgrounds;
+      noisesRef.current = mergedNoises;
+      setBackgrounds(mergedBackgrounds);
+      setNoises(mergedNoises);
 
       const savedSettings = safeLocalStorageGetItem('focusSettings');
       if (savedSettings) {
@@ -295,19 +369,40 @@ export const useFocusTimerMedia = ({
             lastAudioId?: string | null;
             backgroundCleared?: boolean;
           };
-          if (settings.audioMode) setAudioMode(settings.audioMode);
-          if (settings.bgMode) setBgMode(settings.bgMode);
-          if (settings.bgTimerInterval !== undefined) setBgTimerInterval(normalizeBgTimerInterval(settings.bgTimerInterval));
-          setCurrentBg(resolveStoredBackgroundId(settings, nextBackgrounds));
-          if ('lastAudioId' in settings && settings.lastAudioId && nextNoises.some((noise) => noise.id === settings.lastAudioId)) {
-            setCurrentNoise(settings.lastAudioId);
+          if (
+            !userMutatedRef.current.audioMode
+            && (settings.audioMode === 'single' || settings.audioMode === 'sequence' || settings.audioMode === 'random')
+          ) {
+            setAudioModeState(settings.audioMode);
+          }
+          if (
+            !userMutatedRef.current.bgMode
+            && (settings.bgMode === 'static' || settings.bgMode === 'random_timer')
+          ) {
+            setBgModeState(settings.bgMode);
+          }
+          if (!userMutatedRef.current.bgTimerInterval && settings.bgTimerInterval !== undefined) {
+            setBgTimerIntervalState(normalizeBgTimerInterval(settings.bgTimerInterval));
+          }
+          if (!userMutatedRef.current.currentBg) {
+            setCurrentBgState(resolveStoredBackgroundId(settings, mergedBackgrounds));
+          }
+          if (
+            !userMutatedRef.current.currentNoise
+            && 'lastAudioId' in settings
+            && settings.lastAudioId
+            && mergedNoises.some((noise) => noise.id === settings.lastAudioId)
+          ) {
+            setCurrentNoiseState(settings.lastAudioId);
           }
         } catch (error) {
           console.error('Failed to load focus settings', error);
-          setCurrentBg(getDefaultFocusBackgroundId());
+          if (!userMutatedRef.current.currentBg) {
+            setCurrentBgState(getDefaultFocusBackgroundId());
+          }
         }
-      } else {
-        setCurrentBg(getDefaultFocusBackgroundId());
+      } else if (!userMutatedRef.current.currentBg) {
+        setCurrentBgState(getDefaultFocusBackgroundId());
       }
 
       setMediaSettingsLoaded(true);
@@ -365,6 +460,7 @@ export const useFocusTimerMedia = ({
         || loadedSource.src !== desiredSrc
         || Boolean(audio.error);
       if (shouldReload) {
+        audioLoadGenRef.current += 1;
         audio.src = desiredSrc;
         if (audio.error && typeof audio.load === 'function') {
           audio.load();
@@ -372,14 +468,13 @@ export const useFocusTimerMedia = ({
         loadedAudioSourceRef.current = { element: audio, src: desiredSrc };
       }
       if (shouldReload || audio.paused) {
+        const playGen = audioLoadGenRef.current;
         audio.play().catch((error: unknown) => {
-          if (cancelled || !mountedRef.current) return;
+          if (cancelled || !mountedRef.current || playGen !== audioLoadGenRef.current) return;
           const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
           if (name === 'AbortError') return;
-          loadedAudioSourceRef.current = { element: null, src: null };
           console.error('Autoplay prevented:', error);
-          setIsPlayingNoise(false);
-          onErrorRef.current('无法播放所选背景音，请重新导入。');
+          reportAudioLoadError(playGen, '无法播放所选背景音，请重新导入。', audio);
         });
       }
     } else {
@@ -388,26 +483,29 @@ export const useFocusTimerMedia = ({
     return () => {
       cancelled = true;
     };
-  }, [currentNoise, isMuted, isPlayingNoise, noises, releaseAudioHandle]);
+  }, [currentNoise, isMuted, isPlayingNoise, noises, releaseAudioHandle, reportAudioLoadError]);
 
   React.useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return undefined;
     const handleAudioError = () => {
       if (!mountedRef.current || releasingAudioRef.current) return;
-      releaseAudioHandle(audio);
-      setIsPlayingNoise(false);
-      onErrorRef.current('背景音文件加载失败，请确认文件存在后重新导入。');
+      if (!loadedAudioSourceRef.current.src || loadedAudioSourceRef.current.element !== audio) return;
+      if (typeof audio.getAttribute === 'function' && !audio.getAttribute('src')) return;
+      reportAudioLoadError(
+        audioLoadGenRef.current,
+        '背景音文件加载失败，请确认文件存在后重新导入。',
+        audio,
+      );
     };
     const replayCurrent = () => {
       audio.currentTime = 0;
+      const replayGen = audioLoadGenRef.current;
       void Promise.resolve(audio.play()).catch((error: unknown) => {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || replayGen !== audioLoadGenRef.current) return;
         const name = error && typeof error === 'object' && 'name' in error ? String((error as { name?: unknown }).name) : '';
         if (name === 'AbortError') return;
-        loadedAudioSourceRef.current = { element: null, src: null };
-        setIsPlayingNoise(false);
-        onErrorRef.current('无法继续播放背景音，请检查音频文件。');
+        reportAudioLoadError(replayGen, '无法继续播放背景音，请检查音频文件。', audio);
       });
     };
     const handleAudioEnded = () => {
@@ -436,7 +534,7 @@ export const useFocusTimerMedia = ({
         replayCurrent();
         return;
       }
-      setCurrentNoise(nextId);
+      setCurrentNoiseState(nextId);
     };
     audio.addEventListener('ended', handleAudioEnded);
     audio.addEventListener('error', handleAudioError);
@@ -444,7 +542,7 @@ export const useFocusTimerMedia = ({
       audio.removeEventListener('ended', handleAudioEnded);
       audio.removeEventListener('error', handleAudioError);
     };
-  }, [audioMode, currentNoise, noises, releaseAudioHandle]);
+  }, [audioMode, currentNoise, noises, reportAudioLoadError]);
 
   React.useEffect(() => {
     if (bgTimerRef.current) clearInterval(bgTimerRef.current);
@@ -452,7 +550,7 @@ export const useFocusTimerMedia = ({
     if (bgMode === 'random_timer' && safeMinutes > 0) {
       bgTimerRef.current = setInterval(() => {
         if (backgrounds.length === 0) return;
-        setCurrentBg((prev) => {
+        setCurrentBgState((prev) => {
           const available = backgrounds.filter(
             (background) => !brokenBgUrlsRef.current.has(resolveCustomMediaUrl(background.path)),
           );
@@ -509,7 +607,7 @@ export const useFocusTimerMedia = ({
         notifiedBrokenBgUrlsRef.current.add(probeUrl);
         onErrorRef.current('背景图片加载失败，已回退到默认纸面');
       }
-      setCurrentBg((prev) => (prev === probeBgId ? getDefaultFocusBackgroundId() : prev));
+      setCurrentBgState((prev) => (prev === probeBgId ? getDefaultFocusBackgroundId() : prev));
     });
 
     return () => {
@@ -539,7 +637,7 @@ export const useFocusTimerMedia = ({
       }
     }
     setCurrentBg(id);
-  }, []);
+  }, [setCurrentBg]);
 
   const makeThumbUrl = React.useCallback((src: string, size = 128) => toLifeManagerThumbnailUrl(src, size), []);
 
@@ -547,7 +645,7 @@ export const useFocusTimerMedia = ({
     setCurrentNoise(noiseId);
     setIsMuted(false);
     setIsPlayingNoise(true);
-  }, []);
+  }, [setCurrentNoise]);
 
   const pauseNoise = React.useCallback(() => {
     audioRef.current?.pause();
@@ -592,7 +690,7 @@ export const useFocusTimerMedia = ({
     setIsMuted(false);
     setIsPlayingNoise(true);
     return 'started';
-  }, [currentNoise, isMuted, isPlayingNoise, noises]);
+  }, [currentNoise, isMuted, isPlayingNoise, noises, setCurrentNoise]);
 
   const nextTrack = React.useCallback(() => {
     if (noises.length === 0) return;
@@ -627,7 +725,7 @@ export const useFocusTimerMedia = ({
       : available;
     const next = candidates[Math.floor(Math.random() * candidates.length)];
     if (next) setCurrentBg(next.id);
-  }, [backgrounds, currentBg]);
+  }, [backgrounds, currentBg, setCurrentBg]);
 
   const randomNoise = React.useCallback(() => {
     if (noises.length === 0) return;
@@ -663,6 +761,7 @@ export const useFocusTimerMedia = ({
     }
 
     backgroundsRef.current = next;
+    userMutatedRef.current.backgrounds = true;
     setBackgrounds(next);
     safeLocalStorageSetItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
     if (baseDir) safeLocalStorageSetItem('focusImportLastPathBg', baseDir);
@@ -701,6 +800,7 @@ export const useFocusTimerMedia = ({
     }
 
     noisesRef.current = next;
+    userMutatedRef.current.noises = true;
     setNoises(next);
     safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
     if (baseDir) safeLocalStorageSetItem('focusImportLastPathAudio', baseDir);
@@ -760,15 +860,19 @@ export const useFocusTimerMedia = ({
       notifiedBrokenBgUrlsRef.current.delete(removedUrl);
     }
     const next = backgroundsRef.current.filter((background) => background.id !== id);
+    removedBackgroundIdsRef.current.add(id);
+    userMutatedRef.current.backgrounds = true;
     backgroundsRef.current = next;
     setBackgrounds(next);
     safeLocalStorageSetItem('customBackgrounds', JSON.stringify(next.filter((background) => background.isCustom)));
     setCurrentBg((prev) => (prev === id ? getDefaultFocusBackgroundId() : prev));
-  }, []);
+  }, [setCurrentBg]);
 
   const removeNoise = React.useCallback((id: string) => {
     const removed = noisesRef.current.find((noise) => noise.id === id);
     const next = noisesRef.current.filter((noise) => noise.id !== id);
+    removedNoiseIdsRef.current.add(id);
+    userMutatedRef.current.noises = true;
     noisesRef.current = next;
     setNoises(next);
     safeLocalStorageSetItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
@@ -783,7 +887,7 @@ export const useFocusTimerMedia = ({
         setCurrentNoise(null);
       }
     }
-  }, [currentNoise, releaseAudioHandle]);
+  }, [currentNoise, releaseAudioHandle, setCurrentNoise]);
 
   const commitVolume = React.useCallback(async (nextVolume: number) => {
     isDraggingVolumeRef.current = false;
@@ -817,7 +921,6 @@ export const useFocusTimerMedia = ({
       volumeInFlightRef.current = Math.max(0, volumeInFlightRef.current - 1);
       if (
         volumeInFlightRef.current === 0
-        && seq === volumeSeqRef.current
         && !isDraggingVolumeRef.current
         && pendingExternalVolumeSyncRef.current
         && latestInitialVolumeRef.current !== confirmedVolumeRef.current

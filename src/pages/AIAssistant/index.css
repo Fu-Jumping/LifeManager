@@ -573,6 +573,7 @@
 
 .aiwb-header {
   position: relative;
+  z-index: 20;
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -2857,7 +2858,9 @@ html[data-color-mode='dark'] .aiwb-sidebar__rename-input {
   max-width: calc(100cqi - 16px);
   max-height: min(var(--aiwb-popover-max-height, 440px), calc(100dvh - 32px));
   flex-direction: column;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--awb-radius-panel);
   background: var(--awb-surface-elevated);
@@ -6007,7 +6010,7 @@ html[data-color-mode='dark'] .aiwb-effort-slider__thumb {
   position: absolute;
   top: calc(100% + 6px);
   left: var(--aiwb-popover-shift-x, 0px);
-  z-index: 980;
+  z-index: 50;
   width: min(320px, calc(100cqi - 32px));
   max-height: 320px;
   overflow-y: auto;

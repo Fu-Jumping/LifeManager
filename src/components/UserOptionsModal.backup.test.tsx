@@ -131,7 +131,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
 
   it('导出完整备份包时透传默认目录与安全本地偏好，并导出 JSON 快照', async () => {
     localStorage.setItem('dailyJournalTemplate', '今日复盘模板');
-    localStorage.setItem('notes_show_tags', 'true');
+    localStorage.setItem('notesShowTags', 'true');
 
     backupExportPackageMock.mockResolvedValue({
       canceled: false,
@@ -266,7 +266,7 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     });
 
     expect(localStorage.getItem('dailyJournalTemplate')).toBe('恢复后的模板');
-    expect(localStorage.getItem('notes_show_tags')).toBe('false');
+    expect(localStorage.getItem('notesShowTags')).toBe('false');
     expect(
       await screen.findByText(/数据恢复完成（恢复前应急备份已保存至 C:\\UserData\\backups\\pre-restore-20261211-120000\.zip）/),
     ).toBeInTheDocument();

@@ -302,48 +302,74 @@ describe('DailySummary export lifecycle, refresh, quote parity, and unmount guar
   });
 
   it('XV-01: preserves unsaved hand-written journal draft during pre-export getDB() force refresh', async () => {
-    render(
-      <AntdApp>
-        <DailySummary />
-      </AntdApp>,
-    );
-
-    const editable = (await screen.findByTestId('home-journal-editor'))
-      .querySelector<HTMLElement>('[data-block-id]');
-    expect(editable).not.toBeNull();
-
-    // User types a new unsaved draft (upsertJournalEntry mock does not overwrite currentDb.journals)
-    editable!.innerHTML = '手写尚未落库的草稿正文';
-    fireEvent.input(editable!);
-
-    // Meanwhile another collection (focusLogs) is updated in main DB without touching journals
-    currentDb = buildDailyDb({
-      focusLogs: [
-        {
-          id: 'f-ai-focus',
-          date: '2026-04-14',
-          startTime: '14:00',
-          endTime: '15:00',
-          duration: 60,
-          tag: '复盘',
-          createdAt: '',
-          updatedAt: '',
+    const prevUpsertImpl = upsertJournalEntryMock.getMockImplementation();
+    // 若测试在高负载下超过 400ms 防抖触发自动落盘，mock 必须同步写回 currentDb，模拟主库真实契约
+    upsertJournalEntryMock.mockImplementation(async (input: { date: string; lifeLog: string }) => {
+      const savedJournal = {
+        date: input.date,
+        lifeLog: input.lifeLog,
+        updatedAt: '2026-04-14T12:00:00.000Z',
+      };
+      currentDb = {
+        ...currentDb,
+        journals: {
+          ...currentDb.journals,
+          [input.date]: savedJournal,
         },
-      ],
+      };
+      return {
+        success: true,
+        journal: savedJournal,
+      };
     });
 
-    fireEvent.click(await screen.findByTestId('home-journal-more'));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
-    fireEvent.click(await screen.findByTestId('home-export-confirm-save'));
+    try {
+      render(
+        <AntdApp>
+          <DailySummary />
+        </AntdApp>,
+      );
 
-    await waitFor(() => {
-      expect(saveImageMock).toHaveBeenCalledTimes(1);
-    });
+      const editable = (await screen.findByTestId('home-journal-editor'))
+        .querySelector<HTMLElement>('[data-block-id]');
+      expect(editable).not.toBeNull();
 
-    const exported = capturedExportProps.at(-1)!;
-    // Both the fresh focus log from getDB() AND the user's unsaved draft are preserved!
-    expect((exported.stats as { focus: string }).focus).toBe('1h');
-    expect(exported.journal).toContain('手写尚未落库的草稿正文');
+      editable!.innerHTML = '手写尚未落库的草稿正文';
+      fireEvent.input(editable!);
+
+      // Meanwhile another collection (focusLogs) is updated in main DB without touching journals
+      currentDb = buildDailyDb({
+        focusLogs: [
+          {
+            id: 'f-ai-focus',
+            date: '2026-04-14',
+            startTime: '14:00',
+            endTime: '15:00',
+            duration: 60,
+            tag: '复盘',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      });
+
+      fireEvent.click(await screen.findByTestId('home-journal-more'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
+      fireEvent.click(await screen.findByTestId('home-export-confirm-save'));
+
+      await waitFor(() => {
+        expect(saveImageMock).toHaveBeenCalledTimes(1);
+      });
+
+      const exported = capturedExportProps.at(-1)!;
+      // Both the fresh focus log from getDB() AND the user's draft are preserved!
+      expect((exported.stats as { focus: string }).focus).toBe('1h');
+      expect(exported.journal).toContain('手写尚未落库的草稿正文');
+    } finally {
+      if (prevUpsertImpl) {
+        upsertJournalEntryMock.mockImplementation(prevUpsertImpl);
+      }
+    }
   });
 
   it('RC-05: keeps HomeExportPreviewModal open and locked during capture and closes only after export settles', async () => {

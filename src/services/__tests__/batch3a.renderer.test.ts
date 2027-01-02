@@ -178,7 +178,8 @@ describe('Wave 3 Batch 3A — Renderer Services & Utilities', () => {
 
       expect(winCanonical.startsWith('lifemanager-file://')).toBe(true);
       expect(isSafeImageSrc(winCanonical)).toBe(true);
-      expect(isSafeImageSrc(uncCanonical)).toBe(true);
+      // G3-04: UNC paths are intentionally rejected by isSafeImageSrc for security (no remote SMB access)
+      expect(isSafeImageSrc(uncCanonical)).toBe(false);
       expect(isSafeImageSrc(posixCanonical)).toBe(true);
 
       const legacyFileUrl = filePathToLifeManagerFileUrl('C:\\Users\\demo\\meal.png');

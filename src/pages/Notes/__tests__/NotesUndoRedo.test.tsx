@@ -9,6 +9,8 @@ import { NotesHistoryStateProvider } from '../components/Editor/NotesUndoRedoCon
 const testState = vi.hoisted(() => ({
   activeEditorSignal: Symbol('activeEditor'),
   iconComponentForSignal: Symbol('iconComponentFor'),
+  readOnlySignal: Symbol('readOnly'),
+  readOnly: false,
   CAN_UNDO_COMMAND: Symbol('CAN_UNDO_COMMAND'),
   CAN_REDO_COMMAND: Symbol('CAN_REDO_COMMAND'),
   UNDO_COMMAND: Symbol('UNDO_COMMAND'),
@@ -26,14 +28,22 @@ const testState = vi.hoisted(() => ({
 vi.mock('@mdxeditor/editor', () => ({
   activeEditor$: testState.activeEditorSignal,
   iconComponentFor$: testState.iconComponentForSignal,
+  readOnly$: testState.readOnlySignal,
   useTranslation: () => notesEditorTranslation,
 }));
 
 vi.mock('@mdxeditor/gurx', () => ({
-  useCellValue: (signal: unknown) =>
-    (signal === testState.iconComponentForSignal ? testState.iconComponentFor : testState.activeEditor),
+  useCellValue: (signal: unknown) => {
+    if (signal === testState.iconComponentForSignal) return testState.iconComponentFor;
+    if (signal === testState.readOnlySignal) return testState.readOnly;
+    return testState.activeEditor;
+  },
   useCellValues: (...cells: unknown[]) =>
-    cells.map((cell) => (cell === testState.iconComponentForSignal ? testState.iconComponentFor : testState.activeEditor)),
+    cells.map((cell) => {
+      if (cell === testState.iconComponentForSignal) return testState.iconComponentFor;
+      if (cell === testState.readOnlySignal) return testState.readOnly;
+      return testState.activeEditor;
+    }),
 }));
 
 vi.mock('@lexical/utils', () => ({
@@ -52,6 +62,7 @@ vi.mock('lexical', () => ({
 
 describe('NotesUndoRedo', () => {
   beforeEach(() => {
+    testState.readOnly = false;
     testState.handlers.clear();
     testState.iconComponentFor.mockClear();
 
@@ -140,5 +151,27 @@ describe('NotesUndoRedo', () => {
 
     expect(screen.getByRole('button', { name: /撤回/ })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: /重做/ })).not.toBeDisabled();
+  });
+
+  it('disables undo and redo and blocks command dispatch when editor is read-only', () => {
+    testState.readOnly = true;
+    render(<NotesUndoRedo />);
+
+    const undoButton = screen.getByRole('button', { name: /撤回/ });
+    const redoButton = screen.getByRole('button', { name: /重做/ });
+
+    act(() => {
+      testState.handlers.get(testState.CAN_UNDO_COMMAND)?.(true);
+      testState.handlers.get(testState.CAN_REDO_COMMAND)?.(true);
+    });
+
+    expect(undoButton).toBeDisabled();
+    expect(redoButton).toBeDisabled();
+    expect(undoButton).toHaveAttribute('aria-disabled', 'true');
+    expect(redoButton).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(undoButton);
+    fireEvent.click(redoButton);
+    expect(testState.activeEditor?.dispatchCommand).not.toHaveBeenCalled();
   });
 });

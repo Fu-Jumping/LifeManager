@@ -1371,6 +1371,7 @@ export const ComposerBar = memo(function ComposerBar({
           >
             <span style={busy ? { pointerEvents: 'none', display: 'inline-flex' } : { display: 'inline-flex' }}>
               <ModelSelect
+                disabled={busy}
                 model={model}
                 options={modelOptions}
                 loading={modelOptionsLoading}

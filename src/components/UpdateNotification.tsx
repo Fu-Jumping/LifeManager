@@ -352,7 +352,7 @@ const UpdateNotification: React.FC<UpdateNotificationProps> = ({
                 maxWidth: 'min(420px, calc(100dvw - var(--lm-sidebar-width, 232px) - 116px))',
                 boxSizing: 'border-box',
                 flexWrap: 'wrap',
-                zIndex: 1150,
+                zIndex: 955,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,

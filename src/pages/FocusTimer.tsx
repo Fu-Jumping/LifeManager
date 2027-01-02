@@ -8,7 +8,7 @@ import { formatLogicalDate } from '../utils/logicalDate';
 import { clampAudioVolume } from '../utils/audioVolume';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
-import type { FocusSessionSnapshot } from '../shared/focusSessionTypes';
+import { mergeSettings } from '../shared/settings';
 import type { FocusLockMode } from '../shared/focusLockTypes';
 import type {
   FocusSelection,
@@ -160,11 +160,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
   const latestLiveStartedAtMsRef = React.useRef<number | null>(null);
   const stopActionInFlightRef = React.useRef(false);
   const pomodoroMinutesSeqRef = React.useRef(0);
-  const pomodoroSettingsSeqRef = React.useRef(0);
   const pomodoroMinutesInFlightRef = React.useRef(0);
-  const pomodoroSettingsInFlightRef = React.useRef(0);
   const confirmedPomodoroMinutesSeqRef = React.useRef(0);
-  const confirmedPomodoroSettingsSeqRef = React.useRef(0);
+  const pomodoroRoundsSeqRef = React.useRef(0);
+  const pomodoroRoundsInFlightRef = React.useRef(0);
+  const confirmedPomodoroRoundsSeqRef = React.useRef(0);
+  const pendingPomodoroRoundsRef = React.useRef<number | null>(null);
+  const pomodoroBreakSeqRef = React.useRef(0);
+  const pomodoroBreakInFlightRef = React.useRef(0);
+  const confirmedPomodoroBreakSeqRef = React.useRef(0);
+  const pendingPomodoroBreakRef = React.useRef<number | null>(null);
   const initialPomodoroMinutes = appSettings?.focus?.defaultDuration ?? 25;
   const initialPomodoroSettings = normalizePomodoroSettings(appSettings?.focus?.pomodoro);
   const pomodoroMinutesRef = React.useRef(initialPomodoroMinutes);
@@ -250,8 +255,24 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
 
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
-      if (detail?.key === 'settings') {
-        if (!detail.value || typeof detail.value !== 'object' || Array.isArray(detail.value)) {
+      if (!detail?.key || detail.key === 'all') {
+        void fetchSettings();
+        return;
+      }
+      if (detail.key === 'settings') {
+        if (detail.value === undefined || detail.value === null) {
+          settingsSeq += 1;
+          const nextSettings = mergeSettings();
+          setAppSettings(nextSettings);
+          const defaultLockMode = nextSettings?.focus?.lock?.defaultMode;
+          if (!userPickedLockModeRef.current && defaultLockMode) {
+            setSelectedLockMode(defaultLockMode);
+          }
+          setSettingsLoaded(true);
+          return;
+        }
+        if (typeof detail.value !== 'object' || Array.isArray(detail.value)) {
+          void fetchSettings();
           return;
         }
         settingsSeq += 1;
@@ -377,14 +398,63 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     setOptimisticPomodoroMinutes(null);
   }, [appSettings?.focus?.defaultDuration]);
 
+  const syncPomodoroSettingsView = React.useCallback(() => {
+    const base = normalizePomodoroSettings({
+      ...latestAppPomodoroSettingsRef.current,
+      rounds: confirmedPomodoroSettingsRef.current.rounds,
+      shortBreakMinutes: confirmedPomodoroSettingsRef.current.shortBreakMinutes,
+    });
+    const noInFlight =
+      pomodoroRoundsInFlightRef.current === 0
+      && pomodoroBreakInFlightRef.current === 0;
+    if (noInFlight) {
+      pomodoroSettingsRef.current = base;
+      setOptimisticPomodoroSettings(
+        isSamePomodoroSettings(base, latestAppPomodoroSettingsRef.current) ? null : base,
+      );
+      return;
+    }
+    const next = normalizePomodoroSettings({
+      ...base,
+      ...(pendingPomodoroRoundsRef.current !== null ? { rounds: pendingPomodoroRoundsRef.current } : {}),
+      ...(pendingPomodoroBreakRef.current !== null ? { shortBreakMinutes: pendingPomodoroBreakRef.current } : {}),
+    });
+    pomodoroSettingsRef.current = next;
+    setOptimisticPomodoroSettings(
+      isSamePomodoroSettings(next, latestAppPomodoroSettingsRef.current) ? null : next,
+    );
+  }, []);
+
   React.useEffect(() => {
+    const prevAppSettings = latestAppPomodoroSettingsRef.current;
     const nextSettings = normalizePomodoroSettings(appSettings?.focus?.pomodoro);
     latestAppPomodoroSettingsRef.current = nextSettings;
-    if (pomodoroSettingsInFlightRef.current > 0) return;
-    confirmedPomodoroSettingsRef.current = nextSettings;
-    pomodoroSettingsRef.current = nextSettings;
-    setOptimisticPomodoroSettings(null);
-  }, [appSettings?.focus?.pomodoro]);
+    if (pomodoroRoundsInFlightRef.current === 0 && pomodoroBreakInFlightRef.current === 0) {
+      confirmedPomodoroSettingsRef.current = nextSettings;
+      pomodoroSettingsRef.current = nextSettings;
+      setOptimisticPomodoroSettings(null);
+      return;
+    }
+    if (
+      pomodoroRoundsInFlightRef.current === 0
+      && nextSettings.rounds !== prevAppSettings.rounds
+    ) {
+      confirmedPomodoroSettingsRef.current = normalizePomodoroSettings({
+        ...confirmedPomodoroSettingsRef.current,
+        rounds: nextSettings.rounds,
+      });
+    }
+    if (
+      pomodoroBreakInFlightRef.current === 0
+      && nextSettings.shortBreakMinutes !== prevAppSettings.shortBreakMinutes
+    ) {
+      confirmedPomodoroSettingsRef.current = normalizePomodoroSettings({
+        ...confirmedPomodoroSettingsRef.current,
+        shortBreakMinutes: nextSettings.shortBreakMinutes,
+      });
+    }
+    syncPomodoroSettingsView();
+  }, [appSettings?.focus?.pomodoro, syncPomodoroSettingsView]);
 
   React.useEffect(() => {
     const defaultMode = appSettings?.focus?.lock?.defaultMode;
@@ -517,9 +587,16 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     };
   }, [showsLiveClock, showClockSeconds]);
 
-  const [clockJumpSnapshot, setClockJumpSnapshot] = React.useState<FocusSessionSnapshot | null>(null);
+  const controllerStateWithGap = controller.state as typeof controller.state & {
+    rawStartedAtMs?: number | null;
+    pendingClockJumpGapMs?: number;
+    seq?: number;
+  };
   const clockJumpNoticeKeyRef = React.useRef<string | null>(null);
-  const liveStartedAtMs = clockJumpSnapshot?.startedAtMs ?? null;
+  const liveStartedAtMs =
+    controllerStateWithGap.rawStartedAtMs !== undefined
+      ? controllerStateWithGap.rawStartedAtMs
+      : controllerStateWithGap.startedAtMs;
   latestLiveStartedAtMsRef.current = liveStartedAtMs;
 
   const controllerStatus = controller.state.status;
@@ -564,51 +641,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
     liveStartedAtMs,
   ]);
 
-  React.useEffect(() => {
-    const api = typeof window === 'undefined' ? undefined : window.electronAPI;
-    if (!api) return undefined;
-    let cancelled = false;
-    let hasLive = false;
-    let lastSeq = -1;
-
-    const commit = (next: FocusSessionSnapshot | null | undefined) => {
-      if (!next) return;
-      if (typeof next.seq === 'number') {
-        if (next.seq < lastSeq) return;
-        lastSeq = next.seq;
-      }
-      setClockJumpSnapshot(next);
-    };
-
-    const unsubscribe = api.focusSessionSubscribe?.((next) => {
-      hasLive = true;
-      commit(next);
-    });
-    void api.focusSessionGetSnapshot?.().then((next) => {
-      if (!cancelled && !hasLive) {
-        commit(next);
-      }
-    }).catch(() => undefined);
-
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, []);
-
-  const controllerStateWithGap = controller.state as typeof controller.state & {
-    pendingClockJumpGapMs?: number;
-    seq?: number;
-  };
-  const pendingClockJumpGapMs =
-    controllerStateWithGap.pendingClockJumpGapMs ?? clockJumpSnapshot?.pendingClockJumpGapMs;
-  const clockJumpStatus = controllerStateWithGap.pendingClockJumpGapMs !== undefined
-    ? controllerStateWithGap.status
-    : (clockJumpSnapshot?.status ?? controllerStateWithGap.status);
-  const clockJumpSeq = controllerStateWithGap.seq ?? clockJumpSnapshot?.seq;
-  const clockJumpElapsedMs = controllerStateWithGap.pendingClockJumpGapMs !== undefined
-    ? controllerStateWithGap.elapsedMs
-    : (clockJumpSnapshot?.elapsedMs ?? controllerStateWithGap.elapsedMs);
+  const pendingClockJumpGapMs = controllerStateWithGap.pendingClockJumpGapMs;
+  const clockJumpStatus = controllerStateWithGap.status;
+  const clockJumpSeq = controllerStateWithGap.seq;
+  const clockJumpElapsedMs = controllerStateWithGap.elapsedMs;
 
   React.useEffect(() => {
     if (
@@ -1002,107 +1038,93 @@ const FocusTimer: React.FC<FocusTimerProps> = ({
       messageApi.error({ key: 'focus-error', content: '保存番茄钟时长失败，已恢复原设置' });
     } finally {
       pomodoroMinutesInFlightRef.current = Math.max(0, pomodoroMinutesInFlightRef.current - 1);
-      if (
-        pomodoroMinutesInFlightRef.current === 0
-        && seq === pomodoroMinutesSeqRef.current
-        && latestAppPomodoroMinutesRef.current === pomodoroMinutesRef.current
-      ) {
-        setOptimisticPomodoroMinutes(null);
+      if (pomodoroMinutesInFlightRef.current === 0) {
+        const confirmedMinutes = confirmedPomodoroMinutesRef.current;
+        pomodoroMinutesRef.current = confirmedMinutes;
+        setOptimisticPomodoroMinutes(
+          latestAppPomodoroMinutesRef.current === confirmedMinutes ? null : confirmedMinutes,
+        );
       }
     }
   }, [messageApi]);
   const changePomodoroRounds = React.useCallback(async (rounds: number) => {
-    const seq = ++pomodoroSettingsSeqRef.current;
-    pomodoroSettingsInFlightRef.current += 1;
-    const next = normalizePomodoroSettings({
+    const seq = ++pomodoroRoundsSeqRef.current;
+    pomodoroRoundsInFlightRef.current += 1;
+    const nextRounds = normalizePomodoroSettings({
       ...pomodoroSettingsRef.current,
       rounds,
-    });
-    pomodoroSettingsRef.current = next;
-    setOptimisticPomodoroSettings(next);
+    }).rounds;
+    pendingPomodoroRoundsRef.current = nextRounds;
+    syncPomodoroSettingsView();
     try {
       const result = await updateUserSettings({
         focus: {
-          pomodoro: { rounds: next.rounds },
+          pomodoro: { rounds: nextRounds },
         },
       });
-      const savedSettings = result?.settings?.focus?.pomodoro
-        ? normalizePomodoroSettings(result.settings.focus.pomodoro)
-        : next;
-      if (seq > confirmedPomodoroSettingsSeqRef.current) {
-        confirmedPomodoroSettingsSeqRef.current = seq;
-        confirmedPomodoroSettingsRef.current = savedSettings;
+      const savedRounds = result?.settings?.focus?.pomodoro
+        ? normalizePomodoroSettings(result.settings.focus.pomodoro).rounds
+        : nextRounds;
+      if (seq > confirmedPomodoroRoundsSeqRef.current) {
+        confirmedPomodoroRoundsSeqRef.current = seq;
+        confirmedPomodoroSettingsRef.current = normalizePomodoroSettings({
+          ...confirmedPomodoroSettingsRef.current,
+          rounds: savedRounds,
+        });
       }
-      if (seq === pomodoroSettingsSeqRef.current) {
-        pomodoroSettingsRef.current = savedSettings;
+      if (seq === pomodoroRoundsSeqRef.current) {
+        pendingPomodoroRoundsRef.current = null;
       }
     } catch (error) {
-      if (seq === pomodoroSettingsSeqRef.current) {
-        const rollbackSettings = confirmedPomodoroSettingsRef.current;
-        pomodoroSettingsRef.current = rollbackSettings;
-        setOptimisticPomodoroSettings(
-          isSamePomodoroSettings(rollbackSettings, latestAppPomodoroSettingsRef.current) ? null : rollbackSettings,
-        );
+      if (seq === pomodoroRoundsSeqRef.current) {
+        pendingPomodoroRoundsRef.current = null;
       }
       console.error('Failed to update pomodoro rounds:', error);
       messageApi.error({ key: 'focus-error', content: '保存番茄钟轮数失败，已恢复原设置' });
     } finally {
-      pomodoroSettingsInFlightRef.current = Math.max(0, pomodoroSettingsInFlightRef.current - 1);
-      if (
-        pomodoroSettingsInFlightRef.current === 0
-        && seq === pomodoroSettingsSeqRef.current
-        && isSamePomodoroSettings(latestAppPomodoroSettingsRef.current, pomodoroSettingsRef.current)
-      ) {
-        setOptimisticPomodoroSettings(null);
-      }
+      pomodoroRoundsInFlightRef.current = Math.max(0, pomodoroRoundsInFlightRef.current - 1);
+      syncPomodoroSettingsView();
     }
-  }, [messageApi]);
+  }, [messageApi, syncPomodoroSettingsView]);
   const changePomodoroBreak = React.useCallback(async (minutes: number) => {
-    const seq = ++pomodoroSettingsSeqRef.current;
-    pomodoroSettingsInFlightRef.current += 1;
-    const next = normalizePomodoroSettings({
+    const seq = ++pomodoroBreakSeqRef.current;
+    pomodoroBreakInFlightRef.current += 1;
+    const nextBreak = normalizePomodoroSettings({
       ...pomodoroSettingsRef.current,
       shortBreakMinutes: minutes,
-    });
-    pomodoroSettingsRef.current = next;
-    setOptimisticPomodoroSettings(next);
+    }).shortBreakMinutes;
+    pendingPomodoroBreakRef.current = nextBreak;
+    syncPomodoroSettingsView();
     try {
       const result = await updateUserSettings({
         focus: {
-          pomodoro: { shortBreakMinutes: next.shortBreakMinutes },
+          pomodoro: { shortBreakMinutes: nextBreak },
         },
       });
-      const savedSettings = result?.settings?.focus?.pomodoro
-        ? normalizePomodoroSettings(result.settings.focus.pomodoro)
-        : next;
-      if (seq > confirmedPomodoroSettingsSeqRef.current) {
-        confirmedPomodoroSettingsSeqRef.current = seq;
-        confirmedPomodoroSettingsRef.current = savedSettings;
+      const savedBreak = result?.settings?.focus?.pomodoro
+        ? normalizePomodoroSettings(result.settings.focus.pomodoro).shortBreakMinutes
+        : nextBreak;
+      if (seq > confirmedPomodoroBreakSeqRef.current) {
+        confirmedPomodoroBreakSeqRef.current = seq;
+        confirmedPomodoroSettingsRef.current = normalizePomodoroSettings({
+          ...confirmedPomodoroSettingsRef.current,
+          shortBreakMinutes: savedBreak,
+        });
       }
-      if (seq === pomodoroSettingsSeqRef.current) {
-        pomodoroSettingsRef.current = savedSettings;
+      if (seq === pomodoroBreakSeqRef.current) {
+        pendingPomodoroBreakRef.current = null;
       }
     } catch (error) {
-      if (seq === pomodoroSettingsSeqRef.current) {
-        const rollbackSettings = confirmedPomodoroSettingsRef.current;
-        pomodoroSettingsRef.current = rollbackSettings;
-        setOptimisticPomodoroSettings(
-          isSamePomodoroSettings(rollbackSettings, latestAppPomodoroSettingsRef.current) ? null : rollbackSettings,
-        );
+      if (seq === pomodoroBreakSeqRef.current) {
+        pendingPomodoroBreakRef.current = null;
       }
       console.error('Failed to update pomodoro break:', error);
       messageApi.error({ key: 'focus-error', content: '保存休息时长失败，已恢复原设置' });
     } finally {
-      pomodoroSettingsInFlightRef.current = Math.max(0, pomodoroSettingsInFlightRef.current - 1);
-      if (
-        pomodoroSettingsInFlightRef.current === 0
-        && seq === pomodoroSettingsSeqRef.current
-        && isSamePomodoroSettings(latestAppPomodoroSettingsRef.current, pomodoroSettingsRef.current)
-      ) {
-        setOptimisticPomodoroSettings(null);
-      }
+      pomodoroBreakInFlightRef.current = Math.max(0, pomodoroBreakInFlightRef.current - 1);
+      syncPomodoroSettingsView();
     }
-  }, [messageApi]);
+  }, [messageApi, syncPomodoroSettingsView]);
 
   const handleToggleMute = React.useCallback(() => {
     const result = toggleMute();

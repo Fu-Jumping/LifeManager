@@ -792,10 +792,11 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
     if (event.key === 'Tab' && !selectedTemplate?.isPreset) {
       event.preventDefault();
       const target = event.currentTarget;
-      const start = target.selectionStart ?? draftContent.length;
+      const currentValue = target.value;
+      const start = target.selectionStart ?? currentValue.length;
       const end = target.selectionEnd ?? start;
-      const next = `${draftContent.slice(0, start)}  ${draftContent.slice(end)}`;
-      markDraftChanged(draftName, next);
+      const next = `${currentValue.slice(0, start)}  ${currentValue.slice(end)}`;
+      markDraftChanged(draftNameRef.current, next);
       window.requestAnimationFrame(() => {
         target.setSelectionRange(start + 2, start + 2);
       });
@@ -1122,10 +1123,10 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
                 aria-label="模板名称"
                 data-testid="home-template-name-input"
                 onChange={(event) => {
-                  markDraftChanged(event.target.value, draftContent);
+                  markDraftChanged(event.target.value, draftContentRef.current);
                 }}
                 onBlur={() => {
-                  if (!draftName.trim()) {
+                  if (!draftNameRef.current.trim()) {
                     setDraftName('未命名模板');
                     draftNameRef.current = '未命名模板';
                   }
@@ -1205,7 +1206,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
             readOnly={isPreset}
             toolbarDisabled={isPreset || effectiveViewMode !== 'edit'}
             showCanvas={!isPreset && effectiveViewMode === 'edit'}
-            onChange={(nextMarkdown) => markDraftChanged(draftName, nextMarkdown)}
+            onChange={(nextMarkdown) => markDraftChanged(draftNameRef.current, nextMarkdown)}
             onSaveShortcut={handleManualSave}
             renderContent={effectiveViewMode === 'source' ? (
               <DSTextarea
@@ -1220,7 +1221,7 @@ const HomeTemplateStudioModal: React.FC<HomeTemplateStudioModalProps> = ({
                 onKeyDown={handleSourceKeyDown}
                 onChange={(event) => {
                   if (isPreset) return;
-                  markDraftChanged(draftName, event.target.value);
+                  markDraftChanged(draftNameRef.current, event.target.value);
                 }}
               />
             ) : (

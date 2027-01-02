@@ -459,7 +459,7 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
           aria-hidden="true"
         />
         <div className="task-manager-table-row__copy">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'nowrap' }}>
             <button
               type="button"
               className="task-manager-table-row__title"
@@ -471,9 +471,9 @@ const TaskManagerTaskTableRow = memo<TaskManagerTaskTableRowProps>(({
               {task.title}
             </button>
             {isRecurringTemplate ? (
-              <DSTag size="sm" color="purple" icon="sync">重复规则</DSTag>
+              <DSTag size="sm" color="purple" icon="sync" style={{ flexShrink: 0 }}>重复规则</DSTag>
             ) : isRecurringOccurrence ? (
-              <DSTag size="sm" color="grey">重复日程</DSTag>
+              <DSTag size="sm" color="grey" style={{ flexShrink: 0 }}>重复日程</DSTag>
             ) : null}
           </div>
           {task.description ? (

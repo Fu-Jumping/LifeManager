@@ -41,6 +41,7 @@ interface Props {
   onRename?: (newName: string) => boolean | void | Promise<boolean | void>;
   isSaving?: boolean;
   saveState?: NotesSaveState;
+  readOnly?: boolean;
   titleEditable?: boolean;
   showTitlebar?: boolean;
   fontFamily?: 'sans' | 'serif';
@@ -69,6 +70,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   onRename,
   isSaving = false,
   saveState,
+  readOnly = false,
   titleEditable = true,
   showTitlebar = true,
   fontFamily = 'sans',
@@ -193,6 +195,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   };
 
   const handleTitleBlur = async () => {
+    if (readOnly) return;
     const sourceFileName = fileNameRef.current;
     const previousTitle = getDisplayTitle(sourceFileName);
     const nextTitle = title.trim();
@@ -436,7 +439,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   };
 
   const handleEditablePasteCapture: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
-    if (isPreviewMode || isSourceMode) {
+    if (isPreviewMode || isSourceMode || readOnly) {
       return;
     }
     const target = event.target;
@@ -500,7 +503,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
         <NotesEditorTitlebar
           title={title}
           relativePath={relativePath}
-          titleEditable={titleEditable}
+          titleEditable={titleEditable && !readOnly}
           resolvedSaveState={resolvedSaveState}
           onTitleChange={handleTitleChange}
           onTitleBlur={() => {
@@ -553,6 +556,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
           uploadImageMode={uploadImageMode}
           sessionKey={effectiveSessionKey}
           hidden={isSourceMode || isPreviewMode}
+          readOnly={readOnly}
           displayMode={displayMode}
           isDarkMode={isDarkMode}
           editorRef={editorRef}
@@ -569,8 +573,11 @@ const MdxEditorWrapper: React.FC<Props> = ({
             className="notes-editor-source"
             aria-label="Markdown 源码"
             value={markdown}
+            readOnly={readOnly}
             spellCheck={false}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              if (!readOnly) onChange(event.target.value);
+            }}
           />
         ) : null}
         {isPreviewMode ? (

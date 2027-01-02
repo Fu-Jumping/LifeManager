@@ -289,16 +289,17 @@ export const createTaskProgressCommands = (
   const taskRepo = deps.taskRepo ?? taskRepository;
   const progressRepo = deps.progressRepo ?? progressRepository;
   const appRepo = deps.appRepo;
+  const effectiveAppRepo = appRepo ?? appRepository;
 
   const readDayStartHour = async (): Promise<number> => {
     if (appRepo && typeof appRepo.readSnapshot === 'function') {
-      const snapshot = await appRepo.readSnapshot().catch(() => undefined);
+      const snapshot = await appRepo.readSnapshot();
       return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
     }
     if (deps.taskRepo || deps.progressRepo) {
       return 0;
     }
-    const snapshot = await appRepository.readSnapshot().catch(() => undefined);
+    const snapshot = await appRepository.readSnapshot();
     return normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
   };
 
@@ -726,10 +727,10 @@ export const createTaskProgressCommands = (
             rollbackStack.push(() =>
               appRepo.writeCollection!('taskOccurrences', built.prevSnapshots.taskOccurrences),
             );
-          } else if (!deps.taskRepo && !deps.progressRepo) {
-            await appRepository.writeCollection('taskOccurrences', built.taskOccurrences);
+          } else if (!deps.taskRepo && !deps.progressRepo && typeof effectiveAppRepo.writeCollection === 'function') {
+            await effectiveAppRepo.writeCollection('taskOccurrences', built.taskOccurrences);
             rollbackStack.push(() =>
-              appRepository.writeCollection('taskOccurrences', built.prevSnapshots.taskOccurrences),
+              effectiveAppRepo.writeCollection!('taskOccurrences', built.prevSnapshots.taskOccurrences),
             );
           }
         }
@@ -740,10 +741,10 @@ export const createTaskProgressCommands = (
             rollbackStack.push(() =>
               appRepo.writeCollection!('focusLogs', built.prevSnapshots.focusLogs),
             );
-          } else if (!deps.taskRepo && !deps.progressRepo) {
-            await appRepository.writeCollection('focusLogs', built.focusLogs);
+          } else if (!deps.taskRepo && !deps.progressRepo && typeof effectiveAppRepo.writeCollection === 'function') {
+            await effectiveAppRepo.writeCollection('focusLogs', built.focusLogs);
             rollbackStack.push(() =>
-              appRepository.writeCollection('focusLogs', built.prevSnapshots.focusLogs),
+              effectiveAppRepo.writeCollection!('focusLogs', built.prevSnapshots.focusLogs),
             );
           }
         }
@@ -767,249 +768,293 @@ export const createTaskProgressCommands = (
   return {
     applyTaskProgress: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOps(['progressRecords', 'tasks'], async () => {
-        if (!deps.taskRepo && !deps.progressRepo && !appRepo) {
-          invalidateRawDbSnapshot();
-        }
-        let recordDate: string;
-        let logicalToday: string;
-        let dayStartHour: number;
-        let tasks: Task[];
-        let progressRecords: ProgressRecord[];
+        const useDefaultAtomicRepo = !deps.taskRepo && !deps.progressRepo && !appRepo;
+        const maxAttempts = useDefaultAtomicRepo ? MAX_CONFLICT_ATTEMPTS : 1;
 
-        if (!deps.taskRepo && !deps.progressRepo && appRepo) {
-          const dbSnapshot = await appRepo.readSnapshot();
-          dayStartHour = normalizeDayStartHour(dbSnapshot?.settings?.schedule?.dayStartHour);
-          logicalToday = formatLogicalDate(nowIso, dayStartHour);
-          recordDate = input.date ?? logicalToday;
-          tasks = Array.isArray(dbSnapshot?.tasks) ? dbSnapshot.tasks : [];
-          progressRecords = Array.isArray(dbSnapshot?.progressRecords) ? dbSnapshot.progressRecords : [];
-        } else {
-          const ctx = await resolveEffectiveContext(input.date, nowIso);
-          recordDate = ctx.date;
-          logicalToday = ctx.logicalToday;
-          dayStartHour = ctx.dayStartHour;
-          [tasks, progressRecords] = await Promise.all([
-            readTasksList(),
-            readProgressRecordsList(),
-          ]);
-        }
-        const clampDate = logicalToday;
-      const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
-
-      if (!task?.progressConfig) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const dateDiff = isValidCalendarDate(recordDate)
-        ? diffCalendarDaysUtc(logicalToday, recordDate)
-        : null;
-      if (dateDiff === null || dateDiff > 0) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const snapshot = getTaskProgressSnapshot(task, clampDate, dayStartHour);
-      if (!snapshot) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      if (input.mode === 'absolute' && input.value < 0) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      if ((snapshot.isDayProgress || !snapshot.isTime) && !Number.isInteger(input.value)) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const nextValueBase = normalizeInputValue(task, input.value, snapshot);
-      if (!isSafeProgressValue(nextValueBase)) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const rawNextBase =
-        input.mode === 'absolute'
-          ? nextValueBase
-          : snapshot.currentBase + nextValueBase;
-      if (!Number.isFinite(rawNextBase) || rawNextBase < 0 || rawNextBase > MAX_SAFE_PROGRESS_VALUE) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const startDate = resolveProjectStartDate(task, dayStartHour);
-      if (startDate && isValidCalendarDate(startDate)) {
-        const recordBeforeStart = diffCalendarDaysUtc(startDate, recordDate);
-        if (recordBeforeStart !== null && recordBeforeStart < 0) {
-          return {
-            changed: false,
-            task,
-            tasks,
-            progressRecords,
-            reopened: false,
-          };
-        }
-      }
-
-      const startDiff = startDate ? diffCalendarDaysUtc(clampDate, startDate) : null;
-      const isBeforeStart = startDiff !== null
-        ? startDiff > 0
-        : Boolean(startDate && dayjs(clampDate).isBefore(dayjs(startDate), 'day'));
-      if (isBeforeStart && (rawNextBase > snapshot.currentBase || (input.mode === 'delta' && input.value > 0))) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const maxAllowedDays = snapshot.isDayProgress ? maxDaysInclusive(startDate, clampDate) : Infinity;
-      const nextBase = snapshot.isDayProgress
-        ? (
-            rawNextBase > snapshot.currentBase
-              ? Math.min(rawNextBase, Math.max(snapshot.currentBase, maxAllowedDays))
-              : Math.max(0, rawNextBase)
-          )
-        : Math.max(0, rawNextBase);
-      const delta = nextBase - snapshot.currentBase;
-      if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-      const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase
-        || (!snapshot.isTime && typeof task.progressConfig.currentCount === 'number' && !Number.isInteger(task.progressConfig.currentCount));
-
-      if (delta === 0 && !needsNormalization) {
-        return {
-          changed: false,
-          task,
-          tasks,
-          progressRecords,
-          reopened: false,
-        };
-      }
-
-      const taskForProgress: Task = input.clearManualStatus && task.projectMeta?.manualStatus
-        ? {
-            ...task,
-            projectMeta: {
-              ...task.projectMeta,
-              manualStatus: null,
-            },
+        for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          if (useDefaultAtomicRepo) {
+            invalidateRawDbSnapshot();
           }
-        : task;
+          const genSnap = useDefaultAtomicRepo && typeof window !== 'undefined'
+            ? await window.electronAPI?.dbGetGenerations?.()
+            : undefined;
+          let recordDate: string;
+          let logicalToday: string;
+          let dayStartHour: number;
+          let tasks: Task[];
+          let progressRecords: ProgressRecord[];
 
-      const { task: nextTask, reopened } = buildNextTaskForProgress(
-        taskForProgress,
-        delta === 0 ? snapshot.currentBase : nextBase,
-        snapshot.totalBase,
-        clampDate,
-        nowIso,
-        dayStartHour,
-      );
-      const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
+          if (!deps.taskRepo && !deps.progressRepo) {
+            const dbSnapshot = await effectiveAppRepo.readSnapshot();
+            dayStartHour = normalizeDayStartHour(dbSnapshot?.settings?.schedule?.dayStartHour);
+            logicalToday = formatLogicalDate(nowIso, dayStartHour);
+            recordDate = input.date ?? logicalToday;
+            tasks = Array.isArray(dbSnapshot?.tasks) ? dbSnapshot.tasks : [];
+            progressRecords = Array.isArray(dbSnapshot?.progressRecords) ? dbSnapshot.progressRecords : [];
+          } else {
+            const ctx = await resolveEffectiveContext(input.date, nowIso);
+            recordDate = ctx.date;
+            logicalToday = ctx.logicalToday;
+            dayStartHour = ctx.dayStartHour;
+            [tasks, progressRecords] = await Promise.all([
+              readTasksList(),
+              readProgressRecordsList(),
+            ]);
+          }
+          const clampDate = logicalToday;
+          const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
-      if (delta === 0) {
-        await writeTasksList(nextTasks);
-        return {
-          changed: true,
-          task: nextTask,
-          tasks: nextTasks,
-          progressRecords,
-          reopened,
-        };
-      }
+          if (!task?.progressConfig) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
 
-      const record: ProgressRecord = {
-        id: uuidv4(),
-        taskId: task.id,
-        date: recordDate,
-        unitType: snapshot.unitType,
-        delta,
-        note: input.mode === 'absolute' ? input.absoluteNote : input.deltaNote,
-        source: input.source,
-        createdAt: nowIso,
-      };
-      const nextProgressRecords = [...progressRecords, record];
+          const dateDiff = isValidCalendarDate(recordDate)
+            ? diffCalendarDaysUtc(logicalToday, recordDate)
+            : null;
+          if (dateDiff === null || dateDiff > 0) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
 
-      if (!deps.taskRepo && !deps.progressRepo && appRepo && typeof appRepo.writeCollections === 'function') {
-        await appRepo.writeCollections({
-          tasks: nextTasks,
-          progressRecords: nextProgressRecords,
-        });
-      } else {
-        await writeTasksList(nextTasks);
-        try {
-          await writeProgressRecordsList(nextProgressRecords);
-        } catch (error) {
-          await writeTasksList(tasks).catch(() => undefined);
-          throw error;
+          const snapshot = getTaskProgressSnapshot(task, clampDate, dayStartHour);
+          if (!snapshot) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          if (typeof input.value !== 'number' || !Number.isFinite(input.value)) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          if (input.mode === 'absolute' && input.value < 0) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          if ((snapshot.isDayProgress || !snapshot.isTime) && !Number.isInteger(input.value)) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          const nextValueBase = normalizeInputValue(task, input.value, snapshot);
+          if (!isSafeProgressValue(nextValueBase)) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          const rawNextBase =
+            input.mode === 'absolute'
+              ? nextValueBase
+              : snapshot.currentBase + nextValueBase;
+          if (!Number.isFinite(rawNextBase) || rawNextBase < 0 || rawNextBase > MAX_SAFE_PROGRESS_VALUE) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          const startDate = resolveProjectStartDate(task, dayStartHour);
+          if (startDate && isValidCalendarDate(startDate)) {
+            const recordBeforeStart = diffCalendarDaysUtc(startDate, recordDate);
+            if (recordBeforeStart !== null && recordBeforeStart < 0) {
+              return {
+                changed: false,
+                task,
+                tasks,
+                progressRecords,
+                reopened: false,
+              };
+            }
+          }
+
+          const startDiff = startDate ? diffCalendarDaysUtc(clampDate, startDate) : null;
+          const isBeforeStart = startDiff !== null
+            ? startDiff > 0
+            : Boolean(startDate && dayjs(clampDate).isBefore(dayjs(startDate), 'day'));
+          if (isBeforeStart && (rawNextBase > snapshot.currentBase || (input.mode === 'delta' && input.value > 0))) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          const maxAllowedDays = snapshot.isDayProgress ? maxDaysInclusive(startDate, clampDate) : Infinity;
+          const nextBase = snapshot.isDayProgress
+            ? (
+                rawNextBase > snapshot.currentBase
+                  ? Math.min(rawNextBase, Math.max(snapshot.currentBase, maxAllowedDays))
+                  : Math.max(0, rawNextBase)
+              )
+            : Math.max(0, rawNextBase);
+          const delta = nextBase - snapshot.currentBase;
+          if (!isSafeProgressValue(nextBase) || !isSafeProgressValue(delta)) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+          const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase
+            || (!snapshot.isTime && typeof task.progressConfig.currentCount === 'number' && !Number.isInteger(task.progressConfig.currentCount));
+
+          if (delta === 0 && !needsNormalization) {
+            return {
+              changed: false,
+              task,
+              tasks,
+              progressRecords,
+              reopened: false,
+            };
+          }
+
+          const taskForProgress: Task = input.clearManualStatus && task.projectMeta?.manualStatus
+            ? {
+                ...task,
+                projectMeta: {
+                  ...task.projectMeta,
+                  manualStatus: null,
+                },
+              }
+            : task;
+
+          const { task: nextTask, reopened } = buildNextTaskForProgress(
+            taskForProgress,
+            delta === 0 ? snapshot.currentBase : nextBase,
+            snapshot.totalBase,
+            clampDate,
+            nowIso,
+            dayStartHour,
+          );
+          const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
+
+          try {
+            if (delta === 0) {
+              if (useDefaultAtomicRepo) {
+                const tasksGen = genSnap?.collectionGenerations?.tasks;
+                await appRepository.writeCollection(
+                  'tasks',
+                  nextTasks,
+                  typeof tasksGen === 'number'
+                    ? { expectedGeneration: tasksGen, conflictMode: 'reject' }
+                    : undefined,
+                );
+              } else {
+                await writeTasksList(nextTasks);
+              }
+              return {
+                changed: true,
+                task: nextTask,
+                tasks: nextTasks,
+                progressRecords,
+                reopened,
+              };
+            }
+
+            const record: ProgressRecord = {
+              id: uuidv4(),
+              taskId: task.id,
+              date: recordDate,
+              unitType: snapshot.unitType,
+              delta,
+              note: input.mode === 'absolute' ? input.absoluteNote : input.deltaNote,
+              source: input.source,
+              createdAt: nowIso,
+            };
+            const nextProgressRecords = [...progressRecords, record];
+
+            const writeCollections = !deps.taskRepo && !deps.progressRepo
+              ? effectiveAppRepo.writeCollections
+              : undefined;
+            if (typeof writeCollections === 'function') {
+              const expectedGenerations: Partial<Record<keyof DBData, number>> = {};
+              if (useDefaultAtomicRepo) {
+                if (typeof genSnap?.collectionGenerations?.tasks === 'number') {
+                  expectedGenerations.tasks = genSnap.collectionGenerations.tasks;
+                }
+                if (typeof genSnap?.collectionGenerations?.progressRecords === 'number') {
+                  expectedGenerations.progressRecords = genSnap.collectionGenerations.progressRecords;
+                }
+              }
+              await writeCollections(
+                {
+                  tasks: nextTasks,
+                  progressRecords: nextProgressRecords,
+                },
+                useDefaultAtomicRepo && Object.keys(expectedGenerations).length > 0
+                  ? { expectedGenerations, conflictMode: 'reject' }
+                  : undefined,
+              );
+            } else {
+              await writeTasksList(nextTasks);
+              try {
+                await writeProgressRecordsList(nextProgressRecords);
+              } catch (error) {
+                await writeTasksList(tasks).catch(() => undefined);
+                throw error;
+              }
+            }
+
+            return {
+              changed: true,
+              task: nextTask,
+              tasks: nextTasks,
+              progressRecords: nextProgressRecords,
+              record,
+              reopened,
+            };
+          } catch (error) {
+            if (useDefaultAtomicRepo && isDBGenerationConflictError(error) && attempt + 1 < maxAttempts) {
+              continue;
+            }
+            throw error;
+          }
         }
-      }
-
-        return {
-          changed: true,
-          task: nextTask,
-          tasks: nextTasks,
-          progressRecords: nextProgressRecords,
-          record,
-          reopened,
-        };
+        throw new Error('Failed to apply task progress after conflict retries');
       }),
     setProjectTaskStatus: (input, nowIso = new Date().toISOString()) =>
       enqueueCollectionOp('tasks', async () => {

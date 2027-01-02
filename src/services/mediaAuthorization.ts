@@ -9,8 +9,28 @@ import {
 
 type MediaSource = string | null | undefined;
 
+const MAX_AUTHORIZED_MEDIA_CACHE_SIZE = 2000;
 const authorizedLocalMediaPaths = new Set<string>();
 const pendingAuthorizationByPath = new Map<string, Promise<void>>();
+let mediaAuthCacheGeneration = 0;
+
+const rememberAuthorizedPath = (filePath: string): void => {
+  if (authorizedLocalMediaPaths.has(filePath)) {
+    authorizedLocalMediaPaths.delete(filePath);
+  }
+  authorizedLocalMediaPaths.add(filePath);
+  while (authorizedLocalMediaPaths.size > MAX_AUTHORIZED_MEDIA_CACHE_SIZE) {
+    const oldest = authorizedLocalMediaPaths.values().next().value;
+    if (oldest === undefined) break;
+    authorizedLocalMediaPaths.delete(oldest);
+  }
+};
+
+export const clearAuthorizedLocalMediaCache = (): void => {
+  mediaAuthCacheGeneration += 1;
+  authorizedLocalMediaPaths.clear();
+  pendingAuthorizationByPath.clear();
+};
 
 const toUniqueLocalMediaPaths = (sources: MediaSource[]) => {
   const seen = new Set<string>();
@@ -77,7 +97,7 @@ const useAuthorizedResolvedLocalMediaUrl = (source: MediaSource, resolvedUrl: st
 export const rememberAuthorizedLocalMedia = (sources: MediaSource[]) => {
   const filePaths = toUniqueLocalMediaPaths(sources);
   for (const filePath of filePaths) {
-    authorizedLocalMediaPaths.add(filePath);
+    rememberAuthorizedPath(filePath);
   }
   return filePaths;
 };
@@ -111,35 +131,32 @@ export const ensureLocalMediaAuthorized = async (sources: MediaSource[]) => {
 
   if (batchToAuthorize.length > 0 && window.electronAPI?.authorizeMediaPaths) {
     const authorizeMediaPaths = window.electronAPI.authorizeMediaPaths;
+    const requestGeneration = mediaAuthCacheGeneration;
     const authorizationPromise = (async () => {
       for (let offset = 0; offset < batchToAuthorize.length; offset += MEDIA_AUTH_BATCH_SIZE) {
         const chunk = batchToAuthorize.slice(offset, offset + MEDIA_AUTH_BATCH_SIZE);
         const authorizedResult = await authorizeMediaPaths(chunk);
+        if (requestGeneration !== mediaAuthCacheGeneration) {
+          return;
+        }
         if (Array.isArray(authorizedResult)) {
-          if (
-            chunk.length === 1
-            && authorizedResult.length === 1
-            && typeof authorizedResult[0] === 'string'
-            && authorizedResult[0].trim().length > 0
-          ) {
-            authorizedLocalMediaPaths.add(chunk[0]!);
-          } else {
-            const authorizedKeys = new Set(authorizedResult.map(toComparableMediaPath));
-            for (const filePath of chunk) {
-              if (authorizedKeys.has(toComparableMediaPath(filePath))) {
-                authorizedLocalMediaPaths.add(filePath);
-              }
-            }
-          }
-        } else if (authorizedResult === undefined) {
+          const authorizedKeys = new Set(
+            authorizedResult
+              .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+              .map(toComparableMediaPath),
+          );
           for (const filePath of chunk) {
-            authorizedLocalMediaPaths.add(filePath);
+            if (authorizedKeys.has(toComparableMediaPath(filePath))) {
+              rememberAuthorizedPath(filePath);
+            }
           }
         }
       }
     })().finally(() => {
       for (const filePath of batchToAuthorize) {
-        pendingAuthorizationByPath.delete(filePath);
+        if (pendingAuthorizationByPath.get(filePath) === authorizationPromise) {
+          pendingAuthorizationByPath.delete(filePath);
+        }
       }
     });
 

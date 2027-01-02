@@ -145,6 +145,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const initialNextWeekPlanNotesRef = useRef('');
     const loadingRef = useRef(false);
     const savingRef = useRef(false);
+    const pendingReloadAfterSaveRef = useRef(false);
     const exportingRef = useRef(false);
     const launchingAiRef = useRef(false);
     const loadSeqRef = useRef(0);
@@ -271,6 +272,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             void loadDataRef.current();
         } else {
             loadSeqRef.current += 1;
+            pendingReloadAfterSaveRef.current = false;
             dirtyConfirmRef.current?.destroy();
             dirtyConfirmRef.current = null;
             dirtyConfirmOpenRef.current = false;
@@ -288,6 +290,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return () => {
             mountedRef.current = false;
             loadSeqRef.current += 1;
+            pendingReloadAfterSaveRef.current = false;
             exportAbortControllerRef.current?.abort();
             exportAbortControllerRef.current = null;
             exportConfirmDestroyRef.current?.();
@@ -305,10 +308,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     useEffect(() => {
         const handleDbUpdated = (event: Event) => {
             const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
-            if (!visible || savingRef.current) {
+            if (!visible) {
                 return;
             }
             if (detail?.key && !WEEKLY_REVIEW_RELEVANT_DB_KEYS.has(detail.key)) {
+                return;
+            }
+            if (savingRef.current) {
+                pendingReloadAfterSaveRef.current = true;
                 return;
             }
             if (detail?.key === 'weeklyReviews' && Array.isArray(detail.value)) {
@@ -708,9 +715,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         } finally {
             savingRef.current = false;
             loadingRef.current = false;
+            const shouldReloadAfterSave = pendingReloadAfterSaveRef.current;
+            pendingReloadAfterSaveRef.current = false;
             if (mountedRef.current) {
                 setSaving(false);
                 setLoading(false);
+                if (shouldReloadAfterSave && visibleRef.current) {
+                    void loadDataRef.current({ preserveDraft: true });
+                }
             }
         }
     };

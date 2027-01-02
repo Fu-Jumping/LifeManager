@@ -157,6 +157,7 @@ interface NotesEditableMdxSurfaceProps {
   uploadImageMode?: 'notes' | 'journal';
   sessionKey?: string | number;
   hidden?: boolean;
+  readOnly?: boolean;
   displayMode: NotesEditorDisplayMode;
   isDarkMode: boolean;
   editorRef: React.RefObject<MDXEditorMethods | null>;
@@ -280,6 +281,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   uploadImageMode = 'notes',
   sessionKey,
   hidden = false,
+  readOnly = false,
   displayMode,
   isDarkMode,
   editorRef,
@@ -289,6 +291,8 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   onSwitchToSourceMode,
 }) => {
   const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const effectiveBaseDir = useMemo(() => {
     if (baseDir !== undefined) {
       return baseDir || null;
@@ -448,6 +452,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   };
 
   const applyMdxChange = (nextMarkdown: string, initialMarkdownNormalize?: boolean) => {
+    if (readOnlyRef.current) return;
     const restoredBody = restoreMarkdownAfterMdxSerialize(nextMarkdown);
     if (initialMarkdownNormalize === true) {
       if (parseErrorRef.current === null) {
@@ -472,6 +477,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   };
 
   const safeInsertMarkdown = (markdownToInsert: string): boolean => {
+    if (readOnlyRef.current) return false;
     const editor = editorRef.current;
     if (!editor) {
       return false;
@@ -778,7 +784,9 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
               <button
                 type="button"
                 className="notes-frontmatter-banner__btn is-danger"
+                disabled={readOnly}
                 onClick={() => {
+                  if (readOnlyRef.current) return;
                   frontmatterPrefixRef.current = '';
                   setFrontmatterDraft(null);
                   setFrontmatterDraftError(null);
@@ -796,9 +804,11 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
                 className="notes-frontmatter-banner__editor"
                 aria-label="文档属性头 YAML"
                 value={frontmatterDraft ?? frontmatterInfo.yamlContent}
+                readOnly={readOnly}
                 spellCheck={false}
                 rows={Math.min(10, Math.max(2, (frontmatterDraft ?? frontmatterInfo.yamlContent).split('\n').length))}
                 onChange={(event) => {
+                  if (readOnlyRef.current) return;
                   const nextYaml = event.target.value;
                   if (/^[ \t]*(?:---|\.\.\.)[ \t]*$/m.test(nextYaml)) {
                     setFrontmatterDraft(nextYaml);
@@ -891,8 +901,10 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             className="notes-editor-source notes-editor-fallback-source"
             aria-label="兼容纯文本编辑"
             value={markdown}
+            readOnly={readOnly}
             spellCheck={false}
             onChange={(event) => {
+              if (readOnlyRef.current) return;
               const rawValue = event.target.value;
               const nextFm = splitMarkdownFrontmatter(rawValue);
               lastSyncedMarkdownRef.current = prepareBodyForMdx(nextFm.body, mediaResolveOptionsRef.current);
@@ -931,6 +943,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
             ref={editorRef}
             key={`${effectiveSessionKey}::${editorInstanceKey}`}
             markdown={sanitizedMarkdown}
+            readOnly={readOnly}
             toMarkdownOptions={DEFAULT_MDX_TO_MARKDOWN_OPTIONS}
             onError={(payload) => {
               if (activePasteInsertRef.current) {

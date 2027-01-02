@@ -7,7 +7,9 @@ import MdxEditorWrapper from '../components/Editor/MdxEditorWrapper';
 const testState = vi.hoisted(() => ({
   currentBlockTypeSignal: Symbol('currentBlockType'),
   applyBlockTypeSignal: Symbol('applyBlockType'),
+  readOnlySignal: Symbol('readOnly'),
   currentBlockType: 'paragraph',
+  readOnly: false,
   capturedMdxEditorProps: null as Record<string, any> | null,
   publishedBlockTypes: [] as string[],
 }));
@@ -33,8 +35,11 @@ vi.mock('../components/Editor/NotesUndoRedo', () => ({
 }));
 
 vi.mock('@mdxeditor/gurx', () => ({
-  useCellValue: (signal: unknown) =>
-    signal === testState.currentBlockTypeSignal ? testState.currentBlockType : undefined,
+  useCellValue: (signal: unknown) => {
+    if (signal === testState.currentBlockTypeSignal) return testState.currentBlockType;
+    if (signal === testState.readOnlySignal) return testState.readOnly;
+    return undefined;
+  },
   usePublisher: (signal: unknown) => (value: string) => {
     if (signal === testState.applyBlockTypeSignal) {
       testState.publishedBlockTypes.push(value);
@@ -48,6 +53,7 @@ vi.mock('@mdxeditor/editor', async () => {
   return {
     currentBlockType$: testState.currentBlockTypeSignal,
     applyBlockType$: testState.applyBlockTypeSignal,
+    readOnly$: testState.readOnlySignal,
     useTranslation: () =>
       testState.capturedMdxEditorProps?.translation ??
       ((_: string, defaultValue: string, interpolations?: Record<string, unknown>) =>
@@ -122,6 +128,7 @@ vi.mock('@mdxeditor/editor', async () => {
 describe('Notes toolbar layout', () => {
   beforeEach(() => {
     testState.currentBlockType = 'paragraph';
+    testState.readOnly = false;
     testState.capturedMdxEditorProps = null;
     testState.publishedBlockTypes = [];
     localStorage.clear();
@@ -292,5 +299,22 @@ describe('Notes toolbar layout', () => {
 
     expect(screen.getByTestId('markdown-read-renderer')).toBeInTheDocument();
     expect(screen.getByTestId('mdx-toolbar')).not.toBeVisible();
+  });
+
+  it('forwards readOnly to MDXEditor and disables block type controls when locked', () => {
+    testState.readOnly = true;
+    render(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} readOnly />);
+
+    expect(testState.capturedMdxEditorProps?.readOnly).toBe(true);
+    const paragraphButton = screen.getByRole('button', { name: '段落' });
+    const quoteButton = screen.getByRole('button', { name: '引用' });
+    const headingButton = screen.getByRole('button', { name: '标题级别' });
+    expect(paragraphButton).toBeDisabled();
+    expect(quoteButton).toBeDisabled();
+    expect(headingButton).toBeDisabled();
+
+    fireEvent.click(paragraphButton);
+    fireEvent.click(quoteButton);
+    expect(testState.publishedBlockTypes).toEqual([]);
   });
 });

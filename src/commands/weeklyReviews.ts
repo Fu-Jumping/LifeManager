@@ -123,6 +123,17 @@ export const createWeeklyReviewCommands = (
           }
           const expectedGen = canGuardGen ? await readCollectionGeneration('weeklyReviews') : undefined;
           const reviews = await repository.readAll();
+          const deletedRequestedReview = options?.rejectIfDeleted && input.id
+            ? reviews.find(
+              (review) =>
+                review.id === input.id
+                && isSameWeekRange(review, input)
+                && Boolean(review.deletedAt),
+            )
+            : undefined;
+          if (deletedRequestedReview) {
+            throw new Error('该周回顾已被删除');
+          }
           const targetReview = resolveTargetReview(reviews, input);
           if (options?.rejectIfDeleted && targetReview?.deletedAt) {
             throw new Error('该周回顾已被删除');

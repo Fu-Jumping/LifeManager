@@ -39,6 +39,7 @@ export const useFocusDisplaySettings = (
     () => readDisplaySettingsFromAppSettings(appSettings),
   );
   const displaySettingsRef = React.useRef(displaySettings);
+  const confirmedSettingsRef = React.useRef(displaySettings);
   const appSettingsDisplayRef = React.useRef(displaySettings);
   const migrationAttemptedRef = React.useRef(false);
   const updateSequenceRef = React.useRef(0);
@@ -57,7 +58,6 @@ export const useFocusDisplaySettings = (
 
   const persistDisplaySettings = React.useCallback((nextSettings: FocusDisplaySettings) => {
     const normalizedSettings = normalizeFocusDisplaySettings(nextSettings);
-    const previousSettings = displaySettingsRef.current;
     const sequence = updateSequenceRef.current + 1;
     updateSequenceRef.current = sequence;
     pendingUpdateRef.current = {
@@ -72,18 +72,19 @@ export const useFocusDisplaySettings = (
         display: normalizedSettings,
       },
     }).then((result) => {
-      if (sequence === updateSequenceRef.current) {
+      if (sequence === updateSequenceRef.current && pendingUpdateRef.current?.sequence === sequence) {
         pendingUpdateRef.current = null;
         const savedSettings = readDisplaySettingsFromAppSettings(result.settings);
+        confirmedSettingsRef.current = savedSettings;
         appSettingsDisplayRef.current = savedSettings;
         setDisplaySettings(savedSettings);
       }
       return result;
     }).catch((error) => {
       console.error('Failed to save focus display settings', error);
-      if (sequence === updateSequenceRef.current) {
+      if (sequence === updateSequenceRef.current && pendingUpdateRef.current?.sequence === sequence) {
         pendingUpdateRef.current = null;
-        setDisplaySettings(previousSettings);
+        setDisplaySettings(confirmedSettingsRef.current);
       }
       throw error;
     });
@@ -103,6 +104,7 @@ export const useFocusDisplaySettings = (
     if (isSameDisplaySettings(appSettingsDisplayRef.current, nextAppDisplaySettings)) {
       return;
     }
+    confirmedSettingsRef.current = nextAppDisplaySettings;
     appSettingsDisplayRef.current = nextAppDisplaySettings;
     setDisplaySettings(nextAppDisplaySettings);
   }, [appSettings, setDisplaySettings]);
@@ -119,11 +121,16 @@ export const useFocusDisplaySettings = (
     }
     if (!legacyValue) return;
 
-    let parsedLegacyValue: unknown = {};
+    let parsedLegacyValue: unknown;
     try {
       parsedLegacyValue = JSON.parse(legacyValue);
     } catch (error) {
       console.error('Failed to parse legacy focus display settings', error);
+      return;
+    }
+    if (!parsedLegacyValue || typeof parsedLegacyValue !== 'object' || Array.isArray(parsedLegacyValue)) {
+      console.error('Invalid legacy focus display settings payload');
+      return;
     }
 
     const migratedSettings = normalizeLegacyFocusDisplaySettings(parsedLegacyValue);
@@ -146,18 +153,37 @@ export const useFocusDisplaySettings = (
       } | undefined;
 
       if (detail?.key !== 'settings') return;
+      const isResetPayload = detail.value === undefined || detail.value === null;
+      if (
+        !isResetPayload
+        && (typeof detail.value !== 'object' || Array.isArray(detail.value))
+      ) {
+        return;
+      }
       const nextAppDisplaySettings = readDisplaySettingsFromAppSettings(
-        detail.value as AppSettings | null | undefined,
+        isResetPayload ? undefined : (detail.value as AppSettings),
       );
+      if (isResetPayload) {
+        pendingUpdateRef.current = null;
+        updateSequenceRef.current += 1;
+        confirmedSettingsRef.current = nextAppDisplaySettings;
+        appSettingsDisplayRef.current = nextAppDisplaySettings;
+        setDisplaySettings(nextAppDisplaySettings);
+        return;
+      }
       const pending = pendingUpdateRef.current;
       if (pending) {
         if (isSameDisplaySettings(nextAppDisplaySettings, pending.optimisticSettings)) {
           pendingUpdateRef.current = null;
+          updateSequenceRef.current += 1;
+          confirmedSettingsRef.current = nextAppDisplaySettings;
           appSettingsDisplayRef.current = nextAppDisplaySettings;
           setDisplaySettings(nextAppDisplaySettings);
         }
         return;
       }
+      updateSequenceRef.current += 1;
+      confirmedSettingsRef.current = nextAppDisplaySettings;
       appSettingsDisplayRef.current = nextAppDisplaySettings;
       setDisplaySettings(nextAppDisplaySettings);
     };

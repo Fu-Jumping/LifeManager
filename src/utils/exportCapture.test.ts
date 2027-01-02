@@ -730,4 +730,63 @@ describe('captureElementToPngDataUrl', () => {
       warnSpy.mockRestore();
     }
   });
+
+  it('G3-01: does not upscale back to scale=2 in onclone after forced scale=1 retry when preStripExceededLimit is true', async () => {
+    window.requestAnimationFrame = vi.fn((callback: FrameRequestCallback) => {
+      callback(16);
+      return 1;
+    });
+
+    const element = document.createElement('div');
+    // Pre-strip height must exceed MAX_EXPORT_DIMENSION (16384px) so resolveExportScale throws
+    // and captureElementToPngDataUrl actually sets preStripExceededLimit = true.
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 17000 });
+    element.getBoundingClientRect = () => ({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 1080,
+      bottom: 17000,
+      width: 1080,
+      height: 17000,
+      toJSON: () => ({}),
+    });
+
+    const brokenImg = document.createElement('img');
+    brokenImg.src = 'lifemanager-file://C/broken-large.png';
+    Object.defineProperty(brokenImg, 'complete', { configurable: true, get: () => false });
+    (brokenImg as HTMLImageElement & { decode: () => Promise<void> }).decode = vi.fn(
+      () => Promise.reject(new Error('decode failed')),
+    );
+    element.appendChild(brokenImg);
+    document.body.appendChild(element);
+
+    setTimeout(() => brokenImg.dispatchEvent(new Event('error')), 0);
+
+    const attemptedScales: number[] = [];
+    html2canvasMock.mockImplementation(async (_el: HTMLElement, opts?: Record<string, unknown>) => {
+      const clonedDocument = document.implementation.createHTMLDocument('clone');
+      clonedDocument.body.innerHTML = element.outerHTML;
+      const clonedEl = clonedDocument.body.firstElementChild as HTMLElement;
+      // After hiding failed image, height drops to 2000 so scale=2 fits budget on attempt 1
+      Object.defineProperty(clonedEl, 'scrollHeight', { configurable: true, value: 2000 });
+      await (opts?.onclone as ((doc: Document, el: HTMLElement) => Promise<void>) | undefined)?.(clonedDocument, clonedEl);
+      const effectiveScale = Number(opts?.scale) || 1;
+      attemptedScales.push(effectiveScale);
+      // Simulate oversized canvas output at scale=2 to force retry at scale=1
+      if (effectiveScale > 1) {
+        return { width: 20000, height: 4000, toDataURL: () => 'data:image/png;base64,unused' };
+      }
+      return { width: 1080, height: 2000, toDataURL: () => 'data:image/png;base64,retry-scale-1-ok' };
+    });
+
+    const autoOpts = buildExportHtml2CanvasOptions(element);
+    await expect(
+      captureElementToPngDataUrl(element, { frameCount: 1, html2canvas: autoOpts }),
+    ).resolves.toBe('data:image/png;base64,retry-scale-1-ok');
+
+    expect(attemptedScales).toEqual([2, 1]);
+    expect(html2canvasMock).toHaveBeenCalledTimes(2);
+  });
 });

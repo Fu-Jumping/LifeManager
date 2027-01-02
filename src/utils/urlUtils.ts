@@ -101,7 +101,7 @@ const decodeUrlToPath = (urlString: string): string | null => {
   const host = safeDecodeURIComponent(url.host);
   const pathname = safeDecodePathname(url.pathname);
 
-  if (host === UNC_HOST_SENTINEL) {
+  if (host.toLowerCase() === UNC_HOST_SENTINEL) {
     const cleanRest = pathname.replace(/^\/+/, '');
     return cleanRest ? `//${cleanRest}` : null;
   }
@@ -112,6 +112,10 @@ const decodeUrlToPath = (urlString: string): string | null => {
 
   if (/^[a-zA-Z]:$/.test(host)) {
     return `${host[0].toUpperCase()}:${pathname}`;
+  }
+
+  if (url.protocol === 'lifemanager-file:' && host) {
+    return null;
   }
 
   if (host && url.protocol === 'file:' && !/^localhost$/i.test(host)) {
@@ -166,11 +170,13 @@ export const isSafeImageSrc = (rawSrc?: string | null): boolean => {
   }
   try {
     const parsed = new URL(trimmed);
-    return (
-      parsed.protocol === 'http:'
-      || parsed.protocol === 'https:'
-      || parsed.protocol === 'lifemanager-file:'
-    );
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return true;
+    }
+    if (parsed.protocol === 'lifemanager-file:') {
+      return localMediaSourceToFilePath(trimmed) !== null;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -271,6 +277,16 @@ const parseAbsolutePathRootAndSegments = (rawDir: string): ParsedAbsolutePath | 
   return { rootKey, rootPrefix, segments, caseInsensitive };
 };
 
+const hasAsciiControlChar = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || code === 127) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const resolveRelativeLocalMediaPath = (
   source: string,
   options?: LocalMediaResolveOptions,
@@ -287,8 +303,15 @@ const resolveRelativeLocalMediaPath = (
 
   const cleanRelative = stripQueryAndHash(source).trim();
   if (!cleanRelative) return null;
-  const decodedRelative = safeDecodePathname(normalizeSlashes(cleanRelative));
-  if (!decodedRelative || decodedRelative.includes('\0')) return null;
+  const decodedRelative = normalizeSlashes(safeDecodePathname(cleanRelative));
+  if (
+    !decodedRelative
+    || hasAsciiControlChar(decodedRelative)
+    || decodedRelative.includes(':')
+    || decodedRelative.startsWith('/')
+  ) {
+    return null;
+  }
   if (!RELATIVE_MEDIA_EXTENSION_RE.test(decodedRelative)) {
     return null;
   }

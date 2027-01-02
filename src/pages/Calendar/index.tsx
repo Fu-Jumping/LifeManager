@@ -174,6 +174,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const [isReflectionLauncherVisible, setIsReflectionLauncherVisible] = useState(false);
   const [isSemesterConfigModalVisible, setIsSemesterConfigModalVisible] = useState(false);
   const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const { message } = App.useApp();
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -248,10 +249,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const fetchData = async () => {
     const seq = ++fetchSeqRef.current;
     try {
-      if (!hasLoadedOnceRef.current) setLoading(true);
+      if (!hasLoadedOnceRef.current) {
+        setLoadError(null);
+        setLoading(true);
+      }
       const dbData = await getDB();
       if (seq !== fetchSeqRef.current) return;
       hasLoadedOnceRef.current = true;
+      setLoadError(null);
       setData(dbData);
       if (!hasInitialDateAlignedRef.current && !hasUserNavigatedRef.current) {
         hasInitialDateAlignedRef.current = true;
@@ -266,7 +271,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     } catch (error) {
       if (seq !== fetchSeqRef.current) return;
       console.error(error);
-      message.error(toAppUserFriendlyError(error, '加载日历数据失败，请稍后重试'));
+      const userError = toAppUserFriendlyError(error, '加载日历数据失败，请稍后重试');
+      if (!hasLoadedOnceRef.current) {
+        setLoadError(userError);
+      }
+      message.error(userError);
     } finally {
       if (seq === fetchSeqRef.current) {
         setLoading(false);
@@ -291,6 +300,14 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         return;
       }
       if (detail.key === 'settings') {
+        if (
+          detail.value !== undefined
+          && detail.value !== null
+          && (typeof detail.value !== 'object' || Array.isArray(detail.value))
+        ) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         const nextSettings = (
           detail.value && typeof detail.value === 'object'
@@ -298,28 +315,58 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             : mergeSettings()
         ) as DBData['settings'];
         setData((prev) => (prev ? { ...prev, settings: nextSettings } : prev));
+        return;
       }
-      if (detail.key === 'tasks' && Array.isArray(detail.value)) {
+      if (detail.key === 'tasks') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
+        return;
       }
-      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+      if (detail.key === 'taskOccurrences') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, taskOccurrences: detail.value as NonNullable<DBData['taskOccurrences']> } : prev));
+        return;
       }
-      if (detail.key === 'courses' && Array.isArray(detail.value)) {
+      if (detail.key === 'courses') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, courses: detail.value as Course[] } : prev));
+        return;
       }
-      if (detail.key === 'courseExceptions' && Array.isArray(detail.value)) {
+      if (detail.key === 'courseExceptions') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, courseExceptions: detail.value as CourseException[] } : prev));
+        return;
       }
-      if (detail.key === 'semesters' && Array.isArray(detail.value)) {
+      if (detail.key === 'semesters') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, semesters: detail.value as DBData['semesters'] } : prev));
+        return;
       }
-      if (detail.key === 'weeklyReviews' && Array.isArray(detail.value)) {
+      if (detail.key === 'weeklyReviews') {
+        if (!Array.isArray(detail.value)) {
+          void fetchDataRef.current();
+          return;
+        }
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, weeklyReviews: detail.value as DBData['weeklyReviews'] } : prev));
       }
@@ -494,6 +541,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const weekStart = weekRange.start;
   const weekEnd = weekRange.end;
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
+  const weekDaysRef = useRef<dayjs.Dayjs[]>(weekDays);
+  weekDaysRef.current = weekDays;
   const globalCurrentSemester = useMemo(
     () => pickActiveCurrentSemester(data?.semesters),
     [data?.semesters],
@@ -644,12 +693,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       if (isRecurring && baseTaskId && occurrenceDate) {
         const occurrences = [...(prev.taskOccurrences ?? [])];
         const idx = occurrences.findIndex(
-          (item) => item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate && !item.deletedAt,
+          (item) => (
+            item.id === optimisticOccurrenceId
+            || (item.taskId === baseTaskId && item.occurrenceDate === occurrenceDate)
+          ),
         );
         if (idx >= 0) {
           previousOccurrence = occurrences[idx];
+          const { deletedAt: _clearedDeletedAt, ...restExisting } = occurrences[idx];
           occurrences[idx] = {
-            ...occurrences[idx],
+            ...restExisting,
             statusOverride: checked ? 'completed' : 'todo',
             updatedAt: nowIso,
           };
@@ -747,10 +800,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         }
       }
     }
-    if (localStorage.getItem('focus_active') === '1') {
-      message.warning('请先结束当前专注');
-      return;
-    }
     window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
   };
 
@@ -763,6 +812,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       }));
       if (result.changed) {
         showToast('任务已移动');
+      } else {
+        await fetchData();
+        message.warning('该日程已变更或不存在，已刷新最新状态');
       }
     } catch (error) {
       console.error(error);
@@ -791,6 +843,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       });
       if (result.changed) {
         showToast('任务已更新');
+      } else {
+        await fetchData();
+        message.warning('该日程已变更或不存在，已刷新最新状态');
       }
     } catch (error) {
       console.error(error);
@@ -808,6 +863,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       }));
       if (result.changed) {
         showToast('任务时间已更新');
+      } else {
+        await fetchData();
+        message.warning('该日程已变更或不存在，已刷新最新状态');
       }
     } catch (error) {
       console.error(error);
@@ -1352,9 +1410,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           return;
         }
         if (latestTask.startTime) return;
-        const weekDateSet = new Set(weekDays.map((day) => day.format('YYYY-MM-DD')));
-        const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
-        const isViewingPastWeek = Boolean(weekDays[6] && weekDays[6].format('YYYY-MM-DD') < currentLogicalTodayStr);
+        const latestWeekDays = weekDaysRef.current;
+        const weekDateSet = new Set(latestWeekDays.map((day) => day.format('YYYY-MM-DD')));
+        const currentLogicalToday = resolveLogicalDate(undefined, latestDb.settings?.schedule?.dayStartHour);
+        const currentLogicalTodayStr = currentLogicalToday.format('YYYY-MM-DD');
+        const isViewingPastWeek = Boolean(latestWeekDays[6] && latestWeekDays[6].format('YYYY-MM-DD') < currentLogicalTodayStr);
         const plannedDateStr = latestTask.occurrenceMeta
           ? (latestTask.planDate || latestTask.startDate || latestTask.occurrenceMeta.effectiveDate || latestTask.occurrenceMeta.occurrenceDate)
           : (latestTask.startDate || latestTask.planDate);
@@ -1366,9 +1426,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         );
         const targetDate = canUsePlannedDate && plannedDateStr
           ? dayjs(plannedDateStr)
-          : (weekDays.some((day) => day.isSame(logicalToday, 'day')) || isViewingPastWeek
-              ? logicalToday
-              : weekDays[0]);
+          : (latestWeekDays.some((day) => day.isSame(currentLogicalToday, 'day')) || isViewingPastWeek
+              ? currentLogicalToday
+              : latestWeekDays[0]);
         const duration = clampNumber(Math.round(latestTask.estimatedTime || DEFAULT_CALENDAR_TASK_MINUTES), 15, 180);
         const startHour = latestDb.settings?.schedule.startHour ?? 8;
         const endHour = latestDb.settings?.schedule.endHour ?? 22;
@@ -1524,6 +1584,29 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     quickScheduleQueueRef.current = run.catch(() => undefined);
     return run;
   };
+
+  if (loadError && !data) {
+    return (
+      <div
+        className="cal-shell calendar-paper-scene"
+        id="page-calendar"
+        role="alert"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+          height: '100%',
+        }}
+      >
+        <p>{loadError}</p>
+        <DSButton mode="primary" intent="themed" size="md" onClick={() => void fetchData()}>
+          重试加载
+        </DSButton>
+      </div>
+    );
+  }
 
   if (loading || !data) {
     return <PageLoadingState size={48} />;

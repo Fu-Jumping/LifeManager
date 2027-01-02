@@ -17,8 +17,10 @@ import {
   MdTapas, MdKebabDining, MdBakeryDining, MdLiquor
 } from 'react-icons/md';
 
-// Export the component map
-export const ICON_MAP: Record<string, React.ComponentType<{ size?: number; color?: string; style?: React.CSSProperties }>> = {
+type DietIconComponent = React.ComponentType<{ size?: number; color?: string; style?: React.CSSProperties }>;
+
+// Export the component map with a null prototype to prevent prototype-key crashes (e.g. toString/constructor)
+const RAW_ICON_MAP = {
   // Staples (主食)
   FaBowlRice, FaBreadSlice, LuCroissant, MdRamenDining, FaPizzaSlice, FaBurger, 
   LuSandwich, FaHotdog, LuWheat, FaBowlFood, MdLocalPizza, MdFastfood, MdBakeryDining,
@@ -39,6 +41,20 @@ export const ICON_MAP: Record<string, React.ComponentType<{ size?: number; color
 
   // Others (其他)
   FaUtensils, LuUtensilsCrossed, LuSoup, MdLocalDining, MdLunchDining, MdRestaurant
-};
+} satisfies Record<string, DietIconComponent>;
 
-export type IconName = keyof typeof ICON_MAP;
+export const ICON_MAP: Record<string, DietIconComponent> = Object.assign(
+  Object.create(null) as Record<string, DietIconComponent>,
+  RAW_ICON_MAP,
+);
+
+export type IconName = keyof typeof RAW_ICON_MAP;
+
+export const getDietIcon = (iconName?: string | null): DietIconComponent | undefined => {
+  if (typeof iconName !== 'string' || !iconName) {
+    return undefined;
+  }
+  return Object.prototype.hasOwnProperty.call(RAW_ICON_MAP, iconName)
+    ? RAW_ICON_MAP[iconName as IconName]
+    : undefined;
+};

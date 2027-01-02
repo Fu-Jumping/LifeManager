@@ -11,6 +11,7 @@ import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
   DEFAULT_CALENDAR_TASK_MINUTES,
   classifyCrossDayClockRange,
+  computeWrappedEndTime,
   findFirstAvailableSlot,
   formatCalendarTime,
   getSemesterWeek,
@@ -28,6 +29,7 @@ import {
   taskMatchesDate,
 } from '../utils';
 import {
+  DSCheckbox,
   DSGhostButton,
   DSWeeklySummaryCard,
   DSTimeDivider,
@@ -168,6 +170,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [dateDraft, setDateDraft] = useState('');
   const [startTimeDraft, setStartTimeDraft] = useState('');
   const [endTimeDraft, setEndTimeDraft] = useState('');
+  const [endIs24Hour, setEndIs24Hour] = useState(false);
   const [timeEditError, setTimeEditError] = useState<string | null>(null);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const savingScheduleRef = useRef(false);
@@ -540,6 +543,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     scheduleSaveSeqRef.current += 1;
     setTaskTitle(task?.title ?? '');
     setEditingField(null);
+    setEndIs24Hour(false);
     setTimeEditError(null);
     savingScheduleRef.current = false;
     setSavingSchedule(false);
@@ -864,8 +868,9 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
 
     const handleSaveTime = async () => {
       const startMin = parseTimeToMinutesStrict(startTimeDraft);
-      const endMin = parseTimeToMinutesStrict(endTimeDraft);
-      if (!startTimeDraft || !endTimeDraft || startMin === null || endMin === null || startMin >= 1440) {
+      const effectiveEndTime = endIs24Hour ? '24:00' : endTimeDraft;
+      const endMin = endIs24Hour ? 1440 : parseTimeToMinutesStrict(endTimeDraft);
+      if (!startTimeDraft || (!endIs24Hour && !endTimeDraft) || startMin === null || endMin === null || startMin >= 1440) {
         setTimeEditError('请填写完整的开始和结束时间');
         return;
       }
@@ -888,10 +893,11 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         const res = await onTaskDateTimeUpdate(task, {
           date: dateStr || logicalTodayStr,
           startTime: startTimeDraft,
-          endTime: endTimeDraft,
+          endTime: effectiveEndTime,
         });
         if (res !== false && mountedRef.current && saveSeq === scheduleSaveSeqRef.current) {
           setEditingField(null);
+          setEndIs24Hour(false);
           setTimeEditError(null);
         }
       } finally {
@@ -1055,12 +1061,17 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   aria-label="结束时间"
                   value={endTimeDraft}
                   onChange={(event) => {
+                    setEndIs24Hour(false);
                     setEndTimeDraft(event.target.value);
                     setTimeEditError(null);
                   }}
                 />
                 {(() => {
-                  const clockRangeInfo = classifyCrossDayClockRange(startTimeDraft, endTimeDraft, dayStartHour ?? 0);
+                  const clockRangeInfo = classifyCrossDayClockRange(
+                    startTimeDraft,
+                    endIs24Hour ? '24:00' : endTimeDraft,
+                    dayStartHour ?? 0,
+                  );
                   if (!clockRangeInfo.isOvernight && !clockRangeInfo.crossesLogicalDayBoundary) {
                     return null;
                   }
@@ -1081,6 +1092,22 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   );
                 })()}
               </div>
+              <div style={{ inlineSize: '100%' }}>
+                <DSCheckbox
+                  checked={endIs24Hour}
+                  disabled={savingSchedule}
+                  data-testid="cal-insp-end-24-checkbox"
+                  onChange={(checked) => {
+                    setEndIs24Hour(checked);
+                    if (checked) {
+                      setEndTimeDraft('23:59');
+                    }
+                    setTimeEditError(null);
+                  }}
+                >
+                  结束为 24:00
+                </DSCheckbox>
+              </div>
               <button
                 type="button"
                 className="cal-mini-btn cal-mini-btn--primary"
@@ -1095,6 +1122,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 disabled={savingSchedule}
                 onClick={() => {
                   setEditingField(null);
+                  setEndIs24Hour(false);
                   setTimeEditError(null);
                 }}
               >
@@ -1110,8 +1138,17 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               disabled={!canEditSchedule}
               title={canEditSchedule ? '点击修改时间段' : undefined}
               onClick={() => {
+                const isEnd24 = task.endTime === '24:00';
                 setStartTimeDraft(task.startTime || '09:00');
-                setEndTimeDraft(task.endTime || '10:00');
+                const normalizedEnd = isEnd24 ? '23:59' : task.endTime;
+                const fallbackDuration = typeof task.estimatedTime === 'number' && task.estimatedTime > 0
+                  ? task.estimatedTime
+                  : 60;
+                setEndTimeDraft(
+                  normalizedEnd
+                  || (task.startTime ? computeWrappedEndTime(task.startTime, fallbackDuration) : '10:00'),
+                );
+                setEndIs24Hour(isEnd24);
                 setTimeEditError(null);
                 setEditingField('time');
               }}

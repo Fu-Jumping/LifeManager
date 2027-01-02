@@ -533,7 +533,7 @@ const EXTRA_MERMAID_DROP_ELEMENT_TAGS = new Set<string>([
 ]);
 
 const DANGEROUS_CSS_PATTERN = /@import|expression\s*\(|(?:-webkit-)?image-set\s*\(|-moz-binding|behavior\s*:|javascript\s*:|vbscript\s*:/i;
-const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*fixed(?:\s*!\s*important)?\s*$/i;
+const DISALLOWED_CSS_DECL_RE = /^\s*position\s*:\s*(?:fixed|absolute|sticky)(?:\s*!\s*important)?\s*$/i;
 const GLOBAL_ROOT_SELECTOR_RE = /^(?:html|body|:root|:host)(?=$|[\s>+~.:#[])/i;
 const UNSAFE_STYLE_TAG_CONTENT_RE = /<|<\/style/i;
 const SAFE_SVG_COLOR_RE = /^[#a-zA-Z0-9(),.\s%-]+$/;

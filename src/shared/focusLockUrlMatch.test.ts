@@ -175,4 +175,26 @@ describe('focusLockUrlMatch', () => {
       }).blocked,
     ).toBe(true);
   });
+
+  it('G3-06: collapses repeated slashes and blocks encoded traversal / slash bypasses on allow exceptions', () => {
+    const settings = {
+      siteListMode: 'blacklist' as const,
+      siteRules: [
+        { id: 'bili-video', pattern: 'bilibili.com/video/BV1xx', enabled: true },
+        { id: 'yt-watch', pattern: 'youtube.com/watch?v=BadVid', enabled: true },
+        { id: 'bili', pattern: 'bilibili.com', enabled: true },
+      ],
+      siteAllowExceptions: [
+        { id: 'course', pattern: 'bilibili.com/video/BV1study', enabled: true },
+      ],
+    };
+
+    expect(evaluateFocusLockUrl('https://bilibili.com//video/BV1xx', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://youtube.com//watch?v=BadVid', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://bilibili.com/video/BV1study/%2e%2e/BV1game', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://bilibili.com/video/BV1study/..%2FBV1game', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://bilibili.com/video/BV1study%5C..%5CBV1game', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://bilibili.com/video/BV1study/%252e%252e/BV1game', settings).blocked).toBe(true);
+    expect(evaluateFocusLockUrl('https://bilibili.com/video/BV1study/part1', settings).blocked).toBe(false);
+  });
 });

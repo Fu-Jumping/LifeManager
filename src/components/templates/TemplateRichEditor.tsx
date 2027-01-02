@@ -348,17 +348,40 @@ const serializeInlineNode = (node: Node): string => {
   return inner;
 };
 
+const TOP_LEVEL_INLINE_TAGS = new Set(['span', 'strong', 'b', 'em', 'i', 'code', 'a']);
+
 const serializeEditorToMarkdown = (root: HTMLElement): string => {
   const blocks: string[] = [];
+  const inlineBuffer: string[] = [];
+  const flushInlineBuffer = () => {
+    if (inlineBuffer.length === 0) return;
+    const merged = inlineBuffer.join('').trimEnd();
+    inlineBuffer.length = 0;
+    if (merged.trim()) {
+      blocks.push(merged);
+    }
+  };
 
   for (const child of Array.from(root.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
-      const text = (child.textContent ?? '').replace(/\u200B/g, '').trim();
-      if (text) blocks.push(text);
+      const text = (child.textContent ?? '').replace(/\u200B/g, '');
+      if (text) inlineBuffer.push(text);
       continue;
     }
     if (!(child instanceof HTMLElement)) continue;
     const tag = child.tagName.toLowerCase();
+
+    const varKey = child.dataset.tplVar as JournalTemplateVarKey | undefined;
+    if ((varKey && TEMPLATE_VAR_LABEL_MAP[varKey]) || TOP_LEVEL_INLINE_TAGS.has(tag)) {
+      inlineBuffer.push(serializeInlineNode(child));
+      continue;
+    }
+
+    if (tag === 'br') {
+      continue;
+    }
+
+    flushInlineBuffer();
 
     if (tag === 'hr') {
       blocks.push('---');
@@ -418,6 +441,8 @@ const serializeEditorToMarkdown = (root: HTMLElement): string => {
       blocks.push(paragraphText);
     }
   }
+
+  flushInlineBuffer();
 
   return blocks.join('\n\n');
 };
@@ -813,6 +838,16 @@ export const TemplateRichEditor = React.forwardRef<TemplateRichEditorHandle, Tem
         range = document.createRange();
         range.selectNodeContents(textContainer ?? targetBlock);
         range.collapse(false);
+      }
+
+      // 根级选区先包入 <p> 块，避免芯片裸插到 editorRef 顶层
+      if (range.startContainer === el) {
+        const p = document.createElement('p');
+        const refNode = el.childNodes[range.startOffset] ?? null;
+        el.insertBefore(p, refNode);
+        range = document.createRange();
+        range.setStart(p, 0);
+        range.collapse(true);
       }
 
       // 删除目标块中占位 <br> 避免多余空行

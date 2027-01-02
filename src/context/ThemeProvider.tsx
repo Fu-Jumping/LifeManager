@@ -69,9 +69,40 @@ type InternalTempColorModeOverride = TempColorModeOverride & {
   cycleKey?: string;
 };
 
+type AppearanceField = 'colorModePref' | 'themeAccent' | 'themeTimeAuto' | 'generalTheme';
+
+const ALL_APPEARANCE_FIELDS: readonly AppearanceField[] = [
+  'colorModePref',
+  'themeAccent',
+  'themeTimeAuto',
+  'generalTheme',
+];
+
 const getScheduleCycleKey = (now: Date): string => (
   `${formatLogicalDate(now, 7)}:${getScheduleHalfDaySlot(now)}`
 );
+
+const toInternalTempOverride = (
+  payload: TempColorModeOverridePayload | null | undefined,
+  now = new Date(),
+): InternalTempColorModeOverride | null => {
+  if (!payload) {
+    return null;
+  }
+  if (payload.pref === 'schedule') {
+    return {
+      pref: 'schedule',
+      mode: payload.colorMode,
+      slot: getScheduleHalfDaySlot(now),
+      cycleKey: getScheduleCycleKey(now),
+    };
+  }
+  return {
+    pref: 'system',
+    mode: payload.colorMode,
+    slot: null,
+  };
+};
 
 const PAPER_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
 const SYSTEM_DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
@@ -403,14 +434,38 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [userTheme, setUserTheme] = useState<AppSettings['general']['theme']>(
     initialSnapshot?.userTheme ?? initialThemeAccent,
   );
-  const [tempColorOverride, setTempColorOverride] = useState<InternalTempColorModeOverride | null>(null);
+  const [initialTempOverride] = useState<InternalTempColorModeOverride | null>(() => {
+    try {
+      const raw = window.electronAPI?.getTempColorModeOverride?.() ?? null;
+      if (!raw || raw.pref !== initialColorModePref) {
+        return null;
+      }
+      return toInternalTempOverride(raw);
+    } catch {
+      return null;
+    }
+  });
+  const [tempColorOverride, setTempColorOverride] = useState<InternalTempColorModeOverride | null>(initialTempOverride);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => readSystemPrefersDark());
   const [clockTick, setClockTick] = useState<number>(0);
 
   const transitionTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const appearanceSeqRef = useRef(0);
-  const appearanceCancelSeqRef = useRef(0);
+  const fieldSeqRef = useRef<Record<AppearanceField, number>>({
+    colorModePref: 0,
+    themeAccent: 0,
+    themeTimeAuto: 0,
+    generalTheme: 0,
+  });
+  const fieldCancelSeqRef = useRef<Record<AppearanceField, number>>({
+    colorModePref: 0,
+    themeAccent: 0,
+    themeTimeAuto: 0,
+    generalTheme: 0,
+  });
+  const inFlightAppearanceFieldsRef = useRef<Set<AppearanceField>>(new Set());
+  const activePersistPromiseRef = useRef<Promise<void> | null>(null);
   const appearancePersistTimerRef = useRef<number | null>(null);
   const pendingAppearancePatchRef = useRef<Partial<AppSettings['interface']>>({});
   const pendingGeneralThemeRef = useRef<AppSettings['general']['theme'] | undefined>(undefined);
@@ -428,8 +483,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const appearancePersistInFlightRef = useRef(false);
   const colorModePrefRef = useRef<ColorModePreference>(colorModePref);
   const resolvedColorModeRef = useRef<ResolvedColorMode>('light');
-  const activeTempOverrideRef = useRef<TempColorModeOverride | null>(null);
-  const lastSyncedTempOverrideKeyRef = useRef<string>('null');
+  const activeTempOverrideRef = useRef<TempColorModeOverride | null>(initialTempOverride);
+  const lastSyncedTempOverrideKeyRef = useRef<string>(
+    initialTempOverride ? `${initialTempOverride.pref}:${initialTempOverride.mode}` : 'null',
+  );
   const systemPrefersDarkRef = useRef<boolean>(systemPrefersDark);
   colorModePrefRef.current = colorModePref;
   systemPrefersDarkRef.current = systemPrefersDark;
@@ -462,26 +519,37 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   useEffect(() => {
     mountedRef.current = true;
-    const flushOnExit = () => {
+    // G1-20: 提前预热 saveSettings 模块，降低应用退出时刷盘超时丢数据的风险。
+    void import('../commands/settings').catch(() => undefined);
+    const flushOnExit = (): Promise<void> => {
       if (appearancePersistTimerRef.current !== null) {
         window.clearTimeout(appearancePersistTimerRef.current);
         appearancePersistTimerRef.current = null;
       }
-      if (
+      const hasPending =
         Object.keys(pendingAppearancePatchRef.current).length > 0
-        || pendingGeneralThemeRef.current !== undefined
-      ) {
-        void flushAppearancePersistRef.current();
+        || pendingGeneralThemeRef.current !== undefined;
+      if (hasPending) {
+        return flushAppearancePersistRef.current().catch(() => undefined);
       }
+      if (activePersistPromiseRef.current) {
+        return activePersistPromiseRef.current.catch(() => undefined);
+      }
+      return Promise.resolve();
     };
-    window.addEventListener('pagehide', flushOnExit);
+    const handlePageHide = () => {
+      void flushOnExit();
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    const unsubscribeBeforeQuit = window.electronAPI?.onBeforeQuitFlush?.(() => flushOnExit());
     return () => {
       mountedRef.current = false;
-      window.removeEventListener('pagehide', flushOnExit);
+      window.removeEventListener('pagehide', handlePageHide);
+      unsubscribeBeforeQuit?.();
       if (transitionTimerRef.current !== null) {
         window.clearTimeout(transitionTimerRef.current);
       }
-      flushOnExit();
+      void flushOnExit();
       if (typeof document !== 'undefined') {
         document.documentElement.classList.remove('is-theme-transitioning');
       }
@@ -489,30 +557,54 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
-  const syncFromSettings = useCallback((settings: Partial<AppSettings> | null | undefined) => {
+  const applySettingsFields = useCallback((
+    settings: Partial<AppSettings> | null | undefined,
+    excludedFields?: ReadonlySet<AppearanceField>,
+  ) => {
     if (!settings) return;
     const appearance = resolveStartupAppearance(settings, new Date(), readSystemPrefersDark());
     const nextStartOfWeek = syncDayjsStartOfWeek(settings.schedule?.startOfWeek === 0 ? 0 : 1);
     setStartOfWeek(nextStartOfWeek);
-    setColorModePref(appearance.colorModePref);
-    setThemeAccentState(appearance.themeAccent);
-    setThemeTimeAutoState(appearance.themeTimeAuto);
-    setUserTheme(settings.general?.theme ?? appearance.userTheme);
-    lastPersistedSnapshotRef.current = {
-      colorModePref: appearance.colorModePref,
-      themeAccent: appearance.themeAccent,
-      themeTimeAuto: appearance.themeTimeAuto,
-      userTheme: settings.general?.theme ?? appearance.userTheme,
-    };
-    setClockTick((tick) => tick + 1);
-    setTempColorOverride((prev) => {
-      if (!prev) return null;
-      return prev.pref === appearance.colorModePref ? prev : null;
-    });
+    let updatedAnyAppearanceField = false;
+    if (!excludedFields?.has('colorModePref')) {
+      colorModePrefRef.current = appearance.colorModePref;
+      setColorModePref(appearance.colorModePref);
+      lastPersistedSnapshotRef.current.colorModePref = appearance.colorModePref;
+      setTempColorOverride((prev) => {
+        if (!prev) return null;
+        return prev.pref === appearance.colorModePref ? prev : null;
+      });
+      updatedAnyAppearanceField = true;
+    }
+    if (!excludedFields?.has('themeAccent')) {
+      setThemeAccentState(appearance.themeAccent);
+      lastPersistedSnapshotRef.current.themeAccent = appearance.themeAccent;
+      updatedAnyAppearanceField = true;
+    }
+    if (!excludedFields?.has('themeTimeAuto')) {
+      setThemeTimeAutoState(appearance.themeTimeAuto);
+      lastPersistedSnapshotRef.current.themeTimeAuto = appearance.themeTimeAuto;
+      updatedAnyAppearanceField = true;
+    }
+    if (!excludedFields?.has('generalTheme')) {
+      const nextUserTheme = settings.general?.theme ?? appearance.userTheme;
+      setUserTheme(nextUserTheme);
+      lastPersistedSnapshotRef.current.userTheme = nextUserTheme;
+      updatedAnyAppearanceField = true;
+    }
+    if (updatedAnyAppearanceField) {
+      setClockTick((tick) => tick + 1);
+    }
   }, []);
+
+  const syncFromSettings = useCallback((settings: Partial<AppSettings> | null | undefined) => {
+    applySettingsFields(settings);
+  }, [applySettingsFields]);
 
   useEffect(() => {
     let cancelled = false;
+    let receivedLiveSettingsUpdate = false;
+    const startSeq = appearanceSeqRef.current;
 
     const loadTheme = async () => {
       if (!window.electronAPI?.dbRead) {
@@ -521,7 +613,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         const settings = await readSettingsSnapshot();
-        if (!cancelled) {
+        // G1-05: 若读取期间已收到实时推送或本地已修改/挂起保存，则跳过初始快照回写。
+        if (
+          !cancelled
+          && !receivedLiveSettingsUpdate
+          && appearanceSeqRef.current === startSeq
+          && appearancePersistTimerRef.current === null
+          && !appearancePersistInFlightRef.current
+        ) {
           syncFromSettings(settings);
         }
       } catch {
@@ -535,21 +634,47 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (detail?.key !== 'settings') {
         return;
       }
+      receivedLiveSettingsUpdate = true;
       const nextSettings = detail.value ?? mergeSettings();
-      const nextStartOfWeek = syncDayjsStartOfWeek(nextSettings.schedule?.startOfWeek === 0 ? 0 : 1);
-      setStartOfWeek(nextStartOfWeek);
-      if (appearancePersistTimerRef.current !== null || appearancePersistInFlightRef.current) {
-        return;
+      const busyFields = new Set<AppearanceField>();
+      const pendingPatch = pendingAppearancePatchRef.current;
+      if (pendingPatch.colorModePref !== undefined) busyFields.add('colorModePref');
+      if (pendingPatch.themeAccent !== undefined) busyFields.add('themeAccent');
+      if (pendingPatch.themeTimeAuto !== undefined) busyFields.add('themeTimeAuto');
+      if (pendingGeneralThemeRef.current !== undefined) busyFields.add('generalTheme');
+      inFlightAppearanceFieldsRef.current.forEach((field) => busyFields.add(field));
+      if (busyFields.size === 0) {
+        syncFromSettings(nextSettings);
+      } else {
+        // G1-04: 仅保留挂起/在途字段的本地状态，允许非挂起字段同步外部更新。
+        applySettingsFields(nextSettings, busyFields);
       }
-      syncFromSettings(nextSettings);
     };
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+
+    // G1-03: 订阅跨窗口临时深浅覆盖同步，避免主窗口与悬浮窗状态漂移。
+    const unsubscribeTempOverride = window.electronAPI?.subscribeTempColorModeOverride?.((nextPayload) => {
+      if (!nextPayload) {
+        lastSyncedTempOverrideKeyRef.current = 'null';
+        activeTempOverrideRef.current = null;
+        setTempColorOverride(null);
+        return;
+      }
+      if (nextPayload.pref !== colorModePrefRef.current) {
+        return;
+      }
+      lastSyncedTempOverrideKeyRef.current = `${nextPayload.pref}:${nextPayload.colorMode}`;
+      const nextOverride = toInternalTempOverride(nextPayload);
+      activeTempOverrideRef.current = nextOverride;
+      setTempColorOverride(nextOverride);
+    });
 
     return () => {
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+      unsubscribeTempOverride?.();
     };
-  }, [syncFromSettings]);
+  }, [applySettingsFields, syncFromSettings]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -669,64 +794,123 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (Object.keys(patch).length === 0 && generalThemePatch === undefined) {
       return;
     }
-    const seq = appearanceSeqRef.current;
-    const cancelSeq = appearanceCancelSeqRef.current;
+    const batchFields: AppearanceField[] = [];
+    if (patch.colorModePref !== undefined) batchFields.push('colorModePref');
+    if (patch.themeAccent !== undefined) batchFields.push('themeAccent');
+    if (patch.themeTimeAuto !== undefined) batchFields.push('themeTimeAuto');
+    if (generalThemePatch !== undefined) batchFields.push('generalTheme');
+
+    const batchFieldSeqs: Partial<Record<AppearanceField, number>> = {};
+    const batchFieldCancelSeqs: Partial<Record<AppearanceField, number>> = {};
+    for (const field of batchFields) {
+      batchFieldSeqs[field] = fieldSeqRef.current[field];
+      batchFieldCancelSeqs[field] = fieldCancelSeqRef.current[field];
+      inFlightAppearanceFieldsRef.current.add(field);
+    }
+
     pendingAppearancePatchRef.current = {};
     pendingGeneralThemeRef.current = undefined;
     appearancePersistInFlightRef.current = true;
-    try {
-      const { saveSettings } = await import('../commands/settings');
-      await saveSettings({
-        ...(Object.keys(patch).length > 0 ? { interface: patch } : {}),
-        ...(generalThemePatch !== undefined ? { general: { theme: generalThemePatch } } : {}),
-      });
-      if (cancelSeq === appearanceCancelSeqRef.current) {
-        lastPersistedSnapshotRef.current = {
-          colorModePref: patch.colorModePref ?? lastPersistedSnapshotRef.current.colorModePref,
-          themeAccent: isResolvedThemeMode(patch.themeAccent)
-            ? patch.themeAccent
-            : lastPersistedSnapshotRef.current.themeAccent,
-          themeTimeAuto: patch.themeTimeAuto ?? lastPersistedSnapshotRef.current.themeTimeAuto,
-          userTheme: generalThemePatch ?? lastPersistedSnapshotRef.current.userTheme,
-        };
-      }
-    } catch (error) {
-      if (mountedRef.current && seq === appearanceSeqRef.current) {
-        if (isExternalAgentWriteBlocked()) {
-          try {
-            const persisted = await readSettingsSnapshot();
-            if (mountedRef.current && persisted && seq === appearanceSeqRef.current) {
-              syncFromSettings(persisted);
+
+    const persistTask = (async () => {
+      try {
+        const { saveSettings } = await import('../commands/settings');
+        await saveSettings({
+          ...(Object.keys(patch).length > 0 ? { interface: patch } : {}),
+          ...(generalThemePatch !== undefined ? { general: { theme: generalThemePatch } } : {}),
+        });
+        // G1-04: 按字段核对取消序号，仅回写未被后续取消覆盖的成功字段。
+        if (
+          patch.colorModePref !== undefined
+          && fieldCancelSeqRef.current.colorModePref === batchFieldCancelSeqs.colorModePref
+        ) {
+          lastPersistedSnapshotRef.current.colorModePref = patch.colorModePref;
+        }
+        if (
+          patch.themeAccent !== undefined
+          && isResolvedThemeMode(patch.themeAccent)
+          && fieldCancelSeqRef.current.themeAccent === batchFieldCancelSeqs.themeAccent
+        ) {
+          lastPersistedSnapshotRef.current.themeAccent = patch.themeAccent;
+        }
+        if (
+          patch.themeTimeAuto !== undefined
+          && fieldCancelSeqRef.current.themeTimeAuto === batchFieldCancelSeqs.themeTimeAuto
+        ) {
+          lastPersistedSnapshotRef.current.themeTimeAuto = patch.themeTimeAuto;
+        }
+        if (
+          generalThemePatch !== undefined
+          && fieldCancelSeqRef.current.generalTheme === batchFieldCancelSeqs.generalTheme
+        ) {
+          lastPersistedSnapshotRef.current.userTheme = generalThemePatch;
+        }
+      } catch (error) {
+        const rollbackFields = batchFields.filter(
+          (field) => fieldSeqRef.current[field] === batchFieldSeqs[field],
+        );
+        if (mountedRef.current && rollbackFields.length > 0) {
+          if (isExternalAgentWriteBlocked()) {
+            try {
+              const persisted = await readSettingsSnapshot();
+              if (mountedRef.current && persisted) {
+                const stillUntouched = new Set(
+                  rollbackFields.filter(
+                    (field) => fieldSeqRef.current[field] === batchFieldSeqs[field],
+                  ),
+                );
+                if (stillUntouched.size > 0) {
+                  const excluded = new Set(
+                    ALL_APPEARANCE_FIELDS.filter((field) => !stillUntouched.has(field)),
+                  );
+                  applySettingsFields(persisted, excluded);
+                }
+              }
+            } catch {
+              // Ignore snapshot read failures during rollback.
             }
-          } catch {
-            // Ignore snapshot read failures during rollback.
+          } else {
+            const fallback = lastPersistedSnapshotRef.current;
+            for (const field of rollbackFields) {
+              if (field === 'colorModePref') {
+                colorModePrefRef.current = fallback.colorModePref;
+                setColorModePref(fallback.colorModePref);
+              } else if (field === 'themeAccent') {
+                setThemeAccentState(fallback.themeAccent);
+              } else if (field === 'themeTimeAuto') {
+                setThemeTimeAutoState(fallback.themeTimeAuto);
+              } else if (field === 'generalTheme') {
+                setUserTheme(fallback.userTheme);
+              }
+            }
+            showGlobalToast({
+              type: 'error',
+              content: '外观设置保存失败，已恢复之前的状态',
+              duration: 2.5,
+              key: 'theme-persist-failed',
+            });
           }
-        } else {
-          const fallback = lastPersistedSnapshotRef.current;
-          setColorModePref(fallback.colorModePref);
-          setThemeAccentState(fallback.themeAccent);
-          setThemeTimeAutoState(fallback.themeTimeAuto);
-          setUserTheme(fallback.userTheme);
-          showGlobalToast({
-            type: 'error',
-            content: '外观设置保存失败，已恢复之前的状态',
-            duration: 2.5,
-            key: 'theme-persist-failed',
-          });
+        }
+        void error;
+      } finally {
+        for (const field of batchFields) {
+          inFlightAppearanceFieldsRef.current.delete(field);
+        }
+        appearancePersistInFlightRef.current = false;
+        activePersistPromiseRef.current = null;
+        if (
+          mountedRef.current
+          && (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
+          && appearancePersistTimerRef.current === null
+        ) {
+          void flushAppearancePersist();
         }
       }
-      void error;
-    } finally {
-      appearancePersistInFlightRef.current = false;
-      if (
-        mountedRef.current
-        && (Object.keys(pendingAppearancePatchRef.current).length > 0 || pendingGeneralThemeRef.current !== undefined)
-        && appearancePersistTimerRef.current === null
-      ) {
-        void flushAppearancePersist();
-      }
-    }
-  }, [syncFromSettings]);
+    })();
+
+    activePersistPromiseRef.current = persistTask;
+    await persistTask;
+  }, [applySettingsFields]);
   flushAppearancePersistRef.current = flushAppearancePersist;
 
   const persistInterfaceAppearance = useCallback(
@@ -735,6 +919,10 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       options?: { generalTheme?: AppSettings['general']['theme'] },
     ) => {
       appearanceSeqRef.current += 1;
+      if (patch.colorModePref !== undefined) fieldSeqRef.current.colorModePref += 1;
+      if (patch.themeAccent !== undefined) fieldSeqRef.current.themeAccent += 1;
+      if (patch.themeTimeAuto !== undefined) fieldSeqRef.current.themeTimeAuto += 1;
+      if (options?.generalTheme !== undefined) fieldSeqRef.current.generalTheme += 1;
       pendingAppearancePatchRef.current = {
         ...pendingAppearancePatchRef.current,
         ...patch,
@@ -756,14 +944,19 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cancelPendingAppearancePersist = useCallback(
     (keys: Array<keyof AppSettings['interface']>, clearGeneralTheme = false) => {
       appearanceSeqRef.current += 1;
-      appearanceCancelSeqRef.current += 1;
       const nextPatch = { ...pendingAppearancePatchRef.current };
       for (const key of keys) {
         delete nextPatch[key];
+        if (key === 'colorModePref' || key === 'themeAccent' || key === 'themeTimeAuto') {
+          fieldSeqRef.current[key] += 1;
+          fieldCancelSeqRef.current[key] += 1;
+        }
       }
       pendingAppearancePatchRef.current = nextPatch;
       if (clearGeneralTheme) {
         pendingGeneralThemeRef.current = undefined;
+        fieldSeqRef.current.generalTheme += 1;
+        fieldCancelSeqRef.current.generalTheme += 1;
       }
       if (
         Object.keys(pendingAppearancePatchRef.current).length === 0

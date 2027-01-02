@@ -111,6 +111,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   visibleRef.current = visible;
   const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const timeSpentConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
+  const timeSpentConfirmFinishRef = useRef<((choice: 'keep' | 'reset' | 'cancel') => void) | null>(null);
   const formDirtyRef = useRef(false);
   const [description, setDescription] = useState('');
   const initialDescriptionRef = useRef('');
@@ -185,8 +186,14 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     if (!visible) {
       discardConfirmRef.current?.destroy();
       discardConfirmRef.current = null;
-      timeSpentConfirmRef.current?.destroy();
-      timeSpentConfirmRef.current = null;
+      if (timeSpentConfirmFinishRef.current) {
+        timeSpentConfirmFinishRef.current('cancel');
+        submittingRef.current = false;
+        setIsSaving(false);
+      } else {
+        timeSpentConfirmRef.current?.destroy();
+        timeSpentConfirmRef.current = null;
+      }
       formDirtyRef.current = false;
       initialDescriptionRef.current = '';
       descriptionRef.current = '';
@@ -400,10 +407,14 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
       const finish = (choice: 'keep' | 'reset' | 'cancel') => {
         if (settled) return;
         settled = true;
+        if (timeSpentConfirmFinishRef.current === finish) {
+          timeSpentConfirmFinishRef.current = null;
+        }
         timeSpentConfirmRef.current?.destroy();
         timeSpentConfirmRef.current = null;
         resolve(choice);
       };
+      timeSpentConfirmFinishRef.current = finish;
 
       timeSpentConfirmRef.current = modal.confirm({
         title: opts.title,
@@ -713,8 +724,13 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   useEffect(() => () => {
     discardConfirmRef.current?.destroy();
     discardConfirmRef.current = null;
-    timeSpentConfirmRef.current?.destroy();
-    timeSpentConfirmRef.current = null;
+    if (timeSpentConfirmFinishRef.current) {
+      timeSpentConfirmFinishRef.current('cancel');
+      submittingRef.current = false;
+    } else {
+      timeSpentConfirmRef.current?.destroy();
+      timeSpentConfirmRef.current = null;
+    }
   }, []);
 
   // AntD 6 的 form.setFieldsValue 回填初值会自动把字段标为 touched，

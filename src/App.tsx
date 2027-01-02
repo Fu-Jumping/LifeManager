@@ -1613,8 +1613,16 @@ const AppInner: React.FC = () => {
         if (enforcing) {
           setIsUserOptionsVisible(false);
           setIsAppMemoryCenterOpen(false);
+          setIsExternalAgentHubOpen(false);
         } else {
-          setIsFocusUnlockModalOpen(false);
+          const isBreakGraceWindow = Boolean(
+            snap.active
+            && snap.phase === 'break-paused'
+            && snap.graceRemainingSeconds > 0,
+          );
+          if (!isBreakGraceWindow) {
+            setIsFocusUnlockModalOpen(false);
+          }
           if (focusPageCrashedRef.current) {
             setIsFocusFullscreen(false);
             void api?.setWindowFullscreen?.(false)?.catch?.(() => undefined);
@@ -1699,6 +1707,8 @@ const AppInner: React.FC = () => {
       setIsAIDrawerOpen(false);
       setAiDrawerEntry(null);
       setIsUserOptionsVisible(false);
+      setIsExternalAgentHubOpen(false);
+      setIsAppMemoryCenterOpen(false);
     }
   }, [isFocusFullscreen]);
 

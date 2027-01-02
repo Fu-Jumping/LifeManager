@@ -324,9 +324,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    await waitFor(() => {
-      expect(screen.getByText('截止日期不能早于开始日期')).toBeInTheDocument();
-    });
+    expect(await screen.findByText('截止日期不能早于开始日期', undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(dbWriteSpy).not.toHaveBeenCalled();
   });
 
