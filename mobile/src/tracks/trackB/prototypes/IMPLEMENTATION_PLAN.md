@@ -1,8 +1,10 @@
-# M1-B-Proto 三条移动原型彻底返修计划
+# M1-B-Proto 原型返修与最新样稿键盘态验收计划
 
 首稿日期 2027-01-01，验收更新 2027-01-02（北京时间）
 工作区：E:\project\code\LifeManager-mobile
 阶段：M1-B-Proto，返修后仍保持 B 轨 10%，完成比稿即停下等用户选线。
+
+> 当前唯一验收对象为 [最新样稿](http://127.0.0.1:4387/?study=all)。此前三条候选路线已被用户废弃，本计划第 1–10 节保留其返修过程与历史证据，不再构成当前路线选择任务，也不得据此继续修改旧三套。第 10.8、10.9 节记录当前样稿工作和键盘态补充验收。
 
 ## 1. 目标与边界
 
@@ -416,3 +418,92 @@ git status --short -b -uall
 - 指定 Chrome 后复跑 `verify.mjs` 与 `verify-study.mjs`，三路线生成 182 张图，样稿生成 71 张图。通过截图检查并排宽屏、390 × 844、320 × 568、320 × 630、568 × 320、844 × 390、浅深主题、左抽屉、专注选择、日类型筛选、跨日搜索、对话写入与撤销、三张 1080px 长图。新回归增加了会话按钮/遮罩/Escape 关闭与焦点回归，以及拾光回看器物图尺寸检查。浏览器错误和外连请求均为 0。
 - 已人工打开最新图集检查三套首页与回看、消息列表、专注与短屏。`git diff --check` 通过；auto-sync dry-run 检查的 55 个变更路径均在 B 轨白名单内，也全部属于本次原型目录。图片、日志和缓存在 Git 忽略目录内。
 - 自动同步尚未执行。本轮最终复核通过后运行计划中的 `auto-sync-milestone.mjs`，让 B 轨保持 10%，完成本里程碑切片并停下等待用户选择。
+
+### 10.8 最新 study 样稿核验、键盘适配与说明修正（2027-01-02）
+
+**目标与边界**　当前唯一比稿对象为 http://127.0.0.1:4387/?study=all。该入口展示同一套最新设计的今日、专注和 AI 助手三张手机页面，不能再把它称为此前的三条设计路线。已废弃路线的专属实现不在本节范围内。本轮修正最新入口说明，并补齐首页每日总结入口和手机软键盘状态。软键盘出现时，AI 输入框应留在键盘上方，消息列表可独立滚动，五标签底栏收起；饮食、喝水、睡眠、日记、任务与专注表单应在键盘上方保持可滚动、字段与保存动作可到达。键盘收起后恢复原布局。此处不改旧路线页面、桌面产品、业务规则、存储、正式开发页面或其他轨道。
+
+**架构取舍**　study 查询入口和 study/ 是最新样稿的选择边界。保留 index.html 的 interactive-widget=resizes-content，让支持它的移动浏览器在键盘打开时缩小布局视口。App.tsx 在现有 VisualViewport 订阅上处理未跟随缩放的浏览器，并区分文字输入焦点和真实可视高度变化，避免缩放或旋转误判为键盘。仅为 data-study 样稿收起底栏、压缩输入区底部留白；不把键盘适配扩展到旧路线。首页复用现有 Poster.tsx 及每日汇总，不复制数据聚合算法。DESIGN_COMPARISON.md 只描述用户实际看到的最新稿和本地模拟边界，不向软件界面塞审阅说明。
+
+**调研依据**　2027-01-02 复核浏览器官方资料。Chrome 官方说明将键盘响应分为只缩可视视口、同时缩布局和可视视口、不缩视口三类，说明 interactive-widget=resizes-content 可请求同步缩小；MDN 说明 VisualViewport.height、offsetTop 及 resize / scroll 事件可追踪实际可视区域；Apple Safari 27.3 正式说明已列出三种 interactive-widget 值，并注明 Safari 27.3 于 2026-12-14 发布。因此以声明控制双端新版本布局，VisualViewport 处理可视区变化与较旧浏览器，自动化测试模拟视口缩小并明确不冒充真机输入法实测。来源：
+
+- Chrome for Developers，Prepare for viewport resize behavior changes coming to Chrome on Android，https://developer.chrome.com/blog/viewport-resize-behavior，抓取日期 2027-01-02，官方平台资料。
+- MDN，VisualViewport，https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport，抓取日期 2027-01-02，跨浏览器 API 参考。
+- Apple Developer，Safari 27.3 Release Notes，https://developer.apple.com/documentation/safari-release-notes/safari-27_3-release-notes，抓取日期 2027-01-02，官方版本说明。
+
+**涉及文件**
+
+- mobile/src/tracks/trackB/prototypes/App.tsx 移除 study 宽屏工具栏中的旧路线链接，并增加只对最新样稿启用的可视区域键盘状态；旧路线保留原视口逻辑。
+- mobile/src/tracks/trackB/prototypes/study/Samples.tsx 在日记标题行加入通向既有每日总结长图的入口，不复制汇总逻辑。
+- mobile/src/tracks/trackB/prototypes/style.css 按可视视口调整独立样稿手机高度。
+- mobile/src/tracks/trackB/prototypes/study/study.css 在键盘占用屏幕时隐藏最新样稿底栏和助手空白开场快捷区，收窄助手输入区底部空隙，保留键盘收起后的原态。
+- mobile/src/tracks/trackB/prototypes/verify-study.mjs 增加没有旧路线链接、每日总结可达、键盘模拟和表单滚动到保存动作的回归断言。
+- mobile/src/tracks/trackB/prototypes/DESIGN_COMPARISON.md 说明最新样稿、入口链接、操作路径、键盘体验和本地模拟边界。
+- mobile/src/tracks/trackB/prototypes/DESIGN_RESEARCH.md 记录软键盘布局策略与来源。
+- mobile/src/tracks/trackB/prototypes/IMPLEMENTATION_PLAN.md 记录本次范围、执行步骤、验证和结论。
+
+**原子步骤**
+
+1. 在 verify-study.mjs 先加入桌面旧路线链接断言、今日长图入口/内容断言和手机键盘回归。保持 390 × 844 视口，聚焦助手输入后以受控方式缩到约 480px 与 390px，确认输入区位于可视区域底边之上、底栏收起、长消息可滚动且发送可点；恢复 844px 后确认底栏恢复。对饮食、饮水、睡眠、日记、任务和专注内容选择面板分别验证键盘态表单滚动与保存按钮到达。
+2. 先运行新增回归并核实缺失断言确实失败。测试不得删除、覆盖既有截图与缓存，新增截图存到唯一忽略目录。
+3. 仅在最新稿入口修正键盘布局。保留 index.html 已有的 interactive-widget=resizes-content 声明，核实 VisualViewport resize / scroll 和 window resize 的实际数值行为，用文字输入焦点与真实可视区域遮挡共同判断键盘态。不得将窄窗口、横屏、缩放或普通窗口调整当作软键盘。
+4. 最新稿键盘态仅收起五标签底栏、减少输入区无效下边距，并让现有对话滚动区、表单滚动区按可视高度独立工作。键盘关闭后还原常态。必须使保存按钮能在表单内滚动触达，不得隐藏字段、添加新功能或动旧路线。
+5. 在今日日记标题行加入通往已有 Poster.tsx 每日长图的入口，沿用当前日期及 buildDailySummaryPayload 数据。验证 1080px 宽度、长图内容和返回入口。
+6. DESIGN_COMPARISON.md 只介绍 ?study=all 最新稿的功能分工、可体验路径与本地模拟边界，不增加手机内的解释文案。DESIGN_RESEARCH.md 增加最新软键盘调研，注明官方链接、2027-01-02 抓取日期及来源等级。
+7. 指定 Chrome 检查 1366px 并排、390 × 844、矮视口键盘模拟、键盘收起恢复、方向变更、浅深色、助手输入与表单保存。人工检查实际截图。桌面 Chrome 模拟缩小视口不等同于 iOS / Android 真机输入法实测。
+8. 固定 Node 24 演示时钟运行 typecheck、lint、全量 test、verify-study.mjs；随后检查截图、git diff --check、最终状态和 auto-sync 生成的 B 轨变更白名单。
+9. 仅在所有检查通过后使用 M1-B-Proto 原自动同步流程，保持里程碑 10%，提交并同步，然后等待用户选择。不得进入 M1-B、M2-B、M3-B、M4-B 或 M8。
+
+**验证命令**　均在 PowerShell 7 中于仓库根目录执行。全量测试先使用固定演示时钟的 Node 24 环境。
+
+~~~pwsh
+$env:PATH='E:/software/develop/envs/nodejs-24.22.1;'+$env:PATH
+$clock=[uri]::new((Resolve-Path -LiteralPath 'mobile/src/tracks/trackB/prototypes/testClock.mjs').Path).AbsoluteUri
+$env:NODE_OPTIONS="--import=$clock"
+npm --prefix mobile run typecheck && npm --prefix mobile run lint && npm --prefix mobile run test
+$env:PLAYWRIGHT_EXECUTABLE_PATH='C:/Program Files/Google/Chrome/Application/chrome.exe'
+node mobile/src/tracks/trackB/prototypes/verify-study.mjs
+git diff --check
+git status --short --branch --untracked-files=all
+~~~
+
+**提交切片**　说明、最新稿入口、软键盘适配、每日长图路径和对应浏览器回归作为同一个可验证返修切片。通过全部门禁后调用 node mobile/scripts/auto-sync-milestone.mjs --track=B --milestone=M1-B-Proto --percent=10 --type=fix --summary="校正最新样稿与手机键盘体验"，让项目脚本执行白名单校验、进度更新、提交与同步。提交不含截图、缓存或预览产物。
+
+**验收清单**
+
+- [ ] 说明只指向 ?study=all，废弃的三条旧路线不再被列为备选方向，最新宽屏入口无旧稿链接。
+- [ ] 今日页可打开同日 1080px 每日总结，返回后日期与演示数据不变。
+- [ ] 键盘模拟态下底栏收起；助手输入区完整处于可视区底部上方，消息能滚到末尾并发送；日记、任务和饮食表单能滚动并触达保存操作。
+- [ ] 键盘收起后五标签底栏与输入区回到原态。短屏、横屏、窗口缩放和主题切换没有误触发键盘态。
+- [ ] 最新稿专属浏览器验证覆盖三种宽度的今日入口及饮食、饮水、睡眠、日记、任务和专注内容键盘流程；截图已人工查看。类型检查、lint、全量测试和 git diff --check 全部通过。没有完成真机 IME 测试时如实报告。
+- [ ] 仅修改 prototypes/ 目录中的明确文件；截图缓存保留且不提交。自动同步后 B 轨仍停留在 M1-B-Proto 10%，不开始后续正式开发。
+
+**计划自检**　目标文件已逐一确认存在，周边 API 已读，测试入口可直接运行。每日长图沿用已有汇总实现，入口位于今日页日记标题行。键盘适配限定于 study 样稿入口，并明确处理输入焦点与可视区域变化、底栏开合、空白助手快捷区的短屏收起、消息与表单滚动、保存触达、方向变化和键盘关闭恢复。验证步骤覆盖 Chrome 实际截图、固定时钟下全量项目检查、差异与 B 轨白名单。浏览器模拟无法证明真机原生输入法表现，此边界会继续明确。方案没有复制业务算法、侵入废弃路线或修改任何正式产品目录。计划自检通过。实际方案将保留旧路线原有视口实现，仅把键盘增强应用于最新样稿。
+
+### 10.9 键盘覆盖方式与真实点按验收补充（2027-01-02）
+
+**目标与范围**　用户明确要求按手机输入法从下方弹出的真实使用场景设计最新样稿。键盘出现时，最新样稿只占用仍可见的屏幕区域。AI 输入栏固定贴在键盘上沿，消息列表留在两者之间并可独立滚动；底部五标签和空会话的四个快捷操作收起。记录浮层保留标题和保存动作，字段区在剩余高度中独立滚动；点保存后记录浮层及键盘一起收起，数据结果可见。键盘收起后还原完整页面和底部五标签。这里只修改 prototypes 下的最新样稿、自动化回归和说明，不触碰正式 React Native 页面。
+
+**架构取舍**　采用平台提供的可视区域变化作为布局依据，而非对特定键盘高度写死。interactive-widget=resizes-content 请求支持它的浏览器同步缩小内容视口；VisualViewport.height、offsetTop、resize 与 scroll 用于覆盖只缩小可视区或输入框触发页面平移的浏览器。只有文本输入焦点与可视面积显著缩小同时成立时才隐藏底栏，页面缩放不算键盘。局部为每个输入框手工设置固定偏移会遗漏不同键盘高度、横屏和系统工具栏，复用已有工作台范围判断更稳妥。原生 App 后续仍须遵循第 3 节的 SafeAreaView 与 KeyboardAvoidingView 计划，本次浏览器样稿不能替代原生组件接入或真机验收。
+
+**实际文件与职责**
+
+- mobile/src/tracks/trackB/prototypes/index.html 保留 viewport-fit 与 interactive-widget 声明。
+- mobile/src/tracks/trackB/prototypes/App.tsx 仅为最新样稿读取真实可视高度、顶部偏移和文本输入焦点；键盘关闭、页面缩放与方向变化后恢复布局。
+- mobile/src/tracks/trackB/prototypes/style.css 以剩余可视高度计算预览框高度。
+- mobile/src/tracks/trackB/prototypes/forms.css 保持表单字段滚动区和表单底部提交操作分离，避免键盘盖住最后字段或按钮。
+- mobile/src/tracks/trackB/prototypes/study/study.css 在键盘态收起五标签和无关开场快捷操作，缩短 AI 输入栏与键盘的间距，保留可视高度的真实页面范围。
+- mobile/src/tracks/trackB/prototypes/verify-study.mjs 覆盖内容视口缩短、可视区覆盖/平移模拟、助手实际发送、表单实际保存和键盘恢复，并保存待人工查看的截图到既有忽略目录结构。
+- mobile/src/tracks/trackB/prototypes/DESIGN_COMPARISON.md 面向用户描述能观察到的键盘变化，并说明自动化是浏览器布局模拟，不声称测过手机原生输入法。
+
+**原子实施步骤**
+
+1. 重新核对实际分支、HEAD、工作树、专用预览地址与最近截图。只接受最新样稿，不恢复已废弃三路线。保留 .checks/ 现有文件，不清缓存。
+2. 先扩展最新样稿浏览器测试。保留以 setViewportSize 模拟内容视口随键盘缩短的路径；另用独立 VisualViewport 几何模拟只缩短可视区域并发生 offsetTop 平移。分别断言页面底部停在模拟键盘上沿、五标签收起、消息和提交操作落在可点区域，缩小视口不会让屏幕外旧内容覆盖输入栏。
+3. 在 AI 测试中聚焦输入框、输入多行内容、检查文本末尾可见、键盘态点发送、确认用户消息与本地受控回复按顺序进入消息流；继续检查助手输入栏可再次输入。对饮食、饮水、睡眠、日记、任务和专注内容表单在键盘态点实际保存/选用，检查面板关闭和结果反馈。键盘关闭后检查五标签恢复。空日记先输入内容，避免把不可提交的空表单误当作“保存按钮可用”。
+4. 只在最新样稿调整可视区域布局。对话输入区固定在可见底部上方；消息列表可独立滚动；表单标题和保存动作留在可视范围内，字段组自身滚动。收起键盘或切到新页面后恢复常态，不添加 App 界面说明文案或功能。
+5. 检查 390×844、矮键盘态、短屏和横屏画面。人工复看最新 keyboard*.png，包括模拟键盘上沿、输入区、表单标题、末尾字段与主要操作。若浏览器模拟只能证明页面布局而不能证明原生输入法实机表现，记录这一界限。
+6. 按 Node 24 固定演示时间运行 typecheck、lint、全量测试与 verify-study.mjs。检查最新截图后再运行 git diff --check、最终状态和 B 轨白名单 dry-run。任何非 prototypes 路径都停止自动同步。
+7. 全部通过后运行 auto-sync-milestone.mjs 的既定 B 轨命令，保持 M1-B-Proto 10%，自动提交和同步。同步结束后仅交最新样稿供用户验收并等待用户决策，禁止开始 M1-B、M2-B、M3-B、M4-B 或 M8。
+
+**方案自检**　测试覆盖两种浏览器缩屏模型、可视区顶部偏移、真实的发送与保存点按、消息流和表单反馈、键盘关闭复原；各字段可读且能在剩余区域滚动。检查范围包含计划文件指明的唯一样稿、表单和回归脚本，工作区白名单不扩张。原生输入法没有接入当前浏览器环境，因此没有把视口模拟写成真机结果；后续原生接入沿用计划中的安全区与 KeyboardAvoidingView 边界。无 UI 占位说明、无新增业务能力、无外部 AI 调用。计划自检通过，随后才实现这项补充测试。

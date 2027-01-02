@@ -114,33 +114,104 @@ function ResetPreview({ reset }: { reset: () => void }) {
     </dialog>
   </>
 }
-function useVisibleHeight() {
+function useVisibleHeight(study: boolean) {
   useLayoutEffect(() => {
     const view = window.visualViewport
     if (!view) return
     const root = document.documentElement
+    if (!study) {
+      const resize = () => {
+        if (view.scale !== 1) return
+        const inset = window.innerHeight - view.height
+        if (inset > 1) root.style.setProperty('--visible-height', view.height + 'px')
+        else root.style.removeProperty('--visible-height')
+        root.toggleAttribute('data-keyboard', inset > 110)
+      }
+      resize()
+      view.addEventListener('resize', resize)
+      window.addEventListener('resize', resize)
+      return () => {
+        view.removeEventListener('resize', resize)
+        window.removeEventListener('resize', resize)
+        root.style.removeProperty('--visible-height')
+        root.removeAttribute('data-keyboard')
+      }
+    }
+    const height = () => view?.height ?? window.innerHeight
+    const top = () => view?.offsetTop ?? 0
+    const editable = (node: EventTarget | null): node is HTMLElement => {
+      if (!(node instanceof HTMLElement)) return false
+      if (node instanceof HTMLTextAreaElement || node.isContentEditable) return true
+      if (!(node instanceof HTMLInputElement)) return false
+      return !['button','checkbox','color','date','datetime-local','file','hidden','image','month','radio','range','reset','submit','time','week'].includes(node.type)
+    }
+    let focused = false
+    let heightBeforeFocus = height()
+    let lastUnobstructedHeight = heightBeforeFocus
+    let blurTimer = 0
     const resize = () => {
-      if (view.scale !== 1) return
-      // Let dvh follow rotations immediately. Only override it for an occluded viewport.
-      const inset = innerHeight - view.height
-      if (inset > 1) root.style.setProperty('--visible-height', view.height + 'px')
-      else root.style.removeProperty('--visible-height')
-      root.toggleAttribute('data-keyboard', inset > 110)
+      if (view && view.scale !== 1) {
+        root.style.removeProperty('--visible-height')
+        root.style.removeProperty('--visible-offset-top')
+        root.removeAttribute('data-keyboard')
+        return
+      }
+      const visibleHeight = height()
+      const visibleTop = top()
+      const bottomInset = Math.max(0, window.innerHeight - visibleHeight - visibleTop)
+      const inputFocused = editable(document.activeElement)
+      if (inputFocused && !focused) heightBeforeFocus = lastUnobstructedHeight
+      const shrinkFromFocus = Math.max(0, heightBeforeFocus - visibleHeight)
+      const keyboard = inputFocused && Math.max(bottomInset, shrinkFromFocus) > 110
+      if (keyboard || bottomInset > 1 || visibleTop > 1) {
+        root.style.setProperty('--visible-height', visibleHeight + 'px')
+        root.style.setProperty('--visible-offset-top', visibleTop + 'px')
+      } else {
+        root.style.removeProperty('--visible-height')
+        root.style.removeProperty('--visible-offset-top')
+        if (!focused) lastUnobstructedHeight = visibleHeight
+      }
+      root.toggleAttribute('data-keyboard', keyboard)
+    }
+    const focusIn = (event: FocusEvent) => {
+      if (!editable(event.target)) return
+      if (blurTimer) window.clearTimeout(blurTimer)
+      blurTimer = 0
+      if (!focused) heightBeforeFocus = lastUnobstructedHeight
+      focused = true
+      resize()
+    }
+    const focusOut = (event: FocusEvent) => {
+      if (!editable(event.target)) return
+      blurTimer = window.setTimeout(() => {
+        if (editable(document.activeElement)) return
+        focused = false
+        heightBeforeFocus = height()
+        resize()
+      }, 0)
     }
     resize()
-    view.addEventListener('resize', resize)
+    document.addEventListener('focusin', focusIn, true)
+    document.addEventListener('focusout', focusOut, true)
+    view?.addEventListener('resize', resize)
+    view?.addEventListener('scroll', resize)
     window.addEventListener('resize', resize)
     return () => {
-      view.removeEventListener('resize', resize)
+      document.removeEventListener('focusin', focusIn, true)
+      document.removeEventListener('focusout', focusOut, true)
+      view?.removeEventListener('resize', resize)
+      view?.removeEventListener('scroll', resize)
       window.removeEventListener('resize', resize)
+      if (blurTimer) window.clearTimeout(blurTimer)
       root.style.removeProperty('--visible-height')
+      root.style.removeProperty('--visible-offset-top')
       root.removeAttribute('data-keyboard')
     }
-  }, [])
+  }, [study])
 }
 
 export function App() {
-  useVisibleHeight()
+  useVisibleHeight(inStudy)
   const canCompare = useSyncExternalStore(watch, () => wide.matches)
   const settings = useStudySettings(startSideways)
   const [sideways, rotate] = useState(startSideways)
@@ -279,7 +350,6 @@ export function App() {
       <div className="tools">
         {inStudy && !together && page==='focus' && <button className="tool rotate" onClick={()=>rotate(!sideways)}>
           <Glyph name="clock" size={21}/><span>{sideways ? '竖屏':'横屏'}</span></button>}
-        {inStudy && <a href="./" aria-label="查看原三稿"><Icon name="compare" size={18}/>原三稿</a>}
         <ResetPreview reset={reset}/>
         <Tool icon={dark ? 'sun' : 'moon'} label={dark ? '切换浅色' : '切换深色'} onClick={theme}>
           <span>{dark ? '浅色' : '深色'}</span></Tool>

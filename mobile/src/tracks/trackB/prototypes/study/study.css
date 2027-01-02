@@ -1,5 +1,6 @@
 /* A separate art direction, intentionally outside the three original routes. */
 .studio[data-study] { --ground:#e9edeb; --accent:#036650; --pressed:#d3eee0; --line:#dfe6e3; --radius-button:999px }
+.studio[data-study] { transform:translateY(var(--visible-offset-top,0px)) }
 .studio[data-study][data-dark=true] { --ground:#0d1715; --accent:#93e6c8; --line:#354641 }
 [data-study] .brand-logo { background-image:url('./images/companion.png'); width:37px; height:37px }
 [data-study] .tools a { display:flex; align-items:center; gap:6px; padding:0 6px; font-size:14px; text-decoration:none; color:var(--muted); min-height:44px }
@@ -54,6 +55,8 @@
 .sample-days { gap:8px }
 .sample-days button { width:46px; height:46px; color:var(--accent); background:var(--glass) }
 .sample-days .icon { width:24px; height:24px; stroke-width:1.9 }
+.sample-diary article header .study-summary-link { width:auto; min-height:46px; padding-inline:12px; gap:5px; font-size:14px; font-weight:600 }
+.sample-diary article header .study-summary-link .icon { width:17px; height:17px }
 .sample-diary article { border-radius:var(--radius-surface); box-shadow:var(--shadow); background:var(--surface); padding:clamp(13px,4.5cqw,20px) 5.1cqw 5cqw }
 .sample-diary article header button,.sample-diary .study-write { color:var(--accent); background:var(--wash); font-size:15px; font-weight:600; padding:0 16px; border-radius:var(--radius-button) }
 .sample-diary .study-write { min-height:48px }
@@ -183,3 +186,10 @@
   .sample-quick .sample-object { width:60px; height:60px }
   .sample-quick .study-grid { grid-template-columns:repeat(6,minmax(0,1fr)) }
 }
+
+/* A focused field plus a shortened VisualViewport indicates the software keyboard. */
+html[data-keyboard] .studio[data-study] .phone .tabbar { display:none }
+html[data-keyboard] .studio[data-study] .assistant-sample .compose { margin-bottom:6px }
+html[data-keyboard] .studio[data-study] .assistant-sample[data-empty=true] .study-welcome { display:none }
+html[data-keyboard] .studio[data-study] .phone .sheet { padding-bottom:10px }
+html[data-keyboard] .studio[data-study] .phone .session-drawer { padding-bottom:10px }

@@ -5,8 +5,8 @@
   "percent": 10,
   "currentMilestone": "M1-B-Proto",
   "status": "in_progress",
-  "updatedAt": "2027-01-02T08:13:44.527Z",
-  "lastSummary": "细化移动端原型导航、回看和浮层",
+  "updatedAt": "2027-01-02T10:12:33.223Z",
+  "lastSummary": "优化最新样稿键盘状态与手机端操作",
   "checks": [
     {
       "label": "移动端类型检查",
@@ -30,8 +30,8 @@
       "title": "多版本移动端界面原型比稿（完成后暂停等选型）",
       "status": "completed",
       "percent": 10,
-      "summary": "细化移动端原型导航、回看和浮层",
-      "updatedAt": "2027-01-02T08:13:44.527Z",
+      "summary": "优化最新样稿键盘状态与手机端操作",
+      "updatedAt": "2027-01-02T10:12:33.223Z",
       "details": []
     },
     {

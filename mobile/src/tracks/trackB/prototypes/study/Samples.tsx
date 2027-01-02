@@ -23,7 +23,7 @@ export function QuickObjects() {
 }
 
 export function QuickSample() {
-  const { d, open, setDate } = usePreview()
+  const { d, open, setDate, navigate } = usePreview()
   const [expanded, show] = useState(true)
   const text = stripMarkdownToPlainText(d.journal,{ preserveLineBreaks:true })
   return <div className="sample-quick">
@@ -35,7 +35,8 @@ export function QuickSample() {
         <button onClick={()=>setDate(offset(d.date,1))} aria-label="后一天"><Icon name="chevron-right"/></button></div>
       </header>
       <article><header><h2>日记</h2>
-        {text && <button onClick={()=>open('journal')} aria-label="编辑日记"><Glyph name="edit" size={19}/>编辑</button>}</header>
+        {text && <button onClick={()=>open('journal')} aria-label="编辑日记"><Glyph name="edit" size={19}/>编辑</button>}
+        <button className="study-summary-link" onClick={()=>navigate('poster')} aria-label="查看每日总结"><Icon name="share" size={17}/>总结</button></header>
         {text && <button className="sample-excerpt" aria-label="打开日记" onClick={()=>open('journal')}><span>{text}</span></button>}
         <footer>{text ? <span>{d.mood && <><Icon name="smile" size={19}/>{d.mood}</>}<span>{d.stats.words} 字</span></span> :
           <button className="study-write" onClick={()=>open('journal')}><Glyph name="edit" size={20}/>写日记</button>}

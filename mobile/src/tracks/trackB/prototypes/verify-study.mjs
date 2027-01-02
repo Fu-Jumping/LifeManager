@@ -43,8 +43,8 @@ async function open(mode, width=390, height=844) {
 // the screen behind a modal or the empty area around the icon as a separate button.
 async function reviewButtons(page, name) {
   const issues=await page.locator('.phone').evaluateAll(phones=>{
-    const circles='.study-expand,.study-friend,.clock-stop,.clock-toggle:has(+.clock-stop),.sample-days button,.chat-header button,.compose-line button,.sheet-title .tool,.study-length .tool,.study-week footer button'
-    const pills='.study-action,.study-write,.sample-diary article header button,.study-welcome button,.feelings button,.mode-chip,.primary,.outlined,.solid-small,.water-actions button,.study-picker > button,.clock-toggle:not(:has(+.clock-stop)),.archive-kinds button,.archive-date'
+    const circles='.study-expand,.study-friend,.clock-stop,.clock-toggle:has(+.clock-stop),.sample-days button:not(.study-summary-link),.chat-header button,.compose-line button,.sheet-title .tool,.study-length .tool,.study-week footer button'
+    const pills='.study-action,.study-write,.study-summary-link,.sample-diary article header button,.study-welcome button,.feelings button,.mode-chip,.primary,.outlined,.solid-small,.water-actions button,.study-picker > button,.clock-toggle:not(:has(+.clock-stop)),.archive-kinds button,.archive-date'
     return phones.flatMap(phone=>{
       const scope=phone.querySelector('.sheet')||phone
       const buttons=scope.querySelectorAll(circles+','+pills)
@@ -133,7 +133,63 @@ async function shot(page, name) {
   await checkFields(page,name)
 }
 
+async function keyboardFormReview(page, phone, field, saveName, name) {
+  await field.focus()
+  await page.setViewportSize({width:390,height:465})
+  await page.waitForFunction(()=>visualViewport?.height<=470&&document.documentElement.hasAttribute('data-keyboard'))
+  assert.equal(await phone.locator('.tabbar').isVisible(),false,name+' 键盘态底栏未收起')
+  const sheet=phone.locator('.sheet')
+  const save=phone.getByRole('button',{name:saveName,exact:true})
+  await shot(page,'keyboard-'+name)
+  await save.scrollIntoViewIfNeeded()
+  const bounds=await save.boundingBox()
+  assert(bounds&&bounds.y>=0&&bounds.y+bounds.height<=465,name+' 键盘态无法滚动到保存操作')
+  assert(await save.evaluate(button=>button.contains(document.elementFromPoint(button.getBoundingClientRect().x+button.offsetWidth/2,button.getBoundingClientRect().y+button.offsetHeight/2))),name+' 保存操作未落在可点区域')
+  assert.equal(await sheet.count(),1,name+' 输入时记录表单意外关闭')
+  const fields=phone.locator('.entry-fields')
+  if(await fields.count()) {
+    const before=await fields.evaluate(element=>({top:element.scrollTop,max:element.scrollHeight-element.clientHeight}))
+    if(before.max>1) {
+      await fields.evaluate(element=>{element.scrollTop=element.scrollHeight})
+      const scrolled=await fields.evaluate(element=>({top:element.scrollTop,max:element.scrollHeight-element.clientHeight,
+        area:element.getBoundingClientRect().toJSON(),last:element.lastElementChild?.getBoundingClientRect().toJSON()}))
+      assert(scrolled.top>=scrolled.max-1,name+' 键盘态字段无法滚动到底部')
+      assert(scrolled.last&&scrolled.last.bottom<=scrolled.area.bottom+1,name+' 键盘态最后字段仍被浮层操作区遮挡')
+      const bottomSave=await save.boundingBox()
+      assert(bottomSave&&bottomSave.y+bottomSave.height<=465,name+' 键盘态滚动字段时保存操作离开可视区')
+      await shot(page,'keyboard-'+name+'-scrolled')
+      await fields.evaluate(element=>{element.scrollTop=0})
+    }
+  }
+  await save.click()
+  assert.equal(await sheet.count(),0,name+' 键盘态点保存后表单没有关闭')
+  // In a phone the OS hides its keyboard when the focused editor is removed.
+  // Restore the emulated available height here to reproduce that viewport change.
+  await page.setViewportSize({width:390,height:844})
+  await page.waitForFunction(()=>!document.documentElement.hasAttribute('data-keyboard'))
+  await page.waitForFunction(()=>visualViewport?.height>=840&&!document.documentElement.hasAttribute('data-keyboard'))
+  assert.equal(await phone.locator('.tabbar').isVisible(),true,name+' 键盘收起后底栏未恢复')
+}
+async function setVisualViewportGeometry(page, height, offsetTop=0) {
+  await page.evaluate(({height,offsetTop})=>{
+    const view=window.visualViewport
+    if(!view) throw new Error('当前浏览器没有 VisualViewport')
+    Object.defineProperty(view,'height',{configurable:true,get:()=>window.__studyViewport.height})
+    Object.defineProperty(view,'offsetTop',{configurable:true,get:()=>window.__studyViewport.offsetTop})
+    window.__studyViewport={height,offsetTop}
+    view.dispatchEvent(new Event('resize'))
+    view.dispatchEvent(new Event('scroll'))
+  },{height,offsetTop})
+}
+async function summaryContains(phone, expected, name) {
+  await tap(phone,'查看每日总结')
+  assert.match(await phone.locator('.poster').innerText(),expected,name+' 保存结果没有进入每日总结')
+  await tap(phone,'返回今日')
+}
 async function revisedNavigationReview() {
+  const wide=await open('all',1366,960)
+  assert.equal(await wide.locator('.tools a').filter({hasText:'原三稿'}).count(),0,'最新样稿工具栏仍能跳回已废弃的三条旧路线')
+  await wide.close()
   const page=await open('quick')
   const phone=page.locator('.phone')
   const nav=phone.locator('.tabbar')
@@ -410,9 +466,12 @@ try {
   assert(await phone.getByRole('dialog',{name:'选择专注内容'}).isVisible())
   assert.equal(await phone.getByLabel('自定义专注内容').inputValue(),'')
   assert.equal(await phone.getByRole('button',{name:'选用'}).isDisabled(),true)
-  await press('关闭')
+  const customSubject=phone.getByLabel('自定义专注内容')
+  await customSubject.fill('键盘测试主题')
+  await keyboardFormReview(page,phone,customSubject,'选用','focus-subject')
+  assert.match(await phone.locator('.face-task').innerText(),/键盘测试主题/,'键盘态选用后专注内容没有更新')
   await page.clock.fastForward(3000)
-  assert.equal(await val(),'25:00','未选内容不应计时')
+  assert.equal(await val(),'25:00','尚未开始的计时不应提前变化')
   assert.equal(await phone.locator('.clock-stop').count(),0)
   await press('表盘与背景')
   await shot(page,'themes')
@@ -553,18 +612,69 @@ try {
   await shot(ai,'assistant-dark')
   await input.fill('测试手机键盘下的多行文字。'.repeat(6))
   await ai.setViewportSize({width:390,height:465})
+  await ai.waitForFunction(()=>visualViewport?.height<=470&&document.documentElement.hasAttribute('data-keyboard'))
+  assert(await ai.evaluate(()=>document.documentElement.hasAttribute('data-keyboard')),'输入框聚焦且可视高度明显缩小时未进入键盘态')
+  assert.equal(await a.locator('.tabbar').isVisible(),false,'键盘出现后底栏仍占用屏幕高度')
+  const composerBounds=await a.locator('.compose').boundingBox()
+  assert(composerBounds && composerBounds.y+composerBounds.height<=465,'键盘态输入栏被屏幕底边遮住')
   await shot(ai,'keyboard')
-  assert(await input.evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-1),'屏幕收起后未显示草稿末尾')
+  assert(await input.evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-1),'键盘态没有显示草稿末尾')
+  const send=a.getByRole('button',{name:'发送',exact:true})
+  const sendPoint=await send.boundingBox()
+  assert(sendPoint&&sendPoint.y+sendPoint.height<=465,'键盘态发送操作落到键盘后方')
+  assert(await send.evaluate(button=>button.contains(document.elementFromPoint(button.getBoundingClientRect().x+button.offsetWidth/2,button.getBoundingClientRect().y+button.offsetHeight/2))),'键盘态发送操作实际点不到')
+  await send.click()
+  await a.locator('.outgoing').waitFor()
+  await a.locator('.incoming').waitFor()
+  assert.match(await a.locator('.outgoing').last().innerText(),/测试手机键盘下的多行文字/,'键盘态发送后用户消息没有进入对话')
+  assert(await a.locator('.chat-log').evaluate(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-1),'键盘态回复后对话没有停在新消息')
+  assert(await a.locator('.compose').isVisible(),'键盘态发送后输入栏没有保留')
+  await ai.setViewportSize({width:390,height:390})
+  await ai.waitForFunction(()=>visualViewport?.height<=400&&document.documentElement.hasAttribute('data-keyboard'))
+  const shortComposer=await a.locator('.compose').boundingBox()
+  assert(shortComposer && shortComposer.y+shortComposer.height<=390,'更矮的键盘态输入栏被遮住')
+  assert.equal(await a.locator('.tabbar').isVisible(),false,'短屏键盘态底栏仍占用输入空间')
+  await input.evaluate(el=>el.blur())
+  await ai.setViewportSize({width:390,height:844})
+  await ai.waitForFunction(()=>visualViewport?.height>=840&&!document.documentElement.hasAttribute('data-keyboard'))
+  assert.equal(await a.locator('.tabbar').isVisible(),true,'键盘收起后底栏没有恢复')
+  await input.fill('模拟只缩小可视区域的手机键盘')
+  await setVisualViewportGeometry(ai,465,18)
+  await ai.waitForFunction(()=>document.documentElement.hasAttribute('data-keyboard'))
+  const overlayFrame=await ai.locator('.studio').boundingBox()
+  assert(overlayFrame&&Math.abs(overlayFrame.y-18)<1&&Math.abs(overlayFrame.y+overlayFrame.height-483)<1,'可视区域缩短并平移时页面没有贴到键盘上沿')
+  assert.equal(await a.locator('.tabbar').isVisible(),false,'可视区覆盖键盘态底栏没有收起')
+  const overlayComposer=await a.locator('.compose').boundingBox()
+  assert(overlayComposer&&overlayComposer.y>=18&&overlayComposer.y+overlayComposer.height<=483,'可视区覆盖键盘态输入栏被遮住')
+  const overlayShot=resolve(out,'keyboard-ai-overlay.png')
+  await ai.screenshot({path:overlayShot,clip:{x:0,y:18,width:390,height:465},animations:'disabled'})
+  await tap(a,'发送')
+  await a.locator('.outgoing').last().waitFor()
+  assert.match(await a.locator('.outgoing').last().innerText(),/只缩小可视区域/,'可视区域缩小状态下消息不能发送')
+  await input.evaluate(el=>el.blur())
+  await setVisualViewportGeometry(ai,844,0)
+  await ai.waitForFunction(()=>!document.documentElement.hasAttribute('data-keyboard'))
+  assert.equal(await a.locator('.tabbar').isVisible(),true,'只缩小可视区域的键盘收起后底栏没有恢复')
   await ai.close()
   const q=await open('quick')
   const root=q.locator('.phone')
   await shot(q,'quick')
+  await tap(root,'查看每日总结')
+  assert.equal(await root.getAttribute('data-page'),'poster','每日总结入口没有打开长图')
+  assert.match(await root.locator('.poster').innerText(),/2027 年 1月1日 星期五/,'长图日期没有跟随当天')
+  assert.match(await root.locator('.poster').innerText(),/任务清单|习惯打卡|饮水|专注记录|日记/,'长图没有复用当天总结内容')
+  assert.equal(await root.locator('.poster').evaluate(el=>getComputedStyle(el).width),'1080px','总结长图不是 1080px 宽')
+  await shot(q,'daily-summary')
+  await tap(root,'返回今日')
+  assert.equal(await root.getAttribute('data-page'),'home','总结长图没有返回今日')
   await tap(root,'快记')
   assert.equal(await root.locator('.study-grid').count(),0)
   await tap(root,'快记')
   for(const [kind,slug] of [['饮食','meal'],['喝水','water'],['睡眠','sleep'],['日记','journal'],['任务','task']]){
     await tap(root.locator('.study-grid'),kind)
     if(kind==='饮食'){
+      const foodName=root.getByLabel('食物名称')
+      await foodName.fill('键盘测试晚餐')
       const images=await root.locator('.meal-types img').evaluateAll(nodes=>nodes.map(n=>n.src))
       assert.equal(new Set(images).size,4,'四个餐次应有不同的立体图标')
       const feelings=root.getByRole('group',{name:'餐后感受'})
@@ -572,9 +682,33 @@ try {
       await tap(feelings,'正好')
       await tap(feelings,'正好')
       assert.equal(await feelings.locator('[aria-pressed=true]').count(),0)
+      await tap(feelings,'正好')
+      await keyboardFormReview(q,root,foodName,'记录一餐','meal')
+      await summaryContains(root,/键盘测试晚餐/,'饮食')
+    }
+    if(kind==='喝水'){
+      const amount=root.getByLabel('饮水量')
+      await amount.fill('250')
+      await keyboardFormReview(q,root,amount,'记一笔','water')
+      await summaryContains(root,/1450\s*\/\s*2000\s*mL/,'饮水')
+    }
+    if(kind==='睡眠'){
+      await root.locator('.sheet details').filter({hasText:'入睡耗时与夜醒'}).locator('summary').click()
+      await keyboardFormReview(q,root,root.getByLabel('入睡耗时'),'保存睡眠','sleep')
+      await summaryContains(root,/睡眠/,'睡眠')
+    }
+    if(kind==='日记') {
+      await root.getByLabel('日记正文').fill('键盘弹起时仍能继续写下今天的日记。')
+      await keyboardFormReview(q,root,root.getByLabel('日记正文'),'保存日记','journal')
+      assert.match(await root.locator('.sample-excerpt').innerText(),/键盘弹起时仍能继续写下今天的日记/,'键盘态保存后日记没有显示')
+    }
+    if(kind==='任务'){
+      const title=root.getByLabel('任务名称')
+      await title.fill('键盘测试待办')
+      await keyboardFormReview(q,root,title,'保存任务','task')
+      await summaryContains(root,/键盘测试待办/,'任务')
     }
     await shot(q,slug)
-    await tap(root,'关闭')
   }
   await tap(root,'前一天')
   assert.match(await root.locator('.study-date').innerText(),/31/)
@@ -600,6 +734,14 @@ try {
   await root.locator('.ambient').waitFor()
   for(const n of ['回看','我的','今日','AI 助手','专注']) await tap(root.locator('.tabbar'),n)
   await q.close()
+  const compactHome=await open('quick',320,568)
+  const compactPhone=compactHome.locator('.phone')
+  await shot(compactHome,'quick-320')
+  await tap(compactPhone,'查看每日总结')
+  assert.equal(await compactPhone.getAttribute('data-page'),'poster','窄屏日记行入口没有打开每日总结')
+  await shot(compactHome,'daily-summary-320')
+  await tap(compactPhone,'返回今日')
+  await compactHome.close()
   for(const [width,height] of [[320,640],[360,780],[430,932],[844,390],[1366,768]]){
     const test=await open(width>1000?'all':'focus',width,height)
     await shot(test,'width-'+width)
