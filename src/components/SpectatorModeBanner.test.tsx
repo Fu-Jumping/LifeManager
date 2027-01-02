@@ -1033,6 +1033,9 @@ describe('Wave 3 Track E1: externalAgentLeaseState & write guards & SpectatorMod
       fireEvent.click(screen.getByTestId('spectator-banner-undo-receipt'));
       await waitFor(() => {
         expect(undoBatchSpy).toHaveBeenCalledTimes(2);
+        const reopenedModal = screen.getByTestId('spectator-banner-force-undo-modal');
+        expect(reopenedModal).not.toHaveClass('paper-modal__shell--closing');
+        expect(screen.getByTestId('spectator-banner-force-undo-confirm')).not.toBeDisabled();
       });
       fireEvent.click(screen.getByTestId('spectator-banner-force-undo-confirm'));
       await waitFor(() => {
