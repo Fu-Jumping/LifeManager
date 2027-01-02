@@ -1,5 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
+import { Tooltip } from 'antd';
+import { paperFloatingPanelClassNames } from '../paper/paperFloatingPanel';
 import { getQuickTaskModeById } from '../../shared/ai/quickTaskModes';
 import { tryCopyTextSafely } from '../../utils/clipboard';
 import { stripMarkdownToPlainText } from '../../utils/markdownPlainText';
@@ -229,6 +231,7 @@ const EMPTY_CONFLICTS_MAP = new Map<string, Readonly<Record<string, string>>>();
 const EMPTY_APPROVAL_DRAFTS_MAP = new Map<string, Readonly<Record<string, AgentPendingApprovalDraftState>>>();
 const NOOP_APPROVE_AGENT_RUN = (): void => {};
 const NOOP_REJECT_AGENT_RUN = (): void => {};
+const msgActionTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 const resolveAssistantSavableText = (message: AIChatMessage): string => {
   if (typeof message.text === 'string') {
@@ -1020,9 +1023,11 @@ const ActivityTrace = memo(({
 const CopyButton = ({
   text,
   label = '复制回复',
+  iconOnly = false,
 }: {
   text: string;
   label?: string;
+  iconOnly?: boolean;
 }) => {
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copied = copyStatus === 'copied';
@@ -1043,17 +1048,36 @@ const CopyButton = ({
     setCopyStatus(ok ? 'copied' : 'failed');
   };
 
-  return (
+  const statusText = copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制';
+
+  const button = (
     <button
       type="button"
-      className="aiwb-msg__action"
+      className={iconOnly ? 'aiwb-msg__action aiwb-msg__action--icon' : 'aiwb-msg__action'}
       aria-label={label}
       data-copied={copied || undefined}
       onClick={() => void handleCopy()}
     >
-      {copied ? <CheckIcon size={13} strokeWidth={2.2} /> : <CopyIcon size={13} strokeWidth={2.1} />}
-      <span>{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制'}</span>
+      {copied
+        ? <CheckIcon size={iconOnly ? 14 : 13} strokeWidth={2.2} />
+        : <CopyIcon size={iconOnly ? 14 : 13} strokeWidth={2.1} />}
+      {iconOnly ? null : <span>{statusText}</span>}
     </button>
+  );
+
+  if (!iconOnly) {
+    return button;
+  }
+
+  return (
+    <Tooltip
+      title={statusText}
+      placement="top"
+      mouseEnterDelay={0.18}
+      classNames={msgActionTooltipClassNames}
+    >
+      {button}
+    </Tooltip>
   );
 };
 
@@ -1544,11 +1568,17 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
           />
         ) : null}
         {messageMetrics ? <ChatMetricsStrip metrics={messageMetrics} /> : null}
-        {visibleBlocks.map((block, blockIndex) => (
-          <div key={`${message.id}-${block.kind}-${blockIndex}`} className="aiwb-msg__block">
-            {renderBlock(block, message, shared)}
-          </div>
-        ))}
+        {visibleBlocks.map((block, blockIndex) => {
+          const rendered = renderBlock(block, message, shared);
+          if (rendered === null) {
+            return null;
+          }
+          return (
+            <div key={`${message.id}-${block.kind}-${blockIndex}`} className="aiwb-msg__block">
+              {rendered}
+            </div>
+          );
+        })}
         {message.status === 'streaming' && processSteps.length === 0 && (!(message.text ?? '').trim() || Boolean(message.streamStatus)) ? (
           <div className="aiwb-pending" role="status" data-testid="ai-chat-streaming-empty">
             <span className="aiwb-pending__dots" aria-hidden="true">
@@ -1602,25 +1632,31 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             {getStatusMetaText(message.status, shared.runtimeMode)}
           </span>
           <span className="aiwb-msg__actions">
-            {savableText.trim().length > 0 ? <CopyButton text={savableText} /> : null}
+            {savableText.trim().length > 0 ? <CopyButton text={savableText} iconOnly /> : null}
             {canSaveToNote ? (
-              <button
-                type="button"
-                className="aiwb-msg__action aiwb-msg__action--save"
-                aria-label="存入笔记"
-                data-testid="ai-msg-save-to-note"
-                disabled={Boolean(shared.busy || shared.savingNoteMessageIds?.has(message.id))}
-                onClick={() => {
-                  if (shared.busy || shared.savingNoteMessageIds?.has(message.id)) return;
-                  shared.onSaveToNote?.({
-                    messageId: message.id,
-                    content: savableText,
-                  });
-                }}
+              <Tooltip
+                title={shared.savingNoteMessageIds?.has(message.id) ? '正在存入笔记…' : '存入笔记'}
+                placement="top"
+                mouseEnterDelay={0.18}
+                classNames={msgActionTooltipClassNames}
               >
-                <FileTextIcon size={13} strokeWidth={2.1} />
-                <span>存入笔记</span>
-              </button>
+                <button
+                  type="button"
+                  className="aiwb-msg__action aiwb-msg__action--icon aiwb-msg__action--save"
+                  aria-label="存入笔记"
+                  data-testid="ai-msg-save-to-note"
+                  disabled={Boolean(shared.busy || shared.savingNoteMessageIds?.has(message.id))}
+                  onClick={() => {
+                    if (shared.busy || shared.savingNoteMessageIds?.has(message.id)) return;
+                    shared.onSaveToNote?.({
+                      messageId: message.id,
+                      content: savableText,
+                    });
+                  }}
+                >
+                  <FileTextIcon size={14} strokeWidth={2.1} />
+                </button>
+              </Tooltip>
             ) : null}
             {message.status === 'failed' && shared.onRetry && retryText ? (
               <button
@@ -1644,26 +1680,32 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
               </button>
             ) : null}
             {isLatest && !message.contextExcluded && message.status === 'complete' && shared.onRetry && retryText ? (
-              <button
-                type="button"
-                className="aiwb-msg__action aiwb-msg__action--regenerate"
-                aria-label="重新生成"
-                data-testid="ai-msg-regenerate"
-                disabled={shared.busy}
-                onClick={() => {
-                  if (shared.busy) return;
-                  if (retryAttachedRefs && retryAttachedRefs.length > 0) {
-                    shared.onRetry?.(retryText, retryQuickMode, retryAttachedRefs);
-                  } else if (retryQuickMode) {
-                    shared.onRetry?.(retryText, retryQuickMode);
-                  } else {
-                    shared.onRetry?.(retryText);
-                  }
-                }}
+              <Tooltip
+                title="重新生成"
+                placement="top"
+                mouseEnterDelay={0.18}
+                classNames={msgActionTooltipClassNames}
               >
-                <RetryIcon size={13} strokeWidth={2.1} />
-                <span>重新生成</span>
-              </button>
+                <button
+                  type="button"
+                  className="aiwb-msg__action aiwb-msg__action--icon aiwb-msg__action--regenerate"
+                  aria-label="重新生成"
+                  data-testid="ai-msg-regenerate"
+                  disabled={shared.busy}
+                  onClick={() => {
+                    if (shared.busy) return;
+                    if (retryAttachedRefs && retryAttachedRefs.length > 0) {
+                      shared.onRetry?.(retryText, retryQuickMode, retryAttachedRefs);
+                    } else if (retryQuickMode) {
+                      shared.onRetry?.(retryText, retryQuickMode);
+                    } else {
+                      shared.onRetry?.(retryText);
+                    }
+                  }}
+                >
+                  <RetryIcon size={14} strokeWidth={2.1} />
+                </button>
+              </Tooltip>
             ) : null}
           </span>
         </span>

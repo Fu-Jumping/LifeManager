@@ -2298,12 +2298,95 @@ describe('ChatMessageList 边界与极限加固（单调计时 / 流式渐入 / 
     expect(labelText).toHaveTextContent('思考过程');
 
     const saveBtn = screen.getByTestId('ai-msg-save-to-note');
-    expect(saveBtn).toHaveClass('aiwb-msg__action--save');
+    expect(saveBtn).toHaveClass('aiwb-msg__action--icon', 'aiwb-msg__action--save');
     expect(saveBtn).not.toHaveClass('aiwb-btn--outline');
+    expect(saveBtn.textContent?.trim() ?? '').toBe('');
 
     const regenBtn = screen.getByTestId('ai-msg-regenerate');
-    expect(regenBtn).toHaveClass('aiwb-msg__action--regenerate');
+    expect(regenBtn).toHaveClass('aiwb-msg__action--icon', 'aiwb-msg__action--regenerate');
     expect(regenBtn).not.toHaveClass('aiwb-btn--outline');
+    expect(regenBtn.textContent?.trim() ?? '').toBe('');
+  });
+
+  it('renders copy, save-to-note, and regenerate as icon-only buttons with tooltips and eliminates empty .aiwb-msg__block wrappers under collapsed traces', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const onSaveToNote = vi.fn();
+    const onRetry = vi.fn();
+    const userMsg: AIChatMessage = {
+      id: 'msg-u-dense',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-24T10:00:00.000Z',
+      status: 'complete',
+      text: '帮我总结今天的安排',
+      blocks: [{ kind: 'text', text: '帮我总结今天的安排' }],
+    };
+    const assistantMsg: AIChatMessage = {
+      id: 'msg-a-dense',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-24T10:00:05.000Z',
+      status: 'complete',
+      text: '这是总结正文。',
+      blocks: [
+        { kind: 'thinking', step: 1, text: '思考 1' },
+        {
+          kind: 'tool-call',
+          step: 1,
+          toolCalls: [
+            { id: 't1', toolName: 'records.query', status: 'succeeded', startedAt: '2026-12-24T10:00:01.000Z', resultSummary: '读取任务' },
+          ],
+        },
+        { kind: 'thinking', step: 2, text: '思考 2' },
+        {
+          kind: 'tool-call',
+          step: 2,
+          toolCalls: [
+            { id: 't2', toolName: 'journal.read_range', status: 'succeeded', startedAt: '2026-12-24T10:00:02.000Z', resultSummary: '读取日记' },
+          ],
+        },
+        { kind: 'thinking', step: 3, text: '思考 3' },
+        {
+          kind: 'citations',
+          citations: [{ evidenceId: 'e1', label: '今日任务', sourceType: 'task', sourceId: 'task-1' }],
+        },
+        { kind: 'text', text: '这是总结正文。' },
+      ],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, assistantMsg]}
+        onInspect={vi.fn()}
+        onRetry={onRetry}
+        onSaveToNote={onSaveToNote}
+      />,
+    );
+
+    // 折叠工作过程内的非正文块不得生成空 .aiwb-msg__block 包装节点叠加空白。
+    const blockWrappers = container.querySelectorAll('.aiwb-msg__content > .aiwb-msg__block');
+    expect(blockWrappers).toHaveLength(1);
+    expect(blockWrappers[0]).toHaveTextContent('这是总结正文。');
+
+    // 三枚快捷按钮均为纯图标（无可见文字）并保留完整无障碍名称与点击行为。
+    const copyBtn = screen.getByRole('button', { name: '复制回复' });
+    const saveBtn = screen.getByTestId('ai-msg-save-to-note');
+    const regenBtn = screen.getByTestId('ai-msg-regenerate');
+    for (const btn of [copyBtn, saveBtn, regenBtn]) {
+      expect(btn).toHaveClass('aiwb-msg__action--icon');
+      expect(btn.textContent?.trim() ?? '').toBe('');
+    }
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('这是总结正文。'));
+    fireEvent.click(saveBtn);
+    expect(onSaveToNote).toHaveBeenCalledWith({ messageId: 'msg-a-dense', content: '这是总结正文。' });
+    fireEvent.click(regenBtn);
+    expect(onRetry).toHaveBeenCalledWith('帮我总结今天的安排');
   });
 
   it('isolates a crashing message via per-message SectionErrorBoundary without crashing sibling messages (T14-01)', () => {

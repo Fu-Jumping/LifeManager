@@ -13,8 +13,10 @@ import { ChatMessageList } from './ChatMessageList';
 import { ChatToast } from './ChatToast';
 import { ComposerBar } from './ComposerBar';
 import { ConversationSidebar } from './ConversationSidebar';
+import { InspectorPanel } from './InspectorPanel';
 import { ModelSelect } from './ModelSelect';
 import { ProfileAndMemoryPanel } from './ProfileAndMemoryPanel';
+import { useAIAssistantInspectorContent } from '../../pages/AIAssistant/hooks/useAIAssistantInspectorContent';
 import {
   applyPermissionPatchWithRollback,
   PERMISSION_PRESETS,
@@ -286,7 +288,7 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     expect(onPrefillReadOnlyPrompt).toHaveBeenCalledTimes(1);
   });
 
-  it('B-16: summarizes real local read traces in ChatInfoBar popover', () => {
+  it('B-16: moves local read traces out of topbar ChatInfoBar into right Inspector evidence tab', () => {
     const messages: AIChatMessage[] = [
       {
         id: 'a-read',
@@ -320,11 +322,38 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     const reads = extractSessionContextReads(messages);
     expect(reads).toHaveLength(1);
 
-    render(<ChatInfoBar contextReads={reads} />);
-    const trigger = screen.getByTestId('ai-ctx-trigger');
-    expect(trigger).toHaveTextContent('已查阅 1 项本机记录');
-    fireEvent.click(trigger);
-    expect(screen.getByTestId('ai-context-pop')).toHaveTextContent('读取 3 条今日任务');
+    const InspectorEvidenceHarness = () => {
+      const { evidenceInspectorContent } = useAIAssistantInspectorContent({
+        busyExecutionIds: new Set(),
+        persistedChatExecutions: [],
+        chatMessages: messages,
+        chatExecutions: [],
+        contextReads: reads,
+        pendingAgentRunCount: 0,
+        chatInspectorOpen: true,
+        chatInspectorSelection: { tab: 'evidence' },
+        chatCloseInspector: vi.fn(),
+        handleInspectorTabSelect: vi.fn(),
+        onUndoExecution: vi.fn().mockResolvedValue(undefined),
+      });
+      return (
+        <>
+          <ChatInfoBar />
+          <InspectorPanel
+            open
+            selection={{ tab: 'evidence' }}
+            evidenceContent={evidenceInspectorContent}
+          />
+        </>
+      );
+    };
+
+    render(<InspectorEvidenceHarness />);
+    expect(screen.queryByTestId('ai-ctx-trigger')).toBeNull();
+    expect(screen.queryByTestId('ai-context-pop')).toBeNull();
+    const card = screen.getByTestId('ai-inspector-context-reads-card');
+    expect(card).toHaveTextContent('已查阅 1 项本机记录');
+    expect(screen.getByTestId('ai-inspector-context-reads-list')).toHaveTextContent('读取 3 条今日任务');
   });
 
   it('B-17: lists unconfigured providers in ModelSelect and routes to preset settings', () => {
@@ -354,10 +383,10 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     expect(onOpenProviderSettings).toHaveBeenCalledWith('deepseek');
   });
 
-  it('B-18 & B-22: renders ChatToast undo bar and sidebar Ctrl+Shift+N kbd badge', () => {
+  it('B-18 & B-22: renders ChatToast undo bar and keeps sidebar new-conversation button free of persistent shortcut badge', () => {
     const onUndo = vi.fn();
     const onDismiss = vi.fn();
-    render(
+    const { container } = render(
       <>
         <ConversationSidebar
           open
@@ -369,7 +398,11 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
       </>,
     );
 
-    expect(screen.getByTestId('ai-chat-sidebar-new')).toHaveTextContent('Ctrl+Shift+N');
+    const newBtn = screen.getByTestId('ai-chat-sidebar-new');
+    expect(newBtn).toHaveTextContent('新对话');
+    expect(newBtn).not.toHaveTextContent('Ctrl+Shift+N');
+    expect(newBtn).not.toHaveTextContent('⌘⇧N');
+    expect(container.querySelector('.aiwb-sidebar__kbd')).toBeNull();
     expect(screen.getByTestId('ai-toast')).toHaveTextContent('已删除对话「周计划」');
     fireEvent.click(screen.getByTestId('ai-toast-undo'));
     expect(onUndo).toHaveBeenCalledTimes(1);
@@ -543,7 +576,7 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     }
   });
 
-  it('AI-126 & AI-183: ChatInfoBar defers Escape to higher modal, and extractSessionContextReads matches notes.meta_get while blocking unknown future writes', () => {
+  it('AI-183: extractSessionContextReads matches notes.meta_get while blocking unknown future writes', () => {
     const messages: AIChatMessage[] = [
       {
         id: 'a-meta',
@@ -564,17 +597,6 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     ];
     const reads = extractSessionContextReads(messages);
     expect(reads.map((r) => r.toolName)).toEqual(['notes.meta_get']);
-
-    render(
-      <div>
-        <div role="dialog" aria-label="高层弹窗">modal</div>
-        <ChatInfoBar contextReads={reads} />
-      </div>,
-    );
-    fireEvent.click(screen.getByTestId('ai-ctx-trigger'));
-    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
   });
 
   it('does not cache stale notes readDir result when notesMutationVersion bumps mid-flight', async () => {
@@ -617,20 +639,10 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
     }
   });
 
-  it('dismisses ChatInfoBar popover on focus transition to external controls and sets tabIndex=-1 on AtRefPopover options', async () => {
-    const reads = [
-      {
-        id: 'read-1',
-        toolName: 'records.query',
-        label: '查询本地记录',
-        detail: '读取 2 条任务',
-        timestamp: '2026-12-27T08:00:00.000Z',
-      },
-    ];
+  it('sets tabIndex=-1 on AtRefPopover options and keeps ChatInfoBar free of context-read popover', async () => {
     render(
       <div>
-        <ChatInfoBar contextReads={reads} />
-        <button type="button" data-testid="external-focus-target">外部按钮</button>
+        <ChatInfoBar />
         <ComposerBar
           {...makeComposerProps({
             attachedRefs: [],
@@ -641,13 +653,7 @@ describe('Wave 1 AI Workbench Parity (A-18..20, B-16..19, B-21..22)', () => {
       </div>,
     );
 
-    const ctxTrigger = screen.getByTestId('ai-ctx-trigger');
-    fireEvent.click(ctxTrigger);
-    expect(screen.getByTestId('ai-context-pop')).toBeInTheDocument();
-
-    // Moving focus outside ChatInfoBar must close the popover so it cannot coexist with composer popovers
-    const externalBtn = screen.getByTestId('external-focus-target');
-    fireEvent.focusIn(externalBtn);
+    expect(screen.queryByTestId('ai-ctx-trigger')).toBeNull();
     expect(screen.queryByTestId('ai-context-pop')).toBeNull();
 
     // AtRefPopover options keep tabIndex=-1 so search input retains keyboard focus and active index stays clamped

@@ -72,6 +72,9 @@
   --awb-motion-fast: 120ms;
   --awb-motion-enter: 200ms;
   --awb-focus-ring: 0 0 0 2px var(--lm-paper-accent-strong);
+  --awb-composer-focus-glow:
+    0 8px 22px -6px color-mix(in srgb, var(--lm-paper-accent) 18%, transparent),
+    0 14px 32px -10px color-mix(in srgb, var(--lm-paper-accent) 12%, transparent);
 }
 
 html[data-color-mode='dark'] .aiwb-root {
@@ -79,4 +82,7 @@ html[data-color-mode='dark'] .aiwb-root {
   --awb-elevated-hover: color-mix(in srgb, var(--awb-text) 7%, transparent);
   --awb-code-bg: var(--lm-paper-bg);
   --awb-user-bubble-bg: var(--lm-paper-surface-subtle);
+  --awb-composer-focus-glow:
+    0 8px 24px -6px color-mix(in srgb, var(--lm-paper-accent-strong) 18%, transparent),
+    0 14px 34px -10px color-mix(in srgb, var(--lm-paper-accent-strong) 12%, transparent);
 }

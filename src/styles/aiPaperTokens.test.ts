@@ -180,4 +180,21 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(overlaysCss).toContain('--lm-paper-tooltip-drop-shadow:');
     expect(overlaysCss).toContain('.paper-modal-compat--confirm .ant-modal-confirm-body > .lm-ds-icon');
   });
+
+  it('2027-01-02 AI 前端打磨合同：输入框底部微弱发光、顶栏三列居中 Grid、折叠过程零余隙、移除常驻角标与顶栏查阅弹窗样式', () => {
+    expect(tokenCss).toContain('--awb-composer-focus-glow:');
+    expect(aiPageCss).toMatch(/\.aiwb-composer:focus-within\s*\{[^}]*var\(--awb-composer-focus-glow\)/s);
+    expect(aiPageCss).not.toMatch(/\.aiwb-composer:focus-within\s*\{[^}]*var\(--awb-focus-ring\)/s);
+    expect(aiPageCss).toMatch(
+      /\.aiwb-header\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(max-content,\s*1fr\)\s+minmax\(0,\s*auto\)\s+minmax\(max-content,\s*1fr\);/s,
+    );
+    expect(aiPageCss).toMatch(
+      /\.aiwb-header__title\s*\{[^}]*grid-column:\s*2;[^}]*justify-self:\s*center;/s,
+    );
+    expect(aiPageCss).toMatch(/\.aiwb-trace\s*\{[^}]*row-gap:\s*0;/s);
+    expect(aiPageCss).toMatch(/\.aiwb-trace__reveal:not\(\[data-open\]\)\s+\.aiwb-trace__steps\s*\{[^}]*padding-top:\s*0;[^}]*padding-bottom:\s*0;/s);
+    expect(aiPageCss).not.toContain('.aiwb-sidebar__kbd');
+    expect(aiPageCss).not.toContain('.aiwb-ctx-pop');
+    expect(aiPageCss).toContain('.aiwb-inspector-ctx-list');
+  });
 });

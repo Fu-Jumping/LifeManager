@@ -831,6 +831,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const surfaceBusy = turnBusyOrExternal || approvalStore.busyExecutionIds.size > 0;
   const writeActionsDisabled = surfaceBusy || externalWriteLeaseActive;
 
+  const contextReads = useMemo(
+    () => extractSessionContextReads(sessionStore.messages),
+    [sessionStore.messages],
+  );
+
   const {
     historyInspectorContent,
     inspectorCitations,
@@ -844,6 +849,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     persistedChatExecutions: sessionStore.persistedExecutions,
     chatMessages: sessionStore.messages,
     chatExecutions: sessionStore.executions,
+    contextReads,
     pendingAgentRunCount: workbenchPendingCount,
     chatInspectorOpen: sessionStore.inspectorOpen,
     chatInspectorSelection: sessionStore.inspectorSelection,
@@ -1183,11 +1189,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const memoryCount = memoryCenter.memorySnapshot?.memories.length ?? 0;
   const memoryPendingCount = memoryCenter.pendingProposalCount;
   const memoryBadgeCount = memoryPendingCount > 0 ? memoryPendingCount : memoryCount;
-
-  const contextReads = useMemo(
-    () => extractSessionContextReads(sessionStore.messages),
-    [sessionStore.messages],
-  );
 
   const activeSessionKey = sessionStore.chatSession.id;
   const webSearchMutationSeqBySessionRef = useRef<Map<string, number>>(new Map());
@@ -1793,7 +1794,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               <ChatInfoBar
                 incognito={sessionStore.incognito}
                 compact={isDrawerSurface}
-                contextReads={contextReads}
               />
             </div>
             {activeSessionTitle ? (

@@ -113,6 +113,8 @@ describe('ChatShell', () => {
     fireEvent.scroll(stream);
     const backBtn = screen.getByRole('button', { name: '回到底部' });
     expect(backBtn).toBeInTheDocument();
+    expect(backBtn.textContent).toBe('');
+    expect(backBtn.closest('.aiwb-stream-wrap')).not.toBeNull();
 
     fireEvent.click(backBtn);
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
@@ -442,11 +444,11 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
     fireEvent.scroll(stream);
     expect(stream).not.toHaveAttribute('data-fade-bottom');
 
-    expect(aiAssistantCss).toMatch(/@property\s+--aiwb-stream-fade-bottom/);
-    expect(aiAssistantCss).toMatch(/@property\s+--aiwb-stream-fade-top/);
-    expect(aiAssistantCss).toMatch(/\.aiwb-stream\s*\{[^}]*mask-image:\s*linear-gradient/s);
-    expect(aiAssistantCss).toMatch(/\.aiwb-stream\[data-fade-top="true"\]\s*\{[^}]*--aiwb-stream-fade-top:/s);
-    expect(aiAssistantCss).toMatch(/\.aiwb-stream\[data-fade-bottom="true"\]\s*\{[^}]*--aiwb-stream-fade-bottom:/s);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream-wrap\s*\{[^}]*timeline-scope:\s*--aiwb-stream-scroll;/s);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream\s*\{[^}]*scroll-timeline:\s*--aiwb-stream-scroll block;/s);
+    expect(aiAssistantCss).toMatch(/\.aiwb-stream-wrap::before,[\s\S]*?\.aiwb-stream-wrap::after\s*\{/);
+    expect(aiAssistantCss).toMatch(/animation-range:\s*calc\(100%\s*-\s*36px\)\s*100%;/);
+    expect(aiAssistantCss).toMatch(/\.aiwb-scroll-bottom-slot\s*\{[^}]*position:\s*absolute;[^}]*justify-content:\s*center;/s);
   });
 
   it('toggles top-edge feathering data-fade-top and immediately unlocks auto-scroll on upward wheel during streaming', () => {
@@ -868,13 +870,13 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
     );
   });
 
-  it('AI-126: ignores header double click originating inside .aiwb-ctx-pop or [role="dialog"]', () => {
+  it('AI-126: ignores header double click originating inside .aiwb-header-status or [role="dialog"]', () => {
     const onHeaderDoubleClick = vi.fn();
     render(
       <ChatShell
         header={
           <div>
-            <div className="aiwb-ctx-pop" data-testid="ctx-pop-text">已读明细文字</div>
+            <div className="aiwb-header-status" data-testid="hdr-status-text">状态文字</div>
             <div role="dialog" data-testid="hdr-dialog-text">对话框文字</div>
             <div data-testid="hdr-blank">空白区</div>
           </div>
@@ -887,7 +889,7 @@ describe('ChatShell 边界与极限加固（防抢滚动 / 内层滚动 / Resize
       />,
     );
 
-    fireEvent.doubleClick(screen.getByTestId('ctx-pop-text'));
+    fireEvent.doubleClick(screen.getByTestId('hdr-status-text'));
     fireEvent.doubleClick(screen.getByTestId('hdr-dialog-text'));
     expect(onHeaderDoubleClick).not.toHaveBeenCalled();
 

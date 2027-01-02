@@ -11,6 +11,7 @@ import {
   DSInput,
   DSTag,
 } from '../../../components/design-system';
+import type { SessionContextReadSummary } from '../../../components/AIAssistant/aiConversationContext';
 import type {
   AIInspectorSelection,
   AIInspectorTab,
@@ -40,6 +41,7 @@ export interface UseAIAssistantInspectorContentOptions {
   persistedChatExecutions: AIActionExecution[];
   chatMessages: AIChatMessage[];
   chatExecutions: AIActionExecution[];
+  contextReads?: readonly SessionContextReadSummary[];
   pendingAgentRunCount: number;
   chatInspectorOpen: boolean;
   chatInspectorSelection: AIInspectorSelection | null;
@@ -49,6 +51,18 @@ export interface UseAIAssistantInspectorContentOptions {
   onUndoExecution: (executionId: string) => Promise<void>;
 }
 
+const formatReadTime = (iso: string): string => {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return '';
+  }
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+};
+
+const EMPTY_CONTEXT_READS: readonly SessionContextReadSummary[] = [];
+
 export function useAIAssistantInspectorContent({
   busyExecutionIds,
   chatBusy = false,
@@ -56,6 +70,7 @@ export function useAIAssistantInspectorContent({
   persistedChatExecutions,
   chatMessages,
   chatExecutions,
+  contextReads = EMPTY_CONTEXT_READS,
   pendingAgentRunCount,
   chatInspectorOpen,
   chatInspectorSelection,
@@ -259,77 +274,109 @@ export function useAIAssistantInspectorContent({
   }, [evidenceSearch.result]);
 
   const evidenceInspectorContent = useMemo(() => (
-    <AICardFrame state="pending" variant="embedded" testId="ai-inspector-evidence-search-card">
-      <AICardHeader title="本地检索" hideBadge />
-      <AICardBody>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', minWidth: 0 }}>
-          <div className="aiwb-inspector-recall-row">
-            <DSInput
-              size="sm"
-              aria-label="本地回看输入"
-              value={evidenceSearch.query}
-              onChange={(event) => {
-                const nextQuery = event.target.value;
-                if (!nextQuery.trim()) {
-                  searchSeqRef.current += 1;
-                  setEvidenceSearch({ query: nextQuery, result: null, searching: false, error: null });
-                  return;
-                }
-                setEvidenceSearch((current) => ({ ...current, query: nextQuery }));
-              }}
-              onKeyDown={(event) => {
-                if (isImeComposingEvent(event)) {
-                  return;
-                }
-                if (event.key !== 'Enter') {
-                  return;
-                }
-                if (!evidenceSearch.query.trim() || evidenceSearch.searching) {
-                  return;
-                }
-                event.preventDefault();
-                void handleEvidenceSearch();
-              }}
-              placeholder={RECALL_INPUT_PLACEHOLDER}
-              disabled={evidenceSearch.searching}
-            />
-            {evidenceSearch.query ? (
-              <DSGhostButton
-                size="sm"
-                data-testid="ai-inspector-evidence-clear"
-                aria-label="清空检索"
-                disabled={evidenceSearch.searching}
-                onClick={resetEvidenceSearch}
-              >
-                清空
-              </DSGhostButton>
-            ) : null}
-            <DSButton
-              intent="themed"
-              mode="primary"
-              size="sm"
-              onClick={() => {
-                void handleEvidenceSearch();
-              }}
-              disabled={!evidenceSearch.query.trim() || evidenceSearch.searching}
-              loading={evidenceSearch.searching}
+    <div className="aiwb-card-stack">
+      {contextReads.length > 0 ? (
+        <AICardFrame state="succeeded" variant="embedded" testId="ai-inspector-context-reads-card">
+          <AICardHeader title={`已查阅 ${contextReads.length} 项本机记录`} hideBadge />
+          <AICardBody dense>
+            <ul
+              className="aiwb-inspector-ctx-list"
+              role="list"
+              data-testid="ai-inspector-context-reads-list"
             >
-              检索
-            </DSButton>
+              {contextReads.map((item) => {
+                const timeText = formatReadTime(item.timestamp);
+                return (
+                  <li key={item.id} className="aiwb-inspector-ctx-item">
+                    <div className="aiwb-inspector-ctx-item__top">
+                      <span className="aiwb-inspector-ctx-item__label">{item.label}</span>
+                      {timeText ? (
+                        <span className="aiwb-inspector-ctx-item__time">{timeText}</span>
+                      ) : null}
+                    </div>
+                    {item.detail ? (
+                      <p className="aiwb-inspector-ctx-item__detail">{item.detail}</p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </AICardBody>
+        </AICardFrame>
+      ) : null}
+      <AICardFrame state="pending" variant="embedded" testId="ai-inspector-evidence-search-card">
+        <AICardHeader title="本地检索" hideBadge />
+        <AICardBody>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, width: '100%', minWidth: 0 }}>
+            <div className="aiwb-inspector-recall-row">
+              <DSInput
+                size="sm"
+                aria-label="本地回看输入"
+                value={evidenceSearch.query}
+                onChange={(event) => {
+                  const nextQuery = event.target.value;
+                  if (!nextQuery.trim()) {
+                    searchSeqRef.current += 1;
+                    setEvidenceSearch({ query: nextQuery, result: null, searching: false, error: null });
+                    return;
+                  }
+                  setEvidenceSearch((current) => ({ ...current, query: nextQuery }));
+                }}
+                onKeyDown={(event) => {
+                  if (isImeComposingEvent(event)) {
+                    return;
+                  }
+                  if (event.key !== 'Enter') {
+                    return;
+                  }
+                  if (!evidenceSearch.query.trim() || evidenceSearch.searching) {
+                    return;
+                  }
+                  event.preventDefault();
+                  void handleEvidenceSearch();
+                }}
+                placeholder={RECALL_INPUT_PLACEHOLDER}
+                disabled={evidenceSearch.searching}
+              />
+              {evidenceSearch.query ? (
+                <DSGhostButton
+                  size="sm"
+                  data-testid="ai-inspector-evidence-clear"
+                  aria-label="清空检索"
+                  disabled={evidenceSearch.searching}
+                  onClick={resetEvidenceSearch}
+                >
+                  清空
+                </DSGhostButton>
+              ) : null}
+              <DSButton
+                intent="themed"
+                mode="primary"
+                size="sm"
+                onClick={() => {
+                  void handleEvidenceSearch();
+                }}
+                disabled={!evidenceSearch.query.trim() || evidenceSearch.searching}
+                loading={evidenceSearch.searching}
+              >
+                检索
+              </DSButton>
+            </div>
+
+            {evidenceSearch.error ? (
+              <AICardNotice tone="danger" role="alert">
+                <div style={{ fontWeight: 600 }}>本地检索失败</div>
+                <div>{evidenceSearch.error}</div>
+              </AICardNotice>
+            ) : null}
+
+            {evidenceResultContent}
           </div>
-
-          {evidenceSearch.error ? (
-            <AICardNotice tone="danger" role="alert">
-              <div style={{ fontWeight: 600 }}>本地检索失败</div>
-              <div>{evidenceSearch.error}</div>
-            </AICardNotice>
-          ) : null}
-
-          {evidenceResultContent}
-        </div>
-      </AICardBody>
-    </AICardFrame>
+        </AICardBody>
+      </AICardFrame>
+    </div>
   ), [
+    contextReads,
     evidenceResultContent,
     evidenceSearch.error,
     evidenceSearch.query,

@@ -6,7 +6,9 @@ import type {
   ReactNode,
   WheelEvent as ReactWheelEvent,
 } from 'react';
+import { Tooltip } from 'antd';
 import { ArrowDownIcon } from './aiWorkbenchIcons';
+import { paperFloatingPanelClassNames } from '../paper/paperFloatingPanel';
 import { isImeComposingEvent } from '../../utils/interactionGuards';
 import {
   isHiddenOverlayElement,
@@ -95,6 +97,7 @@ const NARROW_OVERLAY_MEDIA_QUERY = '(max-width: 900px)';
 const INSPECTOR_OVERLAY_MEDIA_QUERY = '(max-width: 959px)';
 const BOTH_OVERLAY_MAX_WIDTH = 900;
 const INSPECTOR_OVERLAY_MAX_WIDTH = 960;
+const scrollBottomTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 const readNarrowOverlayMatches = (): boolean => (
   typeof window !== 'undefined'
@@ -589,7 +592,7 @@ export const ChatShell = ({
         return;
       }
       const openPopovers = document.querySelectorAll(
-        '.aiwb-composer-menu, .aiwb-model-menu, .aiwb-ctx-pop, .aiwb-effort-menu',
+        '.aiwb-composer-menu, .aiwb-model-menu, .aiwb-effort-menu',
       );
       for (const pop of openPopovers) {
         if (pop instanceof HTMLElement && !isHiddenOverlayElement(pop)) {
@@ -617,7 +620,7 @@ export const ChatShell = ({
     const target = event.target as HTMLElement | null;
     if (
       target?.closest(
-        'button, a, input, textarea, select, [role="button"], [role="tab"], [role="dialog"], .aiwb-header-pill, .aiwb-header-status, .aiwb-ctx-pop',
+        'button, a, input, textarea, select, [role="button"], [role="tab"], [role="dialog"], .aiwb-header-pill, .aiwb-header-status',
       )
     ) {
       return;
@@ -963,25 +966,31 @@ export const ChatShell = ({
                 >
                   {stream}
                 </main>
+                {scrolledUp ? (
+                  <div className="aiwb-scroll-bottom-slot">
+                    <Tooltip
+                      title="回到底部"
+                      placement="top"
+                      mouseEnterDelay={0.18}
+                      classNames={scrollBottomTooltipClassNames}
+                    >
+                      <button
+                        type="button"
+                        className="aiwb-scroll-bottom"
+                        aria-label="回到底部"
+                        data-testid="ai-chat-scroll-bottom"
+                        onClick={() => {
+                          nearBottomRef.current = true;
+                          setScrolledUp(false);
+                          scrollToBottom();
+                        }}
+                      >
+                        <ArrowDownIcon size={15} strokeWidth={2.2} />
+                      </button>
+                    </Tooltip>
+                  </div>
+                ) : null}
               </div>
-              {scrolledUp ? (
-                <div className="aiwb-scroll-bottom-slot">
-                  <button
-                    type="button"
-                    className="aiwb-scroll-bottom"
-                    aria-label="回到底部"
-                    data-testid="ai-chat-scroll-bottom"
-                    onClick={() => {
-                      nearBottomRef.current = true;
-                      setScrolledUp(false);
-                      scrollToBottom();
-                    }}
-                  >
-                    <ArrowDownIcon size={14} strokeWidth={2.2} />
-                    <span>回到底部</span>
-                  </button>
-                </div>
-              ) : null}
               {renderFooter(false)}
             </>
           )}
